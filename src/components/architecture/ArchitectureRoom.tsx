@@ -1,0 +1,870 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { collection, getDocs, getDocsFromCache, limit, query, where } from 'firebase/firestore';
+import {
+  Archive,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  GitBranch,
+  Layers,
+  PanelLeft,
+  Plus,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
+import { db } from '../../lib/firebase';
+import { stringArraysEqual } from '../../lib/katexCache';
+import { getCachedCanvasData } from '../../lib/studioCache';
+import { createArchitectureNode, updateArchitectureNode } from '../../lib/workspaceService';
+import {
+  WORKSPACE_ID,
+  type ArchNodeKind,
+  type ArchStatus,
+  type ArchitectureNode,
+  type CanvasMeta,
+  type WorkspaceMember,
+} from '../../types/studio';
+
+interface ArchitectureRoomProps {
+  uid: string;
+  nodes: ArchitectureNode[];
+  canvases: CanvasMeta[];
+  members: WorkspaceMember[];
+  selectedNodeId: string | null;
+  onSelectNode: (id: string | null) => void;
+  onOpenCanvas: (canvasId: string) => void;
+}
+
+const KIND_LABELS: Record<ArchNodeKind, string> = {
+  layer: 'Layer',
+  module: 'Module',
+  package: 'Package',
+  folder: 'Folder',
+  file: 'Java File',
+  class: 'Class',
+  interface: 'Interface',
+  enum: 'Enum',
+};
+
+const KIND_MONO_TAG: Record<ArchNodeKind, string> = {
+  layer: 'L',
+  module: 'M',
+  package: 'P',
+  folder: 'D',
+  file: 'F',
+  class: 'C',
+  interface: 'I',
+  enum: 'E',
+};
+
+const STATUS_OPTIONS: { id: ArchStatus; label: string; colorClass: string }[] = [
+  { id: 'draft', label: 'Draft', colorClass: 'text-[#5B6370] dark:text-[#8E98A8]' },
+  { id: 'designed', label: 'Designed', colorClass: 'text-blue-600 dark:text-blue-400' },
+  { id: 'in-progress', label: 'In Progress', colorClass: 'text-amber-600 dark:text-amber-400' },
+  { id: 'implemented', label: 'Implemented', colorClass: 'text-emerald-600 dark:text-emerald-400' },
+];
+
+export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
+  uid,
+  nodes,
+  canvases,
+  members,
+  selectedNodeId,
+  onSelectNode,
+  onOpenCanvas,
+}) => {
+  const activeNodes = useMemo(() => nodes.filter((n) => !n.archived), [nodes]);
+  const nodeMap = useMemo(() => new Map(activeNodes.map((n) => [n.id, n])), [activeNodes]);
+  const selected = (selectedNodeId ? nodeMap.get(selectedNodeId) : null) || activeNodes[0] || null;
+
+  const [treeOpen, setTreeOpen] = useState(true);
+  const [viewMode, setViewMode] = useState<'spec' | 'map'>('spec');
+  const [search, setSearch] = useState('');
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+
+  // Add entity inline state
+  const [addingUnder, setAddingUnder] = useState<string | null>(null);
+  const [newName, setNewName] = useState('');
+  const [newKind, setNewKind] = useState<ArchNodeKind>('class');
+
+  // Local editable drafts (save on blur for quota efficiency!)
+  const [nameDraft, setNameDraft] = useState('');
+  const [purposeDraft, setPurposeDraft] = useState('');
+  const [respText, setRespText] = useState('');
+  const [fieldsText, setFieldsText] = useState('');
+  const [methodsText, setMethodsText] = useState('');
+  const [notesDraft, setNotesDraft] = useState('');
+  const [linkedCanvases, setLinkedCanvases] = useState<CanvasMeta[]>([]);
+  const [refreshingLinks, setRefreshingLinks] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const linkedCacheRef = useRef<Map<string, CanvasMeta[]>>(new Map());
+  const nonArchivedCanvases = useMemo(
+    () => canvases.filter((c) => !c.archived).slice(0, 12),
+    [canvases]
+  );
+  const canvasesSignature = useMemo(
+    () => nonArchivedCanvases.map((c) => c.id).join(','),
+    [nonArchivedCanvases]
+  );
+
+  // Clear session link cache only when the set of active canvases changes
+  useEffect(() => {
+    linkedCacheRef.current.clear();
+  }, [canvasesSignature]);
+
+  useEffect(() => {
+    if (selected) {
+      setNameDraft(selected.name);
+      setPurposeDraft(selected.purpose);
+      setRespText(selected.responsibilities.join('\n'));
+      setFieldsText(selected.fields.join('\n'));
+      setMethodsText(selected.methods.join('\n'));
+      setNotesDraft(selected.designNotes);
+    }
+  }, [selected?.id, selected?.rev]);
+
+  const fetchLinkedCanvases = useCallback(
+    async (entityId: string, forceRefresh = false): Promise<CanvasMeta[]> => {
+      if (!forceRefresh) {
+        const cached = linkedCacheRef.current.get(entityId);
+        if (cached) return cached;
+      }
+      const checks = await Promise.all(
+        nonArchivedCanvases.map(async (c) => {
+          // 1. Zero-latency check against in-memory warm canvas cache
+          if (!forceRefresh) {
+            const warm = getCachedCanvasData(c.id);
+            if (warm) {
+              return warm.elements.some((el) => el.archEntityId === entityId) ? c : null;
+            }
+          }
+          const q = query(
+            collection(db, 'workspaces', WORKSPACE_ID, 'canvases', c.id, 'elements'),
+            where('archEntityId', '==', entityId),
+            limit(1)
+          );
+          try {
+            // 2. Try IndexedDB local cache before waiting on Firestore network
+            if (!forceRefresh) {
+              const localSnap = await getDocsFromCache(q).catch(() => null);
+              if (localSnap && !localSnap.empty) return c;
+            }
+            const snap = await getDocs(q);
+            return snap.empty ? null : c;
+          } catch {
+            return null;
+          }
+        })
+      );
+      const found = checks.filter((c): c is CanvasMeta => c !== null);
+      linkedCacheRef.current.set(entityId, found);
+      return found;
+    },
+    [nonArchivedCanvases]
+  );
+
+  // Discover linked canvases with parallel session caching (0 redundant reads on repeated clicks)
+  useEffect(() => {
+    if (!selected) {
+      setLinkedCanvases([]);
+      return;
+    }
+    const cached = linkedCacheRef.current.get(selected.id);
+    if (cached) {
+      setLinkedCanvases(cached);
+      return;
+    }
+    let alive = true;
+    fetchLinkedCanvases(selected.id).then((found) => {
+      if (alive) setLinkedCanvases(found);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [selected?.id, fetchLinkedCanvases]);
+
+  const isDescendant = (ancestorId: string, candidateId: string): boolean => {
+    let cur = nodeMap.get(candidateId);
+    let guard = 0;
+    while (cur && guard < 30) {
+      if (cur.parentId === ancestorId) return true;
+      cur = cur.parentId ? nodeMap.get(cur.parentId) : undefined;
+      guard++;
+    }
+    return false;
+  };
+
+  const commitUpdate = async (node: ArchitectureNode, patch: Partial<ArchitectureNode>) => {
+    setSaving(true);
+    try {
+      await updateArchitectureNode(uid, node.id, { ...patch, rev: node.rev + 1 });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDropOnParent = async (targetParentId: string) => {
+    setDropTargetId(null);
+    if (!draggedId || draggedId === targetParentId) return;
+    if (targetParentId && isDescendant(draggedId, targetParentId)) return;
+    const moving = nodeMap.get(draggedId);
+    setDraggedId(null);
+    if (!moving || moving.parentId === targetParentId) return;
+    await commitUpdate(moving, { parentId: targetParentId });
+  };
+
+  const handleCreateNode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    const parentId = addingUnder === '__root__' ? '' : addingUnder || '';
+    const id = await createArchitectureNode(uid, {
+      parentId,
+      kind: newKind,
+      name: newName.trim(),
+      purpose: '',
+      responsibilities: [],
+      fields: [],
+      methods: [],
+      dependencyIds: [],
+      designNotes: '',
+      ownerUid: '',
+      status: 'draft',
+      sortOrder: activeNodes.length + 1,
+    });
+    setNewName('');
+    setAddingUnder(null);
+    onSelectNode(id);
+  };
+
+  // Build parent -> children map
+  const childrenByParent = useMemo(() => {
+    const map = new Map<string, ArchitectureNode[]>();
+    const lowerSearch = search.trim().toLowerCase();
+    activeNodes.forEach((n) => {
+      if (lowerSearch && !n.name.toLowerCase().includes(lowerSearch) && !n.purpose.toLowerCase().includes(lowerSearch)) {
+        return;
+      }
+      const key = lowerSearch ? '' : n.parentId && nodeMap.has(n.parentId) ? n.parentId : '';
+      const arr = map.get(key) || [];
+      arr.push(n);
+      map.set(key, arr);
+    });
+    map.forEach((arr) => arr.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)));
+    return map;
+  }, [activeNodes, nodeMap, search]);
+
+  const renderTree = (parentId: string, depth: number): React.ReactNode => {
+    const children = childrenByParent.get(parentId) || [];
+    return children.map((node) => {
+      const sub = childrenByParent.get(node.id) || [];
+      const isClosed = collapsed[node.id];
+      const isSel = selected?.id === node.id;
+      const isDrop = dropTargetId === node.id;
+      return (
+        <div key={node.id}>
+          <div
+            draggable
+            onDragStart={(e) => {
+              e.stopPropagation();
+              setDraggedId(node.id);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (draggedId && draggedId !== node.id) setDropTargetId(node.id);
+            }}
+            onDragLeave={() => setDropTargetId((cur) => (cur === node.id ? null : cur))}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              handleDropOnParent(node.id);
+            }}
+            onClick={() => {
+              onSelectNode(node.id);
+              setViewMode('spec');
+            }}
+            style={{ paddingLeft: `${depth * 14 + 8}px` }}
+            className={`group flex items-center gap-1.5 pr-2 py-1.5 text-xs rounded-md cursor-pointer transition-colors ${
+              isDrop
+                ? 'ring-1 ring-blue-500 bg-blue-500/10'
+                : isSel
+                ? 'bg-blue-500/12 text-blue-600 dark:text-blue-400 font-medium'
+                : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+            }`}
+          >
+            {sub.length > 0 ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCollapsed((c) => ({ ...c, [node.id]: !c[node.id] }));
+                }}
+                className="p-0.5 text-[#5B6370] dark:text-[#8E98A8] cursor-pointer"
+              >
+                {isClosed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+              </button>
+            ) : (
+              <span className="w-4 shrink-0" />
+            )}
+            <span className="font-mono text-[10px] w-4 text-center text-[#5B6370] dark:text-[#8E98A8] shrink-0">
+              {KIND_MONO_TAG[node.kind]}
+            </span>
+            <span className="truncate flex-1 font-mono text-[11.5px]">{node.name}</span>
+            <button
+              type="button"
+              title={`Add child inside ${node.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setAddingUnder(node.id);
+                setNewKind(
+                  node.kind === 'layer'
+                    ? 'package'
+                    : node.kind === 'package' || node.kind === 'folder' || node.kind === 'module'
+                    ? 'class'
+                    : 'class'
+                );
+              }}
+              className="opacity-0 group-hover:opacity-100 p-0.5 text-[#5B6370] hover:text-blue-500 cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
+          {!isClosed && sub.length > 0 && renderTree(node.id, depth + 1)}
+        </div>
+      );
+    });
+  };
+
+  // Layer Dependency Map geometry
+  const layers = useMemo(() => activeNodes.filter((n) => n.kind === 'layer'), [activeNodes]);
+  const getRootLayerId = (node: ArchitectureNode): string => {
+    let cur: ArchitectureNode | undefined = node;
+    let guard = 0;
+    while (cur && guard < 20) {
+      if (cur.kind === 'layer') return cur.id;
+      cur = cur.parentId ? nodeMap.get(cur.parentId) : undefined;
+      guard++;
+    }
+    return '';
+  };
+
+  return (
+    <div className="flex h-full w-full bg-[#F6F6F4] dark:bg-[#0D0F12] overflow-hidden">
+      {/* Collapsible Hierarchical Java Tree */}
+      {treeOpen && (
+        <aside className="w-[272px] shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
+          <div className="px-3 py-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+              Java Architecture
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setAddingUnder('__root__');
+                setNewKind('layer');
+              }}
+              title="Add top-level layer or module"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+            >
+              <Plus className="w-3 h-3" /> Layer
+            </button>
+          </div>
+
+          <div className="px-2.5 py-2 border-b border-[#DFE1DC] dark:border-[#252A34]">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#5B6370]" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter classes, packages…"
+                className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
+              />
+            </div>
+          </div>
+
+          {addingUnder !== null && (
+            <form
+              onSubmit={handleCreateNode}
+              className="p-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] space-y-1.5"
+            >
+              <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
+                {addingUnder === '__root__'
+                  ? 'New root entity'
+                  : `Inside ${nodeMap.get(addingUnder)?.name || 'parent'}`}
+              </div>
+              <input
+                autoFocus
+                type="text"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="e.g. TurnEngine"
+                maxLength={120}
+                className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+              />
+              <div className="flex gap-1.5">
+                <select
+                  value={newKind}
+                  onChange={(e) => setNewKind(e.target.value as ArchNodeKind)}
+                  className="flex-1 px-2 py-1 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B]"
+                >
+                  {(Object.keys(KIND_LABELS) as ArchNodeKind[]).map((k) => (
+                    <option key={k} value={k}>{KIND_LABELS[k]}</option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 cursor-pointer"
+                >
+                  Create
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddingUnder(null)}
+                  className="px-2 py-1 text-xs text-[#5B6370] cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div
+            className="flex-1 overflow-y-auto p-2 space-y-0.5"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={() => handleDropOnParent('')}
+          >
+            {renderTree('', 0)}
+            {activeNodes.length === 0 && (
+              <div className="p-4 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                Add an architectural layer or load the Heckmeck draft starter from Workspace settings.
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* Primary Technical Design Viewport */}
+      <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        <header className="h-12 px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setTreeOpen((v) => !v)}
+              className="p-1.5 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] cursor-pointer"
+              title="Toggle hierarchy tree"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-1 p-0.5 rounded-md bg-[#F6F6F4] dark:bg-[#0D0F12] border border-[#DFE1DC] dark:border-[#252A34]">
+              <button
+                type="button"
+                onClick={() => setViewMode('spec')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+                  viewMode === 'spec'
+                    ? 'bg-white dark:bg-[#191D24] text-[#14171C] dark:text-[#ECEFF4]'
+                    : 'text-[#5B6370] dark:text-[#8E98A8]'
+                }`}
+              >
+                <Folder className="w-3.5 h-3.5" />
+                Specification
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('map')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+                  viewMode === 'map'
+                    ? 'bg-white dark:bg-[#191D24] text-[#14171C] dark:text-[#ECEFF4]'
+                    : 'text-[#5B6370] dark:text-[#8E98A8]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                Layer Map
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+            <span>{saving ? 'Saving…' : `${activeNodes.length} entities`}</span>
+          </div>
+        </header>
+
+        {viewMode === 'map' ? (
+          /* Clean Interactive Layer Dependency Map */
+          <div className="flex-1 overflow-auto p-8">
+            <div className="max-w-4xl mx-auto space-y-6">
+              {layers.length === 0 ? (
+                <p className="text-sm text-[#5B6370] dark:text-[#8E98A8]">
+                  Define Layer nodes in the hierarchy tree to visualize layer boundaries and dependencies.
+                </p>
+              ) : (
+                layers.map((layer) => {
+                  const membersInLayer = activeNodes.filter(
+                    (n) => n.id !== layer.id && getRootLayerId(n) === layer.id
+                  );
+                  const deps = layer.dependencyIds
+                    .map((id) => nodeMap.get(id))
+                    .filter((x): x is ArchitectureNode => Boolean(x));
+
+                  return (
+                    <div
+                      key={layer.id}
+                      className="border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] rounded-lg p-5"
+                    >
+                      <div className="flex items-baseline justify-between gap-4 pb-3 border-b border-[#DFE1DC] dark:border-[#252A34]">
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectNode(layer.id);
+                              setViewMode('spec');
+                            }}
+                            className="text-sm font-semibold text-[#14171C] dark:text-[#ECEFF4] hover:text-blue-500 cursor-pointer"
+                          >
+                            {layer.name}
+                          </button>
+                          {layer.purpose && (
+                            <p className="text-xs text-[#5B6370] dark:text-[#8E98A8] mt-0.5">{layer.purpose}</p>
+                          )}
+                        </div>
+                        {deps.length > 0 && (
+                          <div className="text-xs font-mono text-[#5B6370] dark:text-[#8E98A8] shrink-0">
+                            depends on {deps.map((d) => d.name).join(', ')}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-3.5">
+                        {membersInLayer.map((item) => {
+                          const owner = members.find((m) => m.uid === item.ownerUid);
+                          const statusMeta = STATUS_OPTIONS.find((s) => s.id === item.status);
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                onSelectNode(item.id);
+                                setViewMode('spec');
+                              }}
+                              className="text-left p-3 rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] hover:border-blue-500/60 transition-colors cursor-pointer"
+                            >
+                              <div className="font-mono text-xs font-medium text-[#14171C] dark:text-[#ECEFF4] truncate">
+                                {item.name}
+                              </div>
+                              <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-1 flex items-center gap-1.5">
+                                <span>{KIND_LABELS[item.kind]}</span>
+                                <span>·</span>
+                                <span className={statusMeta?.colorClass}>{statusMeta?.label}</span>
+                                {owner && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="truncate">{owner.displayName}</span>
+                                  </>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                        {membersInLayer.length === 0 && (
+                          <div className="text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                            Drag packages or classes into this layer in the tree.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        ) : !selected ? (
+          <div className="flex-1 flex items-center justify-center text-sm text-[#5B6370] dark:text-[#8E98A8]">
+            Select an entity from the Java hierarchy tree.
+          </div>
+        ) : (
+          /* Clean Technical Entity Specification Sheet */
+          <div className="flex-1 overflow-y-auto px-8 py-7">
+            <div className="max-w-3xl mx-auto space-y-6">
+              {/* Entity Title & Controls */}
+              <div className="pb-5 border-b border-[#DFE1DC] dark:border-[#252A34] space-y-3">
+                <div className="flex items-center justify-between gap-4">
+                  <input
+                    type="text"
+                    value={nameDraft}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    onBlur={() => {
+                      if (nameDraft.trim() && nameDraft.trim() !== selected.name) {
+                        commitUpdate(selected, { name: nameDraft.trim() });
+                      }
+                    }}
+                    maxLength={120}
+                    className="flex-1 text-xl font-semibold font-mono tracking-tight bg-transparent text-[#14171C] dark:text-[#ECEFF4] focus:outline-none focus:border-b focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => commitUpdate(selected, { archived: true })}
+                    title="Archive to Trash"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-[#5B6370] hover:text-red-500 rounded cursor-pointer"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    Archive
+                  </button>
+                </div>
+
+                {/* Metadata row — clean unboxed typography & inline selects */}
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  <label className="flex items-center gap-1.5 text-[#5B6370] dark:text-[#8E98A8]">
+                    <span>Kind</span>
+                    <select
+                      value={selected.kind}
+                      onChange={(e) => commitUpdate(selected, { kind: e.target.value as ArchNodeKind })}
+                      className="px-2 py-1 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] text-[#14171C] dark:text-[#ECEFF4]"
+                    >
+                      {(Object.keys(KIND_LABELS) as ArchNodeKind[]).map((k) => (
+                        <option key={k} value={k}>{KIND_LABELS[k]}</option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex items-center gap-1.5 text-[#5B6370] dark:text-[#8E98A8]">
+                    <span>Status</span>
+                    <select
+                      value={selected.status}
+                      onChange={(e) => commitUpdate(selected, { status: e.target.value as ArchStatus })}
+                      className="px-2 py-1 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] text-[#14171C] dark:text-[#ECEFF4]"
+                    >
+                      {STATUS_OPTIONS.map((s) => (
+                        <option key={s.id} value={s.id}>{s.label}</option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex items-center gap-1.5 text-[#5B6370] dark:text-[#8E98A8]">
+                    <span>Owner</span>
+                    <select
+                      value={selected.ownerUid}
+                      onChange={(e) => commitUpdate(selected, { ownerUid: e.target.value })}
+                      className="px-2 py-1 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] text-[#14171C] dark:text-[#ECEFF4]"
+                    >
+                      <option value="">Unassigned</option>
+                      {members.map((m) => (
+                        <option key={m.uid} value={m.uid}>{m.displayName}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              {/* Purpose */}
+              <div>
+                <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
+                  Purpose
+                </label>
+                <textarea
+                  rows={2}
+                  value={purposeDraft}
+                  onChange={(e) => setPurposeDraft(e.target.value)}
+                  onBlur={() => {
+                    if (purposeDraft !== selected.purpose) {
+                      commitUpdate(selected, { purpose: purposeDraft });
+                    }
+                  }}
+                  maxLength={600}
+                  placeholder="Concise statement of why this entity exists in the Heckmeck architecture…"
+                  className="w-full px-3 py-2 text-sm rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                />
+              </div>
+
+              {/* Responsibilities */}
+              <div>
+                <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
+                  Responsibilities (one per line)
+                </label>
+                <textarea
+                  rows={3}
+                  value={respText}
+                  onChange={(e) => setRespText(e.target.value)}
+                  onBlur={() => {
+                    const arr = respText.split('\n').map((s) => s.trim()).filter(Boolean);
+                    if (!stringArraysEqual(arr, selected.responsibilities)) {
+                      commitUpdate(selected, { responsibilities: arr });
+                    }
+                  }}
+                  placeholder="Validate legal die selections&#10;Resolve tile stealing priority"
+                  className="w-full px-3 py-2 text-sm rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                />
+              </div>
+
+              {/* Fields & Methods (synced live to all linked UML boxes!) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
+                    Fields / Attributes
+                  </label>
+                  <textarea
+                    rows={6}
+                    value={fieldsText}
+                    onChange={(e) => setFieldsText(e.target.value)}
+                    onBlur={() => {
+                      const arr = fieldsText.split('\n').map((s) => s.trim()).filter(Boolean);
+                      if (!stringArraysEqual(arr, selected.fields)) {
+                        commitUpdate(selected, { fields: arr });
+                      }
+                    }}
+                    placeholder="- grill: Grill&#10;- activePlayerIndex: int"
+                    className="w-full px-3 py-2 text-xs font-mono rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
+                    Methods / Contracts
+                  </label>
+                  <textarea
+                    rows={6}
+                    value={methodsText}
+                    onChange={(e) => setMethodsText(e.target.value)}
+                    onBlur={() => {
+                      const arr = methodsText.split('\n').map((s) => s.trim()).filter(Boolean);
+                      if (!stringArraysEqual(arr, selected.methods)) {
+                        commitUpdate(selected, { methods: arr });
+                      }
+                    }}
+                    placeholder="+ selectFace(DieFace face): TurnResult&#10;+ resolveBust(): void"
+                    className="w-full px-3 py-2 text-xs font-mono rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* Dependencies */}
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-2">
+                  <GitBranch className="w-3.5 h-3.5 text-[#5B6370]" />
+                  <span>Dependencies</span>
+                </div>
+                <div className="flex flex-wrap gap-2 mb-2">
+                  {selected.dependencyIds.map((depId) => {
+                    const dep = nodeMap.get(depId);
+                    if (!dep) return null;
+                    return (
+                      <span
+                        key={depId}
+                        className="inline-flex items-center gap-1.5 text-xs font-mono text-[#14171C] dark:text-[#ECEFF4]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectNode(depId)}
+                          className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          {dep.name}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            commitUpdate(selected, {
+                              dependencyIds: selected.dependencyIds.filter((d) => d !== depId),
+                            })
+                          }
+                          className="text-[#5B6370] hover:text-red-500 cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+                <select
+                  value=""
+                  onChange={(e) => {
+                    if (!e.target.value || selected.dependencyIds.includes(e.target.value)) return;
+                    commitUpdate(selected, {
+                      dependencyIds: [...selected.dependencyIds, e.target.value],
+                    });
+                  }}
+                  className="px-2.5 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B]"
+                >
+                  <option value="">+ Add dependency…</option>
+                  {activeNodes
+                    .filter((n) => n.id !== selected.id && !selected.dependencyIds.includes(n.id))
+                    .map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.name} ({KIND_LABELS[n.kind]})
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              {/* Linked UML Canvases */}
+              <div className="pt-4 border-t border-[#DFE1DC] dark:border-[#252A34]">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+                    Linked Design Canvases
+                  </h3>
+                  <button
+                    type="button"
+                    disabled={refreshingLinks}
+                    onClick={async () => {
+                      setRefreshingLinks(true);
+                      try {
+                        const found = await fetchLinkedCanvases(selected.id, true);
+                        setLinkedCanvases(found);
+                      } finally {
+                        setRefreshingLinks(false);
+                      }
+                    }}
+                    title="Refresh linked canvas scan"
+                    className="inline-flex items-center gap-1 text-[11px] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-40 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${refreshingLinks ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                </div>
+                {linkedCanvases.length === 0 ? (
+                  <p className="text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                    Not yet placed on a canvas. Drag <span className="font-mono">{selected.name}</span> from the Canvas Explorer drawer to link it live.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-3">
+                    {linkedCanvases.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => onOpenCanvas(c.id)}
+                        className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        <span>{c.name}</span>
+                        <span className="text-[#5B6370] dark:text-[#8E98A8]">/ {c.folder}</span>
+                        <ArrowUpRight className="w-3 h-3" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Design Notes */}
+              <div>
+                <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
+                  Design Notes
+                </label>
+                <textarea
+                  rows={4}
+                  value={notesDraft}
+                  onChange={(e) => setNotesDraft(e.target.value)}
+                  onBlur={() => {
+                    if (notesDraft !== selected.designNotes) {
+                      commitUpdate(selected, { designNotes: notesDraft });
+                    }
+                  }}
+                  maxLength={5000}
+                  placeholder="Trade-offs, invariants, open questions for the team…"
+                  className="w-full px-3 py-2 text-sm rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+};

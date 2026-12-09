@@ -1,0 +1,678 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Safety Net: Default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptionalId(id) {
+      return id is string && (id.size() == 0 || (id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$')));
+    }
+
+    function isValidCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 32 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function workspaceDoc(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
+    }
+
+    function workspaceDocAfter(workspaceId) {
+      return getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        request.auth.uid in workspaceDoc(workspaceId).memberUids;
+    }
+
+    function isWorkspaceMemberAfter(workspaceId) {
+      return isVerified() &&
+        existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        request.auth.uid in workspaceDocAfter(workspaceId).memberUids;
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        workspaceDoc(workspaceId).ownerUid == request.auth.uid;
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll([
+          'title', 'ownerUid', 'inviteCode', 'allowedEmails', 'memberUids',
+          'seededStarter', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'ownerUid', 'inviteCode', 'lastClaimedCode', 'allowedEmails', 'memberUids',
+          'seededStarter', 'createdAt', 'updatedAt'
+        ]) &&
+        isBoundedString(data.title, 1, 100) &&
+        isValidId(data.ownerUid) &&
+        isValidCode(data.inviteCode) &&
+        (!('lastClaimedCode' in data) || isBoundedString(data.lastClaimedCode, 0, 32)) &&
+        isBoundedStringList(data.allowedEmails, 3) &&
+        isBoundedStringList(data.memberUids, 3) &&
+        data.memberUids.size() >= 1 &&
+        data.memberUids.size() <= 3 &&
+        data.seededStarter is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInviteCodeLookup(data) {
+      return data.keys().hasAll(['workspaceId', 'ownerUid', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['workspaceId', 'ownerUid', 'active', 'createdAt']) &&
+        isValidId(data.workspaceId) &&
+        isValidId(data.ownerUid) &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'roleLabel', 'color', 'photoURL', 'joinedAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'roleLabel', 'color', 'photoURL', 'joinedAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isBoundedString(data.displayName, 1, 80) &&
+        isBoundedString(data.roleLabel, 0, 60) &&
+        isBoundedString(data.color, 1, 20) &&
+        isBoundedString(data.photoURL, 0, 500) &&
+        data.joinedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCanvasMeta(data) {
+      return data.keys().hasAll(['name', 'folder', 'archived', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'folder', 'archived', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        isBoundedString(data.name, 1, 100) &&
+        isBoundedString(data.folder, 1, 60) &&
+        data.archived is bool &&
+        isValidId(data.createdBy) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidElementStyle(style) {
+      return style is map &&
+        style.keys().hasOnly(['fill', 'stroke', 'shapeVariant', 'collapsed']) &&
+        (!('fill' in style) || isBoundedString(style.fill, 0, 40)) &&
+        (!('stroke' in style) || isBoundedString(style.stroke, 0, 40)) &&
+        (!('shapeVariant' in style) || isBoundedString(style.shapeVariant, 0, 40)) &&
+        (!('collapsed' in style) || style.collapsed is bool);
+    }
+
+    function isValidCanvasElement(data) {
+      return data.keys().hasAll([
+          'kind', 'x', 'y', 'width', 'height', 'zIndex', 'groupId', 'archEntityId',
+          'title', 'body', 'umlFields', 'umlMethods', 'pathData', 'imageUrl', 'style',
+          'rev', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'kind', 'x', 'y', 'width', 'height', 'zIndex', 'groupId', 'archEntityId',
+          'title', 'body', 'umlFields', 'umlMethods', 'pathData', 'imageUrl', 'style',
+          'rev', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.kind in [
+          'uml-class', 'uml-interface', 'uml-enum', 'sequence-lifeline',
+          'state-node', 'activity-node', 'arch-layer', 'flowchart',
+          'sticky', 'text', 'math', 'path', 'image', 'frame'
+        ] &&
+        data.x is number && data.y is number &&
+        data.width is number && data.width >= 10 && data.width <= 10000 &&
+        data.height is number && data.height >= 10 && data.height <= 10000 &&
+        data.zIndex is number &&
+        isOptionalId(data.groupId) &&
+        isOptionalId(data.archEntityId) &&
+        isBoundedString(data.title, 0, 160) &&
+        isBoundedString(data.body, 0, 4000) &&
+        isBoundedStringList(data.umlFields, 40) &&
+        isBoundedStringList(data.umlMethods, 40) &&
+        isBoundedString(data.pathData, 0, 12000) &&
+        isBoundedString(data.imageUrl, 0, 1000) &&
+        isValidElementStyle(data.style) &&
+        data.rev is number && data.rev >= 1 &&
+        isValidId(data.createdBy) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCanvasEdge(data) {
+      return data.keys().hasAll([
+          'sourceId', 'targetId', 'sourceAnchor', 'targetAnchor', 'relationType',
+          'routing', 'label', 'sourceMultiplicity', 'targetMultiplicity',
+          'rev', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sourceId', 'targetId', 'sourceAnchor', 'targetAnchor', 'relationType',
+          'routing', 'label', 'sourceMultiplicity', 'targetMultiplicity',
+          'rev', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.sourceId) &&
+        isValidId(data.targetId) &&
+        data.sourceAnchor in ['auto', 'top', 'right', 'bottom', 'left'] &&
+        data.targetAnchor in ['auto', 'top', 'right', 'bottom', 'left'] &&
+        data.relationType in [
+          'association', 'inheritance', 'implementation', 'composition',
+          'aggregation', 'dependency', 'sequence-msg', 'flow'
+        ] &&
+        data.routing in ['orthogonal', 'straight', 'curved'] &&
+        isBoundedString(data.label, 0, 120) &&
+        isBoundedString(data.sourceMultiplicity, 0, 20) &&
+        isBoundedString(data.targetMultiplicity, 0, 20) &&
+        data.rev is number && data.rev >= 1 &&
+        isValidId(data.createdBy) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidArchitectureNode(data) {
+      return data.keys().hasAll([
+          'parentId', 'kind', 'name', 'purpose', 'responsibilities', 'fields',
+          'methods', 'dependencyIds', 'designNotes', 'ownerUid', 'status',
+          'sortOrder', 'archived', 'rev', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'parentId', 'kind', 'name', 'purpose', 'responsibilities', 'fields',
+          'methods', 'dependencyIds', 'designNotes', 'ownerUid', 'status',
+          'sortOrder', 'archived', 'rev', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isOptionalId(data.parentId) &&
+        data.kind in ['layer', 'module', 'package', 'folder', 'file', 'class', 'interface', 'enum'] &&
+        isBoundedString(data.name, 1, 120) &&
+        isBoundedString(data.purpose, 0, 600) &&
+        isBoundedStringList(data.responsibilities, 30) &&
+        isBoundedStringList(data.fields, 50) &&
+        isBoundedStringList(data.methods, 60) &&
+        isBoundedStringList(data.dependencyIds, 40) &&
+        isBoundedString(data.designNotes, 0, 5000) &&
+        isOptionalId(data.ownerUid) &&
+        data.status in ['draft', 'designed', 'in-progress', 'implemented'] &&
+        data.sortOrder is number &&
+        data.archived is bool &&
+        data.rev is number && data.rev >= 1 &&
+        isValidId(data.createdBy) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGameDesignDoc(data) {
+      return data.keys().hasAll([
+          'category', 'title', 'decisionStatus', 'content', 'referenceImages',
+          'embeddedCanvasIds', 'linkedArchIds', 'archived',
+          'rev', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'category', 'title', 'decisionStatus', 'content', 'referenceImages',
+          'embeddedCanvasIds', 'linkedArchIds', 'archived',
+          'rev', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.category in ['rules', 'flow', 'states', 'interactions', 'board', 'animation', 'ui'] &&
+        isBoundedString(data.title, 1, 140) &&
+        data.decisionStatus in ['unverified-draft', 'in-review', 'confirmed'] &&
+        isBoundedString(data.content, 0, 20000) &&
+        isBoundedStringList(data.referenceImages, 12) &&
+        isBoundedStringList(data.embeddedCanvasIds, 10) &&
+        isBoundedStringList(data.linkedArchIds, 30) &&
+        data.archived is bool &&
+        data.rev is number && data.rev >= 1 &&
+        isValidId(data.createdBy) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkItem(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'ownerUid', 'status', 'dependencyItemIds',
+          'linkedArchIds', 'linkedCanvasIds', 'archived',
+          'rev', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'description', 'ownerUid', 'status', 'dependencyItemIds',
+          'linkedArchIds', 'linkedCanvasIds', 'archived',
+          'rev', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isBoundedString(data.title, 1, 140) &&
+        isBoundedString(data.description, 0, 4000) &&
+        isOptionalId(data.ownerUid) &&
+        data.status in ['unassigned', 'planned', 'in-progress', 'review', 'done'] &&
+        isBoundedStringList(data.dependencyItemIds, 20) &&
+        isBoundedStringList(data.linkedArchIds, 20) &&
+        isBoundedStringList(data.linkedCanvasIds, 10) &&
+        data.archived is bool &&
+        data.rev is number && data.rev >= 1 &&
+        isValidId(data.createdBy) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotebookPage(data) {
+      return data.keys().hasAll([
+          'folder', 'title', 'kind', 'content', 'embeddedCanvasIds',
+          'linkedArchIds', 'archived',
+          'rev', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'folder', 'title', 'kind', 'content', 'embeddedCanvasIds',
+          'linkedArchIds', 'archived',
+          'rev', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isBoundedString(data.folder, 1, 60) &&
+        isBoundedString(data.title, 1, 140) &&
+        data.kind in ['note', 'algorithm', 'calculation', 'adr'] &&
+        isBoundedString(data.content, 0, 25000) &&
+        isBoundedStringList(data.embeddedCanvasIds, 10) &&
+        isBoundedStringList(data.linkedArchIds, 30) &&
+        data.archived is bool &&
+        data.rev is number && data.rev >= 1 &&
+        isValidId(data.createdBy) &&
+        isValidId(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSnapshotCounts(counts) {
+      return counts is map &&
+        counts.keys().hasAll(['canvases', 'architectureNodes', 'gameDesignDocs', 'workItems', 'notebookPages']) &&
+        counts.keys().hasOnly(['canvases', 'architectureNodes', 'gameDesignDocs', 'workItems', 'notebookPages']) &&
+        counts.canvases is number &&
+        counts.architectureNodes is number &&
+        counts.gameDesignDocs is number &&
+        counts.workItems is number &&
+        counts.notebookPages is number;
+    }
+
+    function isValidSnapshot(data) {
+      return data.keys().hasAll(['label', 'notes', 'counts', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['label', 'notes', 'counts', 'createdBy', 'createdAt']) &&
+        isBoundedString(data.label, 1, 120) &&
+        isBoundedString(data.notes, 0, 500) &&
+        isValidSnapshotCounts(data.counts) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Secret-keyed invite code lookup (never listable, zero PII)
+    match /inviteCodes/{codeId} {
+      allow list: if false;
+      allow get: if isVerified() && isValidCode(codeId);
+      allow create: if isVerified() &&
+        isValidCode(codeId) &&
+        isValidInviteCodeLookup(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isWorkspaceMemberAfter(incoming().workspaceId);
+      allow update: if isVerified() &&
+        isValidCode(codeId) &&
+        isValidInviteCodeLookup(incoming()) &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['active']);
+      allow delete: if isVerified() &&
+        isValidCode(codeId) &&
+        existing().ownerUid == request.auth.uid;
+    }
+
+    // Private 3-member workspace root
+    match /workspaces/{workspaceId} {
+      allow list: if false;
+      allow get: if isVerified() &&
+        isValidId(workspaceId) && (
+          resource == null ||
+          request.auth.uid in existing().memberUids ||
+          (request.auth.token.email is string && request.auth.token.email.lower() in existing().allowedEmails)
+        );
+
+      allow create: if isVerified() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().memberUids.size() == 1 &&
+        request.auth.uid in incoming().memberUids &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Owner manages workspace settings, invite code, allowlist, or member roster
+          (
+            existing().ownerUid == request.auth.uid &&
+            existing().ownerUid in incoming().memberUids &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'inviteCode', 'allowedEmails', 'memberUids', 'seededStarter', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Any existing member triggers one-time starter seed flag
+          (
+            request.auth.uid in existing().memberUids &&
+            existing().seededStarter == false &&
+            incoming().seededStarter == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['seededStarter', 'updatedAt'])
+          ) ||
+          // Action 3: Invited teammate joins via email allowlist (strictly <= 3 members)
+          (
+            !(request.auth.uid in existing().memberUids) &&
+            existing().memberUids.size() < 3 &&
+            request.auth.token.email is string &&
+            request.auth.token.email.lower() in existing().allowedEmails &&
+            incoming().memberUids.hasAll(existing().memberUids) &&
+            request.auth.uid in incoming().memberUids &&
+            incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          ) ||
+          // Action 4: Invited teammate joins via secret invite code (strictly <= 3 members)
+          (
+            !(request.auth.uid in existing().memberUids) &&
+            existing().memberUids.size() < 3 &&
+            'lastClaimedCode' in incoming() &&
+            incoming().lastClaimedCode == existing().inviteCode &&
+            incoming().memberUids.hasAll(existing().memberUids) &&
+            request.auth.uid in incoming().memberUids &&
+            incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'lastClaimedCode', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      // Teammate profiles (no raw emails stored)
+      match /members/{memberId} {
+        allow get: if isValidId(workspaceId) && isValidId(memberId) && isWorkspaceMember(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(memberId) &&
+          memberId == request.auth.uid &&
+          isValidMember(incoming()) &&
+          incoming().uid == request.auth.uid &&
+          incoming().joinedAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMemberAfter(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(memberId) &&
+          memberId == request.auth.uid &&
+          isValidMember(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'roleLabel', 'color', 'photoURL', 'updatedAt']) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(memberId) && isWorkspaceOwner(workspaceId) && memberId != request.auth.uid;
+      }
+
+      // Canvases (metadata only — elements/edges stored in subcollections)
+      match /canvases/{canvasId} {
+        allow get: if isValidId(workspaceId) && isValidId(canvasId) && isWorkspaceMember(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(canvasId) &&
+          isValidCanvasMeta(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMemberAfter(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(canvasId) &&
+          isValidCanvasMeta(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'folder', 'archived', 'updatedBy', 'updatedAt']) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(canvasId) && isWorkspaceMember(workspaceId);
+
+        // Per-object canvas elements
+        match /elements/{elementId} {
+          allow get: if isValidId(workspaceId) && isValidId(canvasId) && isValidId(elementId) && isWorkspaceMember(workspaceId);
+          allow list: if isValidId(workspaceId) && isValidId(canvasId) && isWorkspaceMember(workspaceId);
+          allow create: if isVerified() &&
+            isValidId(workspaceId) &&
+            isValidId(canvasId) &&
+            isValidId(elementId) &&
+            isValidCanvasElement(incoming()) &&
+            incoming().createdBy == request.auth.uid &&
+            incoming().updatedBy == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            isWorkspaceMemberAfter(workspaceId) &&
+            existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/canvases/$(canvasId));
+          allow update: if isVerified() &&
+            isValidId(workspaceId) &&
+            isValidId(canvasId) &&
+            isValidId(elementId) &&
+            isValidCanvasElement(incoming()) &&
+            incoming().createdBy == existing().createdBy &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedBy == request.auth.uid &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'kind', 'x', 'y', 'width', 'height', 'zIndex', 'groupId', 'archEntityId',
+              'title', 'body', 'umlFields', 'umlMethods', 'pathData', 'imageUrl', 'style',
+              'rev', 'updatedBy', 'updatedAt'
+            ]) &&
+            isWorkspaceMember(workspaceId);
+          allow delete: if isValidId(workspaceId) && isValidId(canvasId) && isValidId(elementId) && isWorkspaceMember(workspaceId);
+        }
+
+        // Per-connector canvas edges
+        match /edges/{edgeId} {
+          allow get: if isValidId(workspaceId) && isValidId(canvasId) && isValidId(edgeId) && isWorkspaceMember(workspaceId);
+          allow list: if isValidId(workspaceId) && isValidId(canvasId) && isWorkspaceMember(workspaceId);
+          allow create: if isVerified() &&
+            isValidId(workspaceId) &&
+            isValidId(canvasId) &&
+            isValidId(edgeId) &&
+            isValidCanvasEdge(incoming()) &&
+            incoming().createdBy == request.auth.uid &&
+            incoming().updatedBy == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            isWorkspaceMemberAfter(workspaceId) &&
+            existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/canvases/$(canvasId));
+          allow update: if isVerified() &&
+            isValidId(workspaceId) &&
+            isValidId(canvasId) &&
+            isValidId(edgeId) &&
+            isValidCanvasEdge(incoming()) &&
+            incoming().createdBy == existing().createdBy &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedBy == request.auth.uid &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'sourceId', 'targetId', 'sourceAnchor', 'targetAnchor', 'relationType',
+              'routing', 'label', 'sourceMultiplicity', 'targetMultiplicity',
+              'rev', 'updatedBy', 'updatedAt'
+            ]) &&
+            isWorkspaceMember(workspaceId);
+          allow delete: if isValidId(workspaceId) && isValidId(canvasId) && isValidId(edgeId) && isWorkspaceMember(workspaceId);
+        }
+      }
+
+      // Canonical Java Architecture Nodes
+      match /architectureNodes/{nodeId} {
+        allow get: if isValidId(workspaceId) && isValidId(nodeId) && isWorkspaceMember(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(nodeId) &&
+          isValidArchitectureNode(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMemberAfter(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(nodeId) &&
+          isValidArchitectureNode(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'parentId', 'kind', 'name', 'purpose', 'responsibilities', 'fields',
+            'methods', 'dependencyIds', 'designNotes', 'ownerUid', 'status',
+            'sortOrder', 'archived', 'rev', 'updatedBy', 'updatedAt'
+          ]) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(nodeId) && isWorkspaceMember(workspaceId);
+      }
+
+      // Game Design Documents
+      match /gameDesignDocs/{docId} {
+        allow get: if isValidId(workspaceId) && isValidId(docId) && isWorkspaceMember(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(docId) &&
+          isValidGameDesignDoc(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMemberAfter(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(docId) &&
+          isValidGameDesignDoc(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'category', 'title', 'decisionStatus', 'content', 'referenceImages',
+            'embeddedCanvasIds', 'linkedArchIds', 'archived',
+            'rev', 'updatedBy', 'updatedAt'
+          ]) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(docId) && isWorkspaceMember(workspaceId);
+      }
+
+      // Team Work Division Items
+      match /workItems/{itemId} {
+        allow get: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceMember(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(itemId) &&
+          isValidWorkItem(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMemberAfter(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(itemId) &&
+          isValidWorkItem(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'ownerUid', 'status', 'dependencyItemIds',
+            'linkedArchIds', 'linkedCanvasIds', 'archived',
+            'rev', 'updatedBy', 'updatedAt'
+          ]) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceMember(workspaceId);
+      }
+
+      // Engineering Notebook Pages
+      match /notebookPages/{pageId} {
+        allow get: if isValidId(workspaceId) && isValidId(pageId) && isWorkspaceMember(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(pageId) &&
+          isValidNotebookPage(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMemberAfter(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(pageId) &&
+          isValidNotebookPage(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'folder', 'title', 'kind', 'content', 'embeddedCanvasIds',
+            'linkedArchIds', 'archived',
+            'rev', 'updatedBy', 'updatedAt'
+          ]) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(pageId) && isWorkspaceMember(workspaceId);
+      }
+
+      // Named Snapshots / Backup Checkpoints
+      match /snapshots/{snapshotId} {
+        allow get: if isValidId(workspaceId) && isValidId(snapshotId) && isWorkspaceMember(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(snapshotId) &&
+          isValidSnapshot(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          isWorkspaceMember(workspaceId);
+        allow update: if false;
+        allow delete: if isValidId(workspaceId) && isValidId(snapshotId) && isWorkspaceMember(workspaceId);
+      }
+    }
+  }
+}

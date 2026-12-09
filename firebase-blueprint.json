@@ -1,0 +1,263 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Private three-member Heckmeck Studio workspace metadata and access gate.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 100 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviteCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "lastClaimedCode": { "type": "string", "maxLength": 32 },
+        "allowedEmails": { "type": "array", "description": "Up to 3 lowercase teammate email addresses." },
+        "memberUids": { "type": "array", "description": "Up to 3 authenticated member UIDs." },
+        "seededStarter": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "ownerUid", "inviteCode", "allowedEmails", "memberUids", "seededStarter", "createdAt", "updatedAt"]
+    },
+    "InviteCodeLookup": {
+      "title": "InviteCodeLookup",
+      "description": "Secret-keyed invite code lookup document containing no PII.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "ownerUid", "active", "createdAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Teammate profile within the private workspace (no raw PII fields).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "roleLabel": { "type": "string", "maxLength": 60 },
+        "color": { "type": "string", "maxLength": 20 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "roleLabel", "color", "photoURL", "joinedAt", "updatedAt"]
+    },
+    "CanvasMeta": {
+      "title": "CanvasMeta",
+      "description": "Named design canvas metadata organized into folders (camera/zoom/selection stay local).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "folder": { "type": "string", "maxLength": 60 },
+        "archived": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "folder", "archived", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "CanvasElement": {
+      "title": "CanvasElement",
+      "description": "Individual vector UML or whiteboard element stored as its own document for conflict-free collaborative editing.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["uml-class", "uml-interface", "uml-enum", "sequence-lifeline", "state-node", "activity-node", "arch-layer", "flowchart", "sticky", "text", "math", "path", "image", "frame"]
+        },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "zIndex": { "type": "number" },
+        "groupId": { "type": "string", "maxLength": 128 },
+        "archEntityId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "umlFields": { "type": "array" },
+        "umlMethods": { "type": "array" },
+        "pathData": { "type": "string", "maxLength": 12000 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "style": { "type": "object" },
+        "rev": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kind", "x", "y", "width", "height", "zIndex", "groupId", "archEntityId", "title", "body", "umlFields", "umlMethods", "pathData", "imageUrl", "style", "rev", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "CanvasEdge": {
+      "title": "CanvasEdge",
+      "description": "Individual typed UML or flowchart connector between two canvas elements.",
+      "type": "object",
+      "properties": {
+        "sourceId": { "type": "string", "maxLength": 128 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "sourceAnchor": { "type": "string", "enum": ["auto", "top", "right", "bottom", "left"] },
+        "targetAnchor": { "type": "string", "enum": ["auto", "top", "right", "bottom", "left"] },
+        "relationType": { "type": "string", "enum": ["association", "inheritance", "implementation", "composition", "aggregation", "dependency", "sequence-msg", "flow"] },
+        "routing": { "type": "string", "enum": ["orthogonal", "straight", "curved"] },
+        "label": { "type": "string", "maxLength": 120 },
+        "sourceMultiplicity": { "type": "string", "maxLength": 20 },
+        "targetMultiplicity": { "type": "string", "maxLength": 20 },
+        "rev": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sourceId", "targetId", "sourceAnchor", "targetAnchor", "relationType", "routing", "label", "sourceMultiplicity", "targetMultiplicity", "rev", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "ArchitectureNode": {
+      "title": "ArchitectureNode",
+      "description": "Canonical Java codebase architecture entity (layer, module, package, folder, file, class, interface, enum).",
+      "type": "object",
+      "properties": {
+        "parentId": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["layer", "module", "package", "folder", "file", "class", "interface", "enum"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "purpose": { "type": "string", "maxLength": 600 },
+        "responsibilities": { "type": "array" },
+        "fields": { "type": "array" },
+        "methods": { "type": "array" },
+        "dependencyIds": { "type": "array" },
+        "designNotes": { "type": "string", "maxLength": 5000 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["draft", "designed", "in-progress", "implemented"] },
+        "sortOrder": { "type": "number" },
+        "archived": { "type": "boolean" },
+        "rev": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["parentId", "kind", "name", "purpose", "responsibilities", "fields", "methods", "dependencyIds", "designNotes", "ownerUid", "status", "sortOrder", "archived", "rev", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "GameDesignDoc": {
+      "title": "GameDesignDoc",
+      "description": "Dimension-agnostic Heckmeck game design specification document.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "enum": ["rules", "flow", "states", "interactions", "board", "animation", "ui"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "decisionStatus": { "type": "string", "enum": ["unverified-draft", "in-review", "confirmed"] },
+        "content": { "type": "string", "maxLength": 20000 },
+        "referenceImages": { "type": "array" },
+        "embeddedCanvasIds": { "type": "array" },
+        "linkedArchIds": { "type": "array" },
+        "archived": { "type": "boolean" },
+        "rev": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "title", "decisionStatus", "content", "referenceImages", "embeddedCanvasIds", "linkedArchIds", "archived", "rev", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "WorkItem": {
+      "title": "WorkItem",
+      "description": "Lightweight responsibility assignment across the three teammates.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["unassigned", "planned", "in-progress", "review", "done"] },
+        "dependencyItemIds": { "type": "array" },
+        "linkedArchIds": { "type": "array" },
+        "linkedCanvasIds": { "type": "array" },
+        "archived": { "type": "boolean" },
+        "rev": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "ownerUid", "status", "dependencyItemIds", "linkedArchIds", "linkedCanvasIds", "archived", "rev", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "NotebookPage": {
+      "title": "NotebookPage",
+      "description": "Structured engineering notebook page with Markdown, math, code, and canvas/architecture links.",
+      "type": "object",
+      "properties": {
+        "folder": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "maxLength": 140 },
+        "kind": { "type": "string", "enum": ["note", "algorithm", "calculation", "adr"] },
+        "content": { "type": "string", "maxLength": 25000 },
+        "embeddedCanvasIds": { "type": "array" },
+        "linkedArchIds": { "type": "array" },
+        "archived": { "type": "boolean" },
+        "rev": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["folder", "title", "kind", "content", "embeddedCanvasIds", "linkedArchIds", "archived", "rev", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "WorkspaceSnapshot": {
+      "title": "WorkspaceSnapshot",
+      "description": "Named checkpoint record for workspace backup history and recovery tracking.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "counts": { "type": "object" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["label", "notes", "counts", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Private 3-member workspace configuration and membership lists."
+    },
+    "/inviteCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/InviteCodeLookup" },
+      "description": "Secret-keyed invite code lookup allowing invited teammates to discover the workspace ID."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Teammate profile records scoped to the workspace."
+    },
+    "/workspaces/{workspaceId}/canvases/{canvasId}": {
+      "schema": { "$ref": "#/entities/CanvasMeta" },
+      "description": "Design canvas folder and metadata documents."
+    },
+    "/workspaces/{workspaceId}/canvases/{canvasId}/elements/{elementId}": {
+      "schema": { "$ref": "#/entities/CanvasElement" },
+      "description": "Per-object canvas elements enabling conflict-free concurrent editing."
+    },
+    "/workspaces/{workspaceId}/canvases/{canvasId}/edges/{edgeId}": {
+      "schema": { "$ref": "#/entities/CanvasEdge" },
+      "description": "Per-connector UML and diagram edges."
+    },
+    "/workspaces/{workspaceId}/architectureNodes/{nodeId}": {
+      "schema": { "$ref": "#/entities/ArchitectureNode" },
+      "description": "Canonical Java codebase architecture hierarchy and class specifications."
+    },
+    "/workspaces/{workspaceId}/gameDesignDocs/{docId}": {
+      "schema": { "$ref": "#/entities/GameDesignDoc" },
+      "description": "Heckmeck game design specification documents."
+    },
+    "/workspaces/{workspaceId}/workItems/{itemId}": {
+      "schema": { "$ref": "#/entities/WorkItem" },
+      "description": "Three-person team work division assignments."
+    },
+    "/workspaces/{workspaceId}/notebookPages/{pageId}": {
+      "schema": { "$ref": "#/entities/NotebookPage" },
+      "description": "Engineering notebook folders and technical documents."
+    },
+    "/workspaces/{workspaceId}/snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSnapshot" },
+      "description": "Saved workspace checkpoint records."
+    }
+  }
+}

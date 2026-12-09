@@ -1,0 +1,2096 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { collection, limit, onSnapshot, query } from 'firebase/firestore';
+import {
+  Archive,
+  Box,
+  ChevronDown,
+  Download,
+  Eye,
+  EyeOff,
+  Folder,
+  FolderOpen,
+  Frame,
+  GitBranch,
+  Grid,
+  Hand,
+  Image as ImageIcon,
+  Layers,
+  Link2,
+  Map as MapIcon,
+  Maximize2,
+  Minus,
+  MousePointer2,
+  PanelLeft,
+  Pencil,
+  Plus,
+  Redo2,
+  Sigma,
+  StickyNote,
+  Type,
+  Undo2,
+} from 'lucide-react';
+import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import {
+  getCachedCanvasData,
+  prefetchCanvasData,
+  setCachedCanvasEdges,
+  setCachedCanvasElements,
+} from '../../lib/studioCache';
+import {
+  batchUpdateCanvasElements,
+  createArchitectureNode,
+  createCanvas,
+  createCanvasEdge,
+  createCanvasElement,
+  deleteCanvasEdge,
+  deleteCanvasElementsAndEdges,
+  makeId,
+  updateArchitectureNode,
+  updateCanvasEdge,
+  updateCanvasElement,
+  updateCanvasMeta,
+} from '../../lib/workspaceService';
+import {
+  buildEdgePath,
+  buildStandaloneCanvasSvg,
+  computeSnapAndGuides,
+  downloadPngFromSvg,
+  downloadSvgFile,
+  getEdgeMarkerIds,
+  pointsToSvgPath,
+  resolveElementDisplay,
+  type Point,
+  type SnapGuide,
+} from '../../lib/canvasGeometry';
+import {
+  DEFAULT_CANVAS_FOLDERS,
+  WORKSPACE_ID,
+  type AnchorSide,
+  type ArchitectureNode,
+  type CanvasEdge,
+  type CanvasElement,
+  type CanvasElementKind,
+  type CanvasMeta,
+  type CanvasTool,
+  type EdgeRelationType,
+  type ElementConflict,
+  type LocalViewport,
+} from '../../types/studio';
+import { CanvasElementsLayer } from './CanvasElementsLayer';
+import { CanvasInspector } from './CanvasInspector';
+
+interface CanvasWorkspaceProps {
+  uid: string;
+  canvases: CanvasMeta[];
+  activeCanvasId: string | null;
+  onSelectCanvas: (canvasId: string) => void;
+  archNodes: ArchitectureNode[];
+  isDark: boolean;
+  onOpenArchEntity: (archId: string) => void;
+  onToggleStudioNav: () => void;
+}
+
+interface HistoryAction {
+  undo: () => Promise<void>;
+  redo: () => Promise<void>;
+}
+
+const GRID_SIZE = 16;
+
+function loadLocalViewport(canvasId: string | null): LocalViewport {
+  if (!canvasId) return { panX: 60, panY: 60, zoom: 1 };
+  try {
+    const raw = localStorage.getItem(`heckmeck-vp-${canvasId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed.panX === 'number' && typeof parsed.panY === 'number' && typeof parsed.zoom === 'number') {
+        return {
+          panX: parsed.panX,
+          panY: parsed.panY,
+          zoom: Math.max(0.2, Math.min(2.5, parsed.zoom)),
+        };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { panX: 60, panY: 60, zoom: 1 };
+}
+
+interface CanvasEdgeItemProps {
+  edge: CanvasEdge;
+  sourceEl: CanvasElement;
+  targetEl: CanvasElement;
+  isSelected: boolean;
+  edgeStroke: string;
+  isDark: boolean;
+  onSelectEdge: (edgeId: string) => void;
+}
+
+const CanvasEdgeItem = React.memo<CanvasEdgeItemProps>(
+  ({ edge, sourceEl, targetEl, isSelected, edgeStroke, isDark, onSelectEdge }) => {
+    const geom = buildEdgePath(edge, sourceEl, targetEl);
+    const markers = getEdgeMarkerIds(edge.relationType);
+
+    return (
+      <g className="pointer-events-auto cursor-pointer">
+        {/* Wide invisible hit target */}
+        <path
+          d={geom.d}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={14}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onSelectEdge(edge.id);
+          }}
+        />
+        <path
+          d={geom.d}
+          fill="none"
+          stroke={isSelected ? '#3B82F6' : edgeStroke}
+          strokeWidth={isSelected ? 2.2 : 1.5}
+          strokeDasharray={markers.dashed ? '6 4' : undefined}
+          markerStart={markers.markerStart}
+          markerEnd={markers.markerEnd}
+        />
+        {edge.label && (
+          <g transform={`translate(${geom.mid.x}, ${geom.mid.y - 8})`}>
+            <text
+              textAnchor="middle"
+              fontSize={11}
+              fontFamily="Plus Jakarta Sans, sans-serif"
+              fill={isSelected ? '#3B82F6' : isDark ? '#9BA5B5' : '#4B5563'}
+            >
+              {edge.label}
+            </text>
+          </g>
+        )}
+        {edge.sourceMultiplicity && (
+          <text
+            x={geom.srcOffset.x}
+            y={geom.srcOffset.y - 5}
+            textAnchor="middle"
+            fontSize={10}
+            fontFamily="JetBrains Mono, monospace"
+            fill={isDark ? '#8E98A8' : '#5B6370'}
+          >
+            {edge.sourceMultiplicity}
+          </text>
+        )}
+        {edge.targetMultiplicity && (
+          <text
+            x={geom.tgtOffset.x}
+            y={geom.tgtOffset.y - 5}
+            textAnchor="middle"
+            fontSize={10}
+            fontFamily="JetBrains Mono, monospace"
+            fill={isDark ? '#8E98A8' : '#5B6370'}
+          >
+            {edge.targetMultiplicity}
+          </text>
+        )}
+      </g>
+    );
+  }
+);
+CanvasEdgeItem.displayName = 'CanvasEdgeItem';
+
+export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
+  uid,
+  canvases,
+  activeCanvasId,
+  onSelectCanvas,
+  archNodes,
+  isDark,
+  onOpenArchEntity,
+  onToggleStudioNav,
+}) => {
+  const activeCanvases = useMemo(() => canvases.filter((c) => !c.archived), [canvases]);
+  const currentCanvas = activeCanvases.find((c) => c.id === activeCanvasId) || activeCanvases[0] || null;
+  const effectiveCanvasId = currentCanvas?.id || null;
+
+  // --- Shared Firestore canvas data (per-object subcollections, hydrated instantly from warm cache) ---
+  const [elements, setElements] = useState<CanvasElement[]>(
+    () => getCachedCanvasData(effectiveCanvasId)?.elements || []
+  );
+  const [edges, setEdges] = useState<CanvasEdge[]>(
+    () => getCachedCanvasData(effectiveCanvasId)?.edges || []
+  );
+  const [syncState, setSyncState] = useState<'saved' | 'saving'>('saved');
+
+  // --- Strictly Local Per-User UI State (NEVER synced to Firestore) ---
+  const [viewport, setViewport] = useState<LocalViewport>(() => loadLocalViewport(effectiveCanvasId));
+  const [tool, setTool] = useState<CanvasTool>('select');
+  const [defaultEdgeType, setDefaultEdgeType] = useState<EdgeRelationType>('association');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  // Progressive disclosure defaults: BOTH Explorer and Inspector start COLLAPSED!
+  const [explorerOpen, setExplorerOpen] = useState(false);
+  const [explorerTab, setExplorerTab] = useState<'canvases' | 'arch'>('canvases');
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [minimapOpen, setMinimapOpen] = useState(false);
+  const [snapToGrid, setSnapToGrid] = useState(true);
+  const [distractionFree, setDistractionFree] = useState(false);
+  const [umlMenuOpen, setUmlMenuOpen] = useState(false);
+  const [diagramMenuOpen, setDiagramMenuOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+
+  // Local transient 60fps interaction states (zero Firestore writes while dragging/drawing)
+  const [draftBoxes, setDraftBoxes] = useState<Record<string, { x: number; y: number; width: number; height: number }>>({});
+  const [guides, setGuides] = useState<SnapGuide[]>([]);
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [drawingPts, setDrawingPts] = useState<Point[] | null>(null);
+  const [connecting, setConnecting] = useState<{ fromId: string; fromSide: Exclude<AnchorSide, 'auto'>; cursor: Point } | null>(null);
+  const [conflict, setConflict] = useState<ElementConflict | null>(null);
+
+  // Local per-user Undo/Redo stacks
+  const [undoStack, setUndoStack] = useState<HistoryAction[]>([]);
+  const [redoStack, setRedoStack] = useState<HistoryAction[]>([]);
+
+  // Explorer creation form state
+  const [newCanvasName, setNewCanvasName] = useState('');
+  const [newCanvasFolder, setNewCanvasFolder] = useState<string>(DEFAULT_CANVAS_FOLDERS[0]);
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [spaceHeld, setSpaceHeld] = useState(false);
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const activeInteractionRef = useRef<string | null>(null);
+  const editingBaseRevRef = useRef<{ id: string; rev: number } | null>(null);
+
+  const archMap = useMemo(() => new Map(archNodes.map((a) => [a.id, a])), [archNodes]);
+
+  // Live refs so memoized element/edge callbacks keep stable identities at 60fps
+  const elementsRef = useRef(elements);
+  elementsRef.current = elements;
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+  const snapToGridRef = useRef(snapToGrid);
+  snapToGridRef.current = snapToGrid;
+  const connectingRef = useRef(connecting);
+  connectingRef.current = connecting;
+  const archMapRef = useRef(archMap);
+  archMapRef.current = archMap;
+  const effectiveCanvasIdRef = useRef(effectiveCanvasId);
+  effectiveCanvasIdRef.current = effectiveCanvasId;
+  const defaultEdgeTypeRef = useRef(defaultEdgeType);
+  defaultEdgeTypeRef.current = defaultEdgeType;
+
+  // Restore strictly personal local viewport when switching canvases
+  useEffect(() => {
+    setViewport(loadLocalViewport(effectiveCanvasId));
+    setSelectedIds(new Set());
+    setSelectedEdgeId(null);
+    setInspectorOpen(false);
+    setEditingId(null);
+    setDraftBoxes({});
+    setUndoStack([]);
+    setRedoStack([]);
+    setConflict(null);
+  }, [effectiveCanvasId]);
+
+  // Persist strictly personal local viewport to browser localStorage (throttled)
+  useEffect(() => {
+    if (!effectiveCanvasId) return;
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(`heckmeck-vp-${effectiveCanvasId}`, JSON.stringify(viewport));
+      } catch {
+        // ignore quota
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [effectiveCanvasId, viewport]);
+
+  // Subscribe ONLY to active canvas's per-object subcollections (warm-cached for 0ms canvas switches)
+  useEffect(() => {
+    if (!effectiveCanvasId) {
+      setElements([]);
+      setEdges([]);
+      return;
+    }
+    // Synchronously show cached elements/edges on frame 0 while live snapshot reconciles
+    const warm = getCachedCanvasData(effectiveCanvasId);
+    if (warm) {
+      setElements(warm.elements);
+      setEdges(warm.edges);
+    } else {
+      setElements([]);
+      setEdges([]);
+    }
+
+    const elPath = `workspaces/${WORKSPACE_ID}/canvases/${effectiveCanvasId}/elements`;
+    const edPath = `workspaces/${WORKSPACE_ID}/canvases/${effectiveCanvasId}/edges`;
+
+    const unsubEl = onSnapshot(
+      query(collection(db, 'workspaces', WORKSPACE_ID, 'canvases', effectiveCanvasId, 'elements'), limit(250)),
+      (snap) => {
+        const next = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CanvasElement, 'id'>) }));
+        // Same-object conflict check if user is currently editing a specific element
+        if (editingBaseRevRef.current) {
+          const { id, rev } = editingBaseRevRef.current;
+          const remote = next.find((e) => e.id === id);
+          if (remote && remote.rev > rev && remote.updatedBy !== uid) {
+            setConflict({
+              elementId: id,
+              elementTitle: remote.title || remote.kind,
+              localDraft: {},
+              remoteVersion: remote,
+            });
+          }
+        }
+        setCachedCanvasElements(effectiveCanvasId, next);
+        setElements(next);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, elPath)
+    );
+
+    const unsubEd = onSnapshot(
+      query(collection(db, 'workspaces', WORKSPACE_ID, 'canvases', effectiveCanvasId, 'edges'), limit(250)),
+      (snap) => {
+        const nextEdges = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CanvasEdge, 'id'>) }));
+        setCachedCanvasEdges(effectiveCanvasId, nextEdges);
+        setEdges(nextEdges);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, edPath)
+    );
+
+    return () => {
+      unsubEl();
+      unsubEd();
+    };
+  }, [effectiveCanvasId, uid]);
+
+  // Merge live Firestore elements with local 60fps drag/resize drafts
+  const renderedElements = useMemo(() => {
+    return elements.map((el) => {
+      const draft = draftBoxes[el.id];
+      return draft ? { ...el, ...draft } : el;
+    });
+  }, [elements, draftBoxes]);
+
+  const elementMap = useMemo(() => new Map(renderedElements.map((e) => [e.id, e])), [renderedElements]);
+
+  const selectedElements = useMemo(
+    () => renderedElements.filter((e) => selectedIds.has(e.id)),
+    [renderedElements, selectedIds]
+  );
+  const selectedEdge = useMemo(
+    () => edges.find((e) => e.id === selectedEdgeId) || null,
+    [edges, selectedEdgeId]
+  );
+
+  // Auto-hide inspector when nothing is selected
+  useEffect(() => {
+    if (selectedIds.size === 0 && !selectedEdgeId) {
+      setInspectorOpen(false);
+    }
+  }, [selectedIds.size, selectedEdgeId]);
+
+  const pushHistory = useCallback((action: HistoryAction) => {
+    setUndoStack((prev) => [...prev.slice(-39), action]);
+    setRedoStack([]);
+  }, []);
+
+  const runSave = useCallback(async (fn: () => Promise<void>) => {
+    setSyncState('saving');
+    try {
+      await fn();
+    } finally {
+      setSyncState('saved');
+    }
+  }, []);
+
+  const screenToCanvas = useCallback((clientX: number, clientY: number): Point => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    const vp = viewportRef.current;
+    return {
+      x: (clientX - rect.left - vp.panX) / vp.zoom,
+      y: (clientY - rect.top - vp.panY) / vp.zoom,
+    };
+  }, []);
+
+  // Create element helper
+  const spawnElement = useCallback(
+    async (kind: CanvasElementKind, x: number, y: number, extra?: Partial<CanvasElement>) => {
+      if (!effectiveCanvasId) return;
+      const defaults: Record<CanvasElementKind, { w: number; h: number; title: string; body: string }> = {
+        'uml-class': { w: 230, h: 150, title: 'NewClass', body: '' },
+        'uml-interface': { w: 230, h: 130, title: 'NewInterface', body: '«interface»' },
+        'uml-enum': { w: 210, h: 130, title: 'NewEnum', body: '«enumeration»' },
+        'sequence-lifeline': { w: 140, h: 280, title: ':Participant', body: '' },
+        'state-node': { w: 170, h: 72, title: 'State', body: '' },
+        'activity-node': { w: 150, h: 48, title: 'Action', body: '' },
+        'arch-layer': { w: 520, h: 220, title: 'Architectural Layer', body: '' },
+        flowchart: { w: 170, h: 76, title: 'Process Step', body: '' },
+        sticky: { w: 190, h: 140, title: '', body: '' },
+        text: { w: 180, h: 44, title: '', body: 'Annotation' },
+        math: { w: 240, h: 64, title: '', body: 'P(\\text{bust}) = (k/6)^n' },
+        path: { w: 120, h: 80, title: '', body: '' },
+        image: { w: 260, h: 180, title: 'Reference Image', body: '' },
+        frame: { w: 480, h: 320, title: 'Frame', body: '' },
+      };
+      const d = defaults[kind];
+      const snappedX = snapToGrid ? Math.round(x / GRID_SIZE) * GRID_SIZE : Math.round(x);
+      const snappedY = snapToGrid ? Math.round(y / GRID_SIZE) * GRID_SIZE : Math.round(y);
+      const id = makeId('el');
+      const newEl: Omit<CanvasElement, 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'> = {
+        id,
+        kind,
+        x: extra?.x ?? snappedX,
+        y: extra?.y ?? snappedY,
+        width: extra?.width ?? d.w,
+        height: extra?.height ?? d.h,
+        zIndex: kind === 'frame' || kind === 'arch-layer' ? 0 : Math.max(2, elements.length + 2),
+        groupId: extra?.groupId ?? '',
+        archEntityId: extra?.archEntityId ?? '',
+        title: extra?.title ?? d.title,
+        body: extra?.body ?? d.body,
+        umlFields: extra?.umlFields ?? (kind === 'uml-class' ? ['- field: Type'] : []),
+        umlMethods: extra?.umlMethods ?? (kind.startsWith('uml-') ? ['+ execute(): void'] : []),
+        pathData: extra?.pathData ?? '',
+        imageUrl: extra?.imageUrl ?? '',
+        style: extra?.style ?? { fill: '', stroke: '', shapeVariant: '', collapsed: false },
+        rev: 1,
+      };
+      await runSave(() => createCanvasElement(uid, effectiveCanvasId, newEl));
+      setSelectedIds(new Set([id]));
+      setSelectedEdgeId(null);
+      if (kind !== 'path') {
+        setTool('select');
+      }
+      pushHistory({
+        undo: () => runSave(() => deleteCanvasElementsAndEdges(effectiveCanvasId, [id], [])),
+        redo: () => runSave(() => createCanvasElement(uid, effectiveCanvasId, newEl)),
+      });
+    },
+    [effectiveCanvasId, elements.length, pushHistory, runSave, snapToGrid, uid]
+  );
+
+  // Update element with history
+  const handleUpdateElement = useCallback(
+    async (id: string, updates: Partial<CanvasElement>) => {
+      if (!effectiveCanvasId) return;
+      const prev = elements.find((e) => e.id === id);
+      await runSave(() => updateCanvasElement(uid, effectiveCanvasId, id, updates));
+      if (prev) {
+        const revert: Partial<CanvasElement> = {};
+        for (const k of Object.keys(updates) as (keyof CanvasElement)[]) {
+          (revert as Record<string, unknown>)[k] = prev[k];
+        }
+        revert.rev = (updates.rev ?? prev.rev) + 1;
+        pushHistory({
+          undo: () => runSave(() => updateCanvasElement(uid, effectiveCanvasId, id, revert)),
+          redo: () => runSave(() => updateCanvasElement(uid, effectiveCanvasId, id, { ...updates, rev: (revert.rev ?? 2) + 1 })),
+        });
+      }
+    },
+    [effectiveCanvasId, elements, pushHistory, runSave, uid]
+  );
+
+  const handleDeleteSelected = useCallback(async () => {
+    if (!effectiveCanvasId) return;
+    if (selectedEdgeId) {
+      const targetEdge = edges.find((e) => e.id === selectedEdgeId);
+      setSelectedEdgeId(null);
+      await runSave(() => deleteCanvasEdge(effectiveCanvasId, selectedEdgeId));
+      if (targetEdge) {
+        pushHistory({
+          undo: () => runSave(() => createCanvasEdge(uid, effectiveCanvasId, targetEdge)),
+          redo: () => runSave(() => deleteCanvasEdge(effectiveCanvasId, targetEdge.id)),
+        });
+      }
+      return;
+    }
+    if (selectedIds.size === 0) return;
+    const ids = Array.from(selectedIds);
+    const removedEls = elements.filter((e) => selectedIds.has(e.id));
+    const connectedEdges = edges.filter((ed) => selectedIds.has(ed.sourceId) || selectedIds.has(ed.targetId));
+    const edgeIds = connectedEdges.map((e) => e.id);
+    setSelectedIds(new Set());
+    await runSave(() => deleteCanvasElementsAndEdges(effectiveCanvasId, ids, edgeIds));
+    pushHistory({
+      undo: async () => {
+        await runSave(async () => {
+          for (const el of removedEls) {
+            await createCanvasElement(uid, effectiveCanvasId, el);
+          }
+          for (const ed of connectedEdges) {
+            await createCanvasEdge(uid, effectiveCanvasId, ed);
+          }
+        });
+      },
+      redo: () => runSave(() => deleteCanvasElementsAndEdges(effectiveCanvasId, ids, edgeIds)),
+    });
+  }, [edges, effectiveCanvasId, elements, pushHistory, runSave, selectedEdgeId, selectedIds, uid]);
+
+  const handleDuplicateSelected = useCallback(async () => {
+    if (!effectiveCanvasId || selectedIds.size === 0) return;
+    const created: string[] = [];
+    await runSave(async () => {
+      for (const el of selectedElements) {
+        const id = makeId('el');
+        created.push(id);
+        await createCanvasElement(uid, effectiveCanvasId, {
+          ...el,
+          id,
+          x: el.x + 28,
+          y: el.y + 28,
+          groupId: '',
+          rev: 1,
+        });
+      }
+    });
+    setSelectedIds(new Set(created));
+  }, [effectiveCanvasId, runSave, selectedElements, selectedIds.size, uid]);
+
+  const handleGroupSelected = useCallback(async () => {
+    if (!effectiveCanvasId || selectedIds.size < 2) return;
+    const gid = makeId('grp');
+    await runSave(() =>
+      batchUpdateCanvasElements(
+        uid,
+        effectiveCanvasId,
+        selectedElements.map((e) => ({ id: e.id, updates: { groupId: gid, rev: e.rev + 1 } }))
+      )
+    );
+  }, [effectiveCanvasId, runSave, selectedElements, selectedIds.size, uid]);
+
+  const handleUngroupSelected = useCallback(async () => {
+    if (!effectiveCanvasId || selectedIds.size === 0) return;
+    await runSave(() =>
+      batchUpdateCanvasElements(
+        uid,
+        effectiveCanvasId,
+        selectedElements.map((e) => ({ id: e.id, updates: { groupId: '', rev: e.rev + 1 } }))
+      )
+    );
+  }, [effectiveCanvasId, runSave, selectedElements, selectedIds.size, uid]);
+
+  const handleAlignSelected = useCallback(
+    async (mode: 'left' | 'centerX' | 'top' | 'distributeH') => {
+      if (!effectiveCanvasId || selectedElements.length < 2) return;
+      const items: { id: string; updates: Partial<CanvasElement> }[] = [];
+      if (mode === 'left') {
+        const minX = Math.min(...selectedElements.map((e) => e.x));
+        selectedElements.forEach((e) => items.push({ id: e.id, updates: { x: minX, rev: e.rev + 1 } }));
+      } else if (mode === 'top') {
+        const minY = Math.min(...selectedElements.map((e) => e.y));
+        selectedElements.forEach((e) => items.push({ id: e.id, updates: { y: minY, rev: e.rev + 1 } }));
+      } else if (mode === 'centerX') {
+        const avg = selectedElements.reduce((s, e) => s + e.x + e.width / 2, 0) / selectedElements.length;
+        selectedElements.forEach((e) =>
+          items.push({ id: e.id, updates: { x: Math.round(avg - e.width / 2), rev: e.rev + 1 } })
+        );
+      } else if (mode === 'distributeH' && selectedElements.length >= 3) {
+        const sorted = [...selectedElements].sort((a, b) => a.x - b.x);
+        const first = sorted[0];
+        const last = sorted[sorted.length - 1];
+        const span = last.x - first.x;
+        const step = span / (sorted.length - 1);
+        sorted.forEach((e, idx) =>
+          items.push({ id: e.id, updates: { x: Math.round(first.x + idx * step), rev: e.rev + 1 } })
+        );
+      }
+      await runSave(() => batchUpdateCanvasElements(uid, effectiveCanvasId, items));
+    },
+    [effectiveCanvasId, runSave, selectedElements, uid]
+  );
+
+  const handleUndo = useCallback(async () => {
+    const last = undoStack[undoStack.length - 1];
+    if (!last) return;
+    setUndoStack((s) => s.slice(0, -1));
+    await last.undo();
+    setRedoStack((s) => [...s.slice(-39), last]);
+  }, [undoStack]);
+
+  const handleRedo = useCallback(async () => {
+    const last = redoStack[redoStack.length - 1];
+    if (!last) return;
+    setRedoStack((s) => s.slice(0, -1));
+    await last.redo();
+    setUndoStack((s) => [...s.slice(-39), last]);
+  }, [redoStack]);
+
+  const handleFitView = useCallback(() => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect || elements.length === 0) {
+      setViewport({ panX: 60, panY: 60, zoom: 1 });
+      return;
+    }
+    const minX = Math.min(...elements.map((e) => e.x));
+    const minY = Math.min(...elements.map((e) => e.y));
+    const maxX = Math.max(...elements.map((e) => e.x + e.width));
+    const maxY = Math.max(...elements.map((e) => e.y + e.height));
+    const pad = 96;
+    const zoom = Math.max(
+      0.3,
+      Math.min(1.25, Math.min((rect.width - pad * 2) / Math.max(1, maxX - minX), (rect.height - pad * 2) / Math.max(1, maxY - minY)))
+    );
+    const panX = rect.width / 2 - ((minX + maxX) / 2) * zoom;
+    const panY = rect.height / 2 - ((minY + maxY) / 2) * zoom;
+    setViewport({ panX, panY, zoom });
+  }, [elements]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (e.code === 'Space' && !inInput) {
+        setSpaceHeld(true);
+      }
+      if (inInput) return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        handleDuplicateSelected();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) handleUngroupSelected();
+        else handleGroupSelected();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === '0') {
+        e.preventDefault();
+        handleFitView();
+        return;
+      }
+      if (e.key === '\\') {
+        e.preventDefault();
+        setDistractionFree((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (distractionFree) setDistractionFree(false);
+        setTool('select');
+        setConnecting(null);
+        setUmlMenuOpen(false);
+        setDiagramMenuOpen(false);
+        setExportMenuOpen(false);
+        setSelectedIds(new Set());
+        setSelectedEdgeId(null);
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        handleDeleteSelected();
+        return;
+      }
+      const k = e.key.toLowerCase();
+      if (k === 'v') setTool('select');
+      else if (k === 'h') setTool('pan');
+      else if (k === 'c') setTool('uml-class');
+      else if (k === 'l') setTool('connect');
+      else if (k === 'n') setTool('sticky');
+      else if (k === 't') setTool('text');
+      else if (k === 'm') setTool('math');
+      else if (k === 'p') setTool('path');
+      else if (k === 'f') setTool('frame');
+      else if (k === 'i') setTool('image');
+      else if (k === 'b') setExplorerOpen((v) => !v);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpaceHeld(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [
+    distractionFree,
+    handleDeleteSelected,
+    handleDuplicateSelected,
+    handleFitView,
+    handleGroupSelected,
+    handleRedo,
+    handleUndo,
+    handleUngroupSelected,
+  ]);
+
+  // Smooth zoom toward cursor
+  const handleWheel = (e: React.WheelEvent) => {
+    e.preventDefault();
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > 0) {
+      const factor = e.deltaY < 0 ? 1.09 : 0.92;
+      const nextZoom = Math.max(0.2, Math.min(2.5, viewport.zoom * factor));
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const scaleChange = nextZoom / viewport.zoom;
+      setViewport({
+        zoom: nextZoom,
+        panX: mx - (mx - viewport.panX) * scaleChange,
+        panY: my - (my - viewport.panY) * scaleChange,
+      });
+    }
+  };
+
+  // Pointer interactions on background canvas (rAF-coalesced at 60fps)
+  const handleStagePointerDown = (e: React.PointerEvent) => {
+    setUmlMenuOpen(false);
+    setDiagramMenuOpen(false);
+    setExportMenuOpen(false);
+    setEditingId(null);
+    editingBaseRevRef.current = null;
+
+    if (!effectiveCanvasId) return;
+
+    // Middle click, Space+drag, or Pan tool
+    if (e.button === 1 || spaceHeld || tool === 'pan') {
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const initPanX = viewportRef.current.panX;
+      const initPanY = viewportRef.current.panY;
+      let rafId: number | null = null;
+      let nextPanX = initPanX;
+      let nextPanY = initPanY;
+      const onMove = (mv: PointerEvent) => {
+        nextPanX = initPanX + (mv.clientX - startX);
+        nextPanY = initPanY + (mv.clientY - startY);
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            setViewport((v) => ({ ...v, panX: nextPanX, panY: nextPanY }));
+          });
+        }
+      };
+      const onUp = () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        setViewport((v) => ({ ...v, panX: nextPanX, panY: nextPanY }));
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      return;
+    }
+
+    const pt = screenToCanvas(e.clientX, e.clientY);
+
+    // Freehand vector path drawing
+    if (tool === 'path') {
+      const pts: Point[] = [pt];
+      setDrawingPts(pts);
+      let rafId: number | null = null;
+      const onMove = (mv: PointerEvent) => {
+        pts.push(screenToCanvas(mv.clientX, mv.clientY));
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            setDrawingPts([...pts]);
+          });
+        }
+      };
+      const onUp = async () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        setDrawingPts(null);
+        if (pts.length >= 2) {
+          const pathInfo = pointsToSvgPath(pts);
+          await spawnElement('path', pathInfo.x, pathInfo.y, {
+            width: pathInfo.width,
+            height: pathInfo.height,
+            pathData: pathInfo.d,
+            style: { stroke: '#3B82F6', fill: '', shapeVariant: '', collapsed: false },
+          });
+        }
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      return;
+    }
+
+    // Placement tools
+    if (tool !== 'select' && tool !== 'connect') {
+      spawnElement(tool as CanvasElementKind, pt.x - 90, pt.y - 45);
+      return;
+    }
+
+    // Marquee selection on empty canvas
+    setSelectedIds(new Set());
+    setSelectedEdgeId(null);
+    setConnecting(null);
+    const startPt = pt;
+    setMarquee({ x1: startPt.x, y1: startPt.y, x2: startPt.x, y2: startPt.y });
+    let rafId: number | null = null;
+    let lastPt = startPt;
+    const onMove = (mv: PointerEvent) => {
+      lastPt = screenToCanvas(mv.clientX, mv.clientY);
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          setMarquee({ x1: startPt.x, y1: startPt.y, x2: lastPt.x, y2: lastPt.y });
+        });
+      }
+    };
+    const onUp = (up: PointerEvent) => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      const cur = screenToCanvas(up.clientX, up.clientY);
+      const minX = Math.min(startPt.x, cur.x);
+      const maxX = Math.max(startPt.x, cur.x);
+      const minY = Math.min(startPt.y, cur.y);
+      const maxY = Math.max(startPt.y, cur.y);
+      setMarquee(null);
+      if (maxX - minX > 6 || maxY - minY > 6) {
+        const hit = elementsRef.current
+          .filter((el) => el.x + el.width >= minX && el.x <= maxX && el.y + el.height >= minY && el.y <= maxY)
+          .map((el) => el.id);
+        setSelectedIds(new Set(hit));
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Dragging one or multiple elements (rAF-coalesced, 0 Firestore writes during move, 1 batch on pointerUp)
+  const handleStartDrag = useCallback(
+    (e: React.PointerEvent, id: string) => {
+      const canvasId = effectiveCanvasIdRef.current;
+      if (!canvasId) return;
+      const curElements = elementsRef.current;
+      const clicked = curElements.find((el) => el.id === id);
+      if (!clicked) return;
+
+      // Expand selection to include group members
+      const curSelected = selectedIdsRef.current;
+      let activeIds: string[];
+      if (curSelected.has(id)) {
+        activeIds = Array.from(curSelected);
+      } else if (clicked.groupId) {
+        activeIds = curElements.filter((el) => el.groupId === clicked.groupId).map((el) => el.id);
+        setSelectedIds(new Set(activeIds));
+      } else {
+        activeIds = [id];
+      }
+
+      const startMouse = screenToCanvas(e.clientX, e.clientY);
+      const initial = new Map<string, { x: number; y: number; width: number; height: number; rev: number }>();
+      activeIds.forEach((aid) => {
+        const item = curElements.find((el) => el.id === aid);
+        if (item) initial.set(aid, { x: item.x, y: item.y, width: item.width, height: item.height, rev: item.rev });
+      });
+
+      const activeSet = new Set(activeIds);
+      const others = curElements.filter((el) => !activeSet.has(el.id));
+      let moved = false;
+      let latestDrafts: Record<string, { x: number; y: number; width: number; height: number }> = {};
+      let latestGuides: SnapGuide[] = [];
+      let rafId: number | null = null;
+      activeInteractionRef.current = id;
+
+      const onMove = (mv: PointerEvent) => {
+        const cur = screenToCanvas(mv.clientX, mv.clientY);
+        const dx = cur.x - startMouse.x;
+        const dy = cur.y - startMouse.y;
+        if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+        moved = true;
+
+        const primaryInit = initial.get(id);
+        if (!primaryInit) return;
+        const snapped = computeSnapAndGuides(
+          { x: primaryInit.x + dx, y: primaryInit.y + dy, width: primaryInit.width, height: primaryInit.height },
+          others,
+          GRID_SIZE,
+          snapToGridRef.current
+        );
+        const adjDx = snapped.x - primaryInit.x;
+        const adjDy = snapped.y - primaryInit.y;
+        latestGuides = snapped.guides;
+
+        const nextDrafts: Record<string, { x: number; y: number; width: number; height: number }> = {};
+        initial.forEach((box, aid) => {
+          nextDrafts[aid] = {
+            x: Math.round(box.x + adjDx),
+            y: Math.round(box.y + adjDy),
+            width: box.width,
+            height: box.height,
+          };
+        });
+        latestDrafts = nextDrafts;
+
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            setGuides(latestGuides);
+            setDraftBoxes(latestDrafts);
+          });
+        }
+      };
+
+      const onUp = async () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        activeInteractionRef.current = null;
+        setGuides([]);
+        if (!moved) return;
+
+        const commits = Object.entries(latestDrafts).map(([aid, box]) => {
+          const init = initial.get(aid)!;
+          return { id: aid, updates: { x: box.x, y: box.y, rev: init.rev + 1 } };
+        });
+        const reverts = Object.entries(latestDrafts).map(([aid]) => {
+          const init = initial.get(aid)!;
+          return { id: aid, updates: { x: init.x, y: init.y, rev: init.rev + 2 } };
+        });
+        setDraftBoxes({});
+        await runSave(() => batchUpdateCanvasElements(uid, canvasId, commits));
+        pushHistory({
+          undo: () => runSave(() => batchUpdateCanvasElements(uid, canvasId, reverts)),
+          redo: () =>
+            runSave(() =>
+              batchUpdateCanvasElements(
+                uid,
+                canvasId,
+                commits.map((c) => ({ ...c, updates: { ...c.updates, rev: (c.updates.rev ?? 2) + 2 } }))
+              )
+            ),
+        });
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [pushHistory, runSave, screenToCanvas, uid]
+  );
+
+  // Resizing single element (rAF-coalesced, 0 Firestore writes during move, 1 write on pointerUp)
+  const handleStartResize = useCallback(
+    (e: React.PointerEvent, id: string, handle: string) => {
+      const canvasId = effectiveCanvasIdRef.current;
+      if (!canvasId) return;
+      const item = elementsRef.current.find((el) => el.id === id);
+      if (!item) return;
+      const startMouse = screenToCanvas(e.clientX, e.clientY);
+      const orig = { x: item.x, y: item.y, width: item.width, height: item.height, rev: item.rev };
+      let latest = { x: orig.x, y: orig.y, width: orig.width, height: orig.height };
+      let resized = false;
+      let rafId: number | null = null;
+
+      const onMove = (mv: PointerEvent) => {
+        const cur = screenToCanvas(mv.clientX, mv.clientY);
+        const dx = cur.x - startMouse.x;
+        const dy = cur.y - startMouse.y;
+        let { x, y, width, height } = orig;
+        if (handle.includes('e')) width = Math.max(80, orig.width + dx);
+        if (handle.includes('s')) height = Math.max(40, orig.height + dy);
+        if (handle.includes('w')) {
+          width = Math.max(80, orig.width - dx);
+          x = orig.x + (orig.width - width);
+        }
+        if (handle.includes('n')) {
+          height = Math.max(40, orig.height - dy);
+          y = orig.y + (orig.height - height);
+        }
+        if (snapToGridRef.current) {
+          x = Math.round(x / GRID_SIZE) * GRID_SIZE;
+          y = Math.round(y / GRID_SIZE) * GRID_SIZE;
+          width = Math.max(80, Math.round(width / GRID_SIZE) * GRID_SIZE);
+          height = Math.max(40, Math.round(height / GRID_SIZE) * GRID_SIZE);
+        }
+        resized = true;
+        latest = { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            setDraftBoxes({ [id]: latest });
+          });
+        }
+      };
+
+      const onUp = async () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        setDraftBoxes({});
+        if (!resized) return;
+        await runSave(() =>
+          updateCanvasElement(uid, canvasId, id, {
+            ...latest,
+            rev: orig.rev + 1,
+          })
+        );
+        pushHistory({
+          undo: () =>
+            runSave(() =>
+              updateCanvasElement(uid, canvasId, id, {
+                x: orig.x,
+                y: orig.y,
+                width: orig.width,
+                height: orig.height,
+                rev: orig.rev + 2,
+              })
+            ),
+          redo: () =>
+            runSave(() =>
+              updateCanvasElement(uid, canvasId, id, {
+                ...latest,
+                rev: orig.rev + 3,
+              })
+            ),
+        });
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [pushHistory, runSave, screenToCanvas, uid]
+  );
+
+  // Dragging connector from port to target element (rAF-coalesced)
+  const handleStartConnect = useCallback(
+    (e: React.PointerEvent, fromId: string, side: Exclude<AnchorSide, 'auto'>) => {
+      const pt = screenToCanvas(e.clientX, e.clientY);
+      setConnecting({ fromId, fromSide: side, cursor: pt });
+      let rafId: number | null = null;
+      let latestPt = pt;
+      const onMove = (mv: PointerEvent) => {
+        latestPt = screenToCanvas(mv.clientX, mv.clientY);
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            setConnecting((prev) => (prev ? { ...prev, cursor: latestPt } : null));
+          });
+        }
+      };
+      const onUp = () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        setTimeout(() => setConnecting(null), 50);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [screenToCanvas]
+  );
+
+  const handleFinishConnect = useCallback(
+    async (targetId: string, targetSide: Exclude<AnchorSide, 'auto'>) => {
+      const canvasId = effectiveCanvasIdRef.current;
+      const curConnecting = connectingRef.current;
+      if (!canvasId || !curConnecting || curConnecting.fromId === targetId) return;
+      const edgeId = makeId('edge');
+      const newEdge: Omit<CanvasEdge, 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'> = {
+        id: edgeId,
+        sourceId: curConnecting.fromId,
+        targetId,
+        sourceAnchor: curConnecting.fromSide,
+        targetAnchor: targetSide,
+        relationType: defaultEdgeTypeRef.current,
+        routing: 'orthogonal',
+        label: '',
+        sourceMultiplicity: '',
+        targetMultiplicity: '',
+        rev: 1,
+      };
+      setConnecting(null);
+      await runSave(() => createCanvasEdge(uid, canvasId, newEdge));
+      setSelectedEdgeId(edgeId);
+      setSelectedIds(new Set());
+      setInspectorOpen(true);
+      pushHistory({
+        undo: () => runSave(() => deleteCanvasEdge(canvasId, edgeId)),
+        redo: () => runSave(() => createCanvasEdge(uid, canvasId, newEdge)),
+      });
+    },
+    [pushHistory, runSave, uid]
+  );
+
+  const handleUpdateElementRef = useRef(handleUpdateElement);
+  handleUpdateElementRef.current = handleUpdateElement;
+
+  const handleCommitInlineTitle = useCallback(
+    async (id: string, value: string) => {
+      setEditingId(null);
+      editingBaseRevRef.current = null;
+      if (!effectiveCanvasIdRef.current) return;
+      const el = elementsRef.current.find((e) => e.id === id);
+      if (!el) return;
+      const disp = resolveElementDisplay(el, archMapRef.current);
+      if (el.kind === 'math' || el.kind === 'sticky' || el.kind === 'text') {
+        if (value !== el.body) {
+          await handleUpdateElementRef.current(id, { body: value, rev: el.rev + 1 });
+        }
+        return;
+      }
+      if (disp.linkedNode) {
+        if (value.trim() && value.trim() !== disp.linkedNode.name) {
+          await runSave(() =>
+            updateArchitectureNode(uid, disp.linkedNode!.id, {
+              name: value.trim(),
+              rev: disp.linkedNode!.rev + 1,
+            })
+          );
+        }
+      } else if (value !== el.title) {
+        await handleUpdateElementRef.current(id, { title: value, rev: el.rev + 1 });
+      }
+    },
+    [runSave, uid]
+  );
+
+  // Stable action refs for CanvasElementsLayer so memoized items don't re-render on selection changes
+  const duplicateRef = useRef(handleDuplicateSelected);
+  duplicateRef.current = handleDuplicateSelected;
+  const deleteRef = useRef(handleDeleteSelected);
+  deleteRef.current = handleDeleteSelected;
+  const ungroupRef = useRef(handleUngroupSelected);
+  ungroupRef.current = handleUngroupSelected;
+
+  const stableSelectElement = useCallback((id: string, additive: boolean) => {
+    setSelectedEdgeId(null);
+    setSelectedIds((prev) => {
+      if (additive) {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }
+      return prev.has(id) && prev.size > 1 ? prev : new Set([id]);
+    });
+  }, []);
+
+  const stableDoubleClickElement = useCallback((id: string) => {
+    const target = elementsRef.current.find((e) => e.id === id);
+    if (target) {
+      editingBaseRevRef.current = { id, rev: target.rev };
+    }
+    setEditingId(id);
+  }, []);
+
+  const stableDuplicateSelected = useCallback(() => {
+    duplicateRef.current();
+  }, []);
+
+  const stableDeleteSelected = useCallback(() => {
+    deleteRef.current();
+  }, []);
+
+  const stableUngroupSelected = useCallback(() => {
+    ungroupRef.current();
+  }, []);
+
+  const stableToggleInspector = useCallback(() => {
+    setInspectorOpen((v) => !v);
+  }, []);
+
+  const stableSelectEdge = useCallback((edgeId: string) => {
+    setSelectedEdgeId(edgeId);
+    setSelectedIds(new Set());
+    setInspectorOpen(true);
+  }, []);
+
+  const handlePromoteToArch = async (el: CanvasElement) => {
+    if (!effectiveCanvasId) return;
+    const archKind =
+      el.kind === 'uml-interface' ? 'interface' : el.kind === 'uml-enum' ? 'enum' : 'class';
+    const defaultParent = archNodes.find((a) => !a.archived && a.kind === 'package')?.id ||
+      archNodes.find((a) => !a.archived && a.kind === 'layer')?.id || '';
+    const newArchId = await createArchitectureNode(uid, {
+      parentId: defaultParent,
+      kind: archKind,
+      name: el.title || 'NewClass',
+      purpose: '',
+      responsibilities: [],
+      fields: el.umlFields || [],
+      methods: el.umlMethods || [],
+      dependencyIds: [],
+      designNotes: 'Promoted from UML Canvas.',
+      ownerUid: uid,
+      status: 'draft',
+      sortOrder: archNodes.length + 1,
+    });
+    await handleUpdateElement(el.id, { archEntityId: newArchId, rev: el.rev + 1 });
+  };
+
+  const handleCreateNewCanvas = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCanvasName.trim()) return;
+    const id = await createCanvas(uid, newCanvasName.trim(), newCanvasFolder);
+    setNewCanvasName('');
+    onSelectCanvas(id);
+  };
+
+  const handleDropArchOnCanvas = async (e: React.DragEvent) => {
+    e.preventDefault();
+    const archId = e.dataTransfer.getData('text/heckmeck-arch-id');
+    if (!archId || !effectiveCanvasId) return;
+    const node = archMap.get(archId);
+    if (!node) return;
+    const pt = screenToCanvas(e.clientX, e.clientY);
+    const kind: CanvasElementKind =
+      node.kind === 'interface' ? 'uml-interface' : node.kind === 'enum' ? 'uml-enum' : 'uml-class';
+    await spawnElement(kind, pt.x - 115, pt.y - 70, {
+      archEntityId: node.id,
+      title: node.name,
+      width: 240,
+      height: Math.max(130, 64 + (node.fields.length + node.methods.length) * 18),
+    });
+  };
+
+  // Group canvases by folder for collapsible Explorer
+  const canvasesByFolder = useMemo(() => {
+    const map = new Map<string, CanvasMeta[]>();
+    DEFAULT_CANVAS_FOLDERS.forEach((f) => map.set(f, []));
+    activeCanvases.forEach((c) => {
+      const list = map.get(c.folder) || [];
+      list.push(c);
+      map.set(c.folder, list);
+    });
+    return Array.from(map.entries());
+  }, [activeCanvases]);
+
+  const linkableArchNodes = useMemo(
+    () => archNodes.filter((a) => !a.archived && ['class', 'interface', 'enum', 'layer'].includes(a.kind)),
+    [archNodes]
+  );
+
+  // Minimap bounds calculation
+  const minimapBounds = useMemo(() => {
+    if (renderedElements.length === 0) return { minX: 0, minY: 0, width: 1200, height: 800 };
+    const minX = Math.min(...renderedElements.map((e) => e.x)) - 120;
+    const minY = Math.min(...renderedElements.map((e) => e.y)) - 120;
+    const maxX = Math.max(...renderedElements.map((e) => e.x + e.width)) + 120;
+    const maxY = Math.max(...renderedElements.map((e) => e.y + e.height)) + 120;
+    return { minX, minY, width: Math.max(600, maxX - minX), height: Math.max(400, maxY - minY) };
+  }, [renderedElements]);
+
+  const edgeStroke = isDark ? '#7B879B' : '#4B5563';
+  const canvasBgHex = isDark ? '#0D0F12' : '#F6F6F4';
+
+  return (
+    <div
+      ref={stageRef}
+      onWheel={handleWheel}
+      onPointerDown={handleStagePointerDown}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={handleDropArchOnCanvas}
+      className={`relative w-full h-full overflow-hidden select-none bg-[#F6F6F4] dark:bg-[#0D0F12] ${
+        tool === 'pan' || spaceHeld ? 'cursor-grab active:cursor-grabbing' : tool === 'path' ? 'cursor-crosshair' : ''
+      }`}
+    >
+      {/* Subtle architectural dot/grid background scaled with local camera */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          backgroundImage: isDark
+            ? 'radial-gradient(circle, rgba(148,157,170,0.16) 1px, transparent 1px)'
+            : 'radial-gradient(circle, rgba(20,23,28,0.14) 1px, transparent 1px)',
+          backgroundSize: `${Math.max(12, GRID_SIZE * viewport.zoom)}px ${Math.max(12, GRID_SIZE * viewport.zoom)}px`,
+          backgroundPosition: `${viewport.panX}px ${viewport.panY}px`,
+        }}
+      />
+
+      {/* Empty workspace state (no canvases yet) */}
+      {!currentCanvas && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute inset-0 flex flex-col items-center justify-center gap-3 z-10"
+        >
+          <p className="text-sm text-[#5B6370] dark:text-[#8E98A8]">No design canvases yet.</p>
+          <button
+            type="button"
+            onClick={async () => {
+              const id = await createCanvas(uid, 'System Architecture', 'System Architecture');
+              onSelectCanvas(id);
+            }}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-500 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" /> Create First Canvas
+          </button>
+        </div>
+      )}
+
+      {/* Infinite Transformed World Layer */}
+      {currentCanvas && (
+        <div
+          style={{
+            transform: `translate3d(${viewport.panX}px, ${viewport.panY}px, 0) scale(${viewport.zoom})`,
+            transformOrigin: '0 0',
+          }}
+          className="absolute top-0 left-0 w-0 h-0 overflow-visible"
+        >
+          {/* Vector SVG Layer for UML Connectors, Live Draft Path, Alignment Guides & Marquee */}
+          <svg
+            className="absolute top-0 left-0 overflow-visible pointer-events-none"
+            width={1}
+            height={1}
+          >
+            <defs>
+              <marker id="uml-hollow-triangle" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse">
+                <path d="M 1 1 L 11 6 L 1 11 Z" fill={canvasBgHex} stroke={edgeStroke} strokeWidth="1.4" />
+              </marker>
+              <marker id="uml-filled-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                <path d="M 1 1 L 9 5 L 1 9 Z" fill={edgeStroke} />
+              </marker>
+              <marker id="uml-open-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke={edgeStroke} strokeWidth="1.4" />
+              </marker>
+              <marker id="uml-filled-diamond" viewBox="0 0 14 10" refX="1" refY="5" markerWidth="12" markerHeight="9" orient="auto-start-reverse">
+                <path d="M 1 5 L 7 1 L 13 5 L 7 9 Z" fill={edgeStroke} stroke={edgeStroke} strokeWidth="1" />
+              </marker>
+              <marker id="uml-hollow-diamond" viewBox="0 0 14 10" refX="1" refY="5" markerWidth="12" markerHeight="9" orient="auto-start-reverse">
+                <path d="M 1 5 L 7 1 L 13 5 L 7 9 Z" fill={canvasBgHex} stroke={edgeStroke} strokeWidth="1.4" />
+              </marker>
+            </defs>
+
+            {/* Edges (memoized per edge so dragging A only updates edges attached to A) */}
+            {edges.map((edge) => {
+              const s = elementMap.get(edge.sourceId);
+              const t = elementMap.get(edge.targetId);
+              if (!s || !t) return null;
+              return (
+                <CanvasEdgeItem
+                  key={edge.id}
+                  edge={edge}
+                  sourceEl={s}
+                  targetEl={t}
+                  isSelected={selectedEdgeId === edge.id}
+                  edgeStroke={edgeStroke}
+                  isDark={isDark}
+                  onSelectEdge={stableSelectEdge}
+                />
+              );
+            })}
+
+            {/* Live connector rubber-band preview */}
+            {connecting && (() => {
+              const s = elementMap.get(connecting.fromId);
+              if (!s) return null;
+              const sx = s.x + s.width / 2;
+              const sy = s.y + s.height / 2;
+              return (
+                <line
+                  x1={sx}
+                  y1={sy}
+                  x2={connecting.cursor.x}
+                  y2={connecting.cursor.y}
+                  stroke="#3B82F6"
+                  strokeWidth={1.6}
+                  strokeDasharray="4 4"
+                />
+              );
+            })()}
+
+            {/* Live freehand vector stroke */}
+            {drawingPts && drawingPts.length > 1 && (
+              <path
+                d={drawingPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ')}
+                fill="none"
+                stroke="#3B82F6"
+                strokeWidth={2}
+                strokeLinecap="round"
+              />
+            )}
+
+            {/* Smart alignment snap guides */}
+            {guides.map((g, i) =>
+              g.orientation === 'v' ? (
+                <line key={i} x1={g.pos} y1={g.from} x2={g.pos} y2={g.to} stroke="#3B82F6" strokeWidth={1} strokeDasharray="3 3" />
+              ) : (
+                <line key={i} x1={g.from} y1={g.pos} x2={g.to} y2={g.pos} stroke="#3B82F6" strokeWidth={1} strokeDasharray="3 3" />
+              )
+            )}
+
+            {/* Marquee selection box */}
+            {marquee && (
+              <rect
+                x={Math.min(marquee.x1, marquee.x2)}
+                y={Math.min(marquee.y1, marquee.y2)}
+                width={Math.abs(marquee.x2 - marquee.x1)}
+                height={Math.abs(marquee.y2 - marquee.y1)}
+                fill="rgba(59,130,246,0.08)"
+                stroke="#3B82F6"
+                strokeWidth={1 / viewport.zoom}
+              />
+            )}
+          </svg>
+
+          {/* Interactive Vector Elements */}
+          <CanvasElementsLayer
+            elements={renderedElements}
+            archMap={archMap}
+            selectedIds={selectedIds}
+            tool={tool}
+            editingId={editingId}
+            connectingFromId={connecting?.fromId || null}
+            onSelectElement={stableSelectElement}
+            onStartDrag={handleStartDrag}
+            onStartResize={handleStartResize}
+            onStartConnect={handleStartConnect}
+            onFinishConnect={handleFinishConnect}
+            onDoubleClickElement={stableDoubleClickElement}
+            onCommitInlineTitle={handleCommitInlineTitle}
+            onOpenArchEntity={onOpenArchEntity}
+            onDuplicateSelected={stableDuplicateSelected}
+            onDeleteSelected={stableDeleteSelected}
+            onToggleInspector={stableToggleInspector}
+            onUngroupSelected={stableUngroupSelected}
+          />
+        </div>
+      )}
+
+      {/* Element-level Concurrent Conflict Banner (only if 2 teammates edit the exact same element) */}
+      {conflict && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2 rounded-md border border-amber-500/40 bg-white dark:bg-[#161A22] text-xs shadow-sm"
+        >
+          <span>
+            Teammate updated <strong className="font-mono">{conflict.elementTitle}</strong> while you were editing it.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingId(null);
+              editingBaseRevRef.current = null;
+              setConflict(null);
+            }}
+            className="px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-500 cursor-pointer"
+          >
+            Take Teammate&apos;s
+          </button>
+          <button
+            type="button"
+            onClick={() => setConflict(null)}
+            className="px-2.5 py-1 rounded border border-[#DFE1DC] dark:border-[#252A34] cursor-pointer"
+          >
+            Keep Mine
+          </button>
+        </div>
+      )}
+
+      {/* Distraction-Free Exit Trigger */}
+      {distractionFree && (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => setDistractionFree(false)}
+          className="fixed top-3 right-3 z-40 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-[#DFE1DC]/70 dark:border-[#252A34]/70 bg-white/80 dark:bg-[#13161B]/80 backdrop-blur-sm opacity-45 hover:opacity-100 transition-opacity cursor-pointer"
+          title="Exit distraction-free mode (\)"
+        >
+          <Eye className="w-3.5 h-3.5" />
+          Exit Focus
+        </button>
+      )}
+
+      {/* Minimal Top-Left Floating Canvas Bar (hidden in distraction-free mode) */}
+      {!distractionFree && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed top-3 left-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/94 dark:bg-[#13161B]/94 backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            onClick={onToggleStudioNav}
+            title="Switch studio room"
+            className="px-2 py-1 text-xs font-semibold tracking-tight text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] rounded cursor-pointer whitespace-nowrap"
+          >
+            Heckmeck
+          </button>
+          <span className="text-[#DFE1DC] dark:text-[#252A34]">/</span>
+          <button
+            type="button"
+            onClick={() => setExplorerOpen((v) => !v)}
+            title="Toggle canvases & Java classes drawer (B)"
+            className={`inline-flex items-center gap-1.5 px-2 py-1 text-xs rounded transition-colors cursor-pointer whitespace-nowrap ${
+              explorerOpen
+                ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+            }`}
+          >
+            <PanelLeft className="w-3.5 h-3.5" />
+            <span className="max-w-[180px] truncate">{currentCanvas?.name || 'Canvases'}</span>
+          </button>
+          {currentCanvas && (
+            <span className="hidden sm:inline text-[11px] text-[#5B6370] dark:text-[#8E98A8] px-1.5 whitespace-nowrap">
+              {syncState === 'saving' ? 'Saving…' : 'Saved'}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Minimal Top-Right Floating Utility Controls */}
+      {!distractionFree && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed top-3 right-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/94 dark:bg-[#13161B]/94 backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            disabled={undoStack.length === 0}
+            onClick={handleUndo}
+            title="Undo (Ctrl+Z)"
+            className="p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-30 cursor-pointer"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={redoStack.length === 0}
+            onClick={handleRedo}
+            title="Redo (Ctrl+Shift+Z)"
+            className="p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-30 cursor-pointer"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setExportMenuOpen((v) => !v)}
+              title="Export SVG or PNG"
+              className="inline-flex items-center gap-1 px-2 py-1 text-xs text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Export</span>
+            </button>
+            {exportMenuOpen && currentCanvas && (
+              <div className="absolute right-0 mt-1.5 w-40 py-1 rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] shadow-md z-40">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const svg = buildStandaloneCanvasSvg(elements, edges, archMap, isDark);
+                    downloadSvgFile(svg, `${currentCanvas.name.toLowerCase().replace(/\s+/g, '-')}.svg`);
+                    setExportMenuOpen(false);
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-xs hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                >
+                  Export SVG (Vector)
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const svg = buildStandaloneCanvasSvg(elements, edges, archMap, isDark);
+                    await downloadPngFromSvg(svg, `${currentCanvas.name.toLowerCase().replace(/\s+/g, '-')}.png`);
+                    setExportMenuOpen(false);
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-xs hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                >
+                  Export PNG (2x)
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setDistractionFree(true)}
+            title="Distraction-free mode (\)"
+            className="p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
+          >
+            <EyeOff className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Collapsible Floating Explorer Drawer (Collapsed by default while drawing!) */}
+      {!distractionFree && explorerOpen && (
+        <aside
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed top-14 left-3 bottom-16 w-[264px] z-30 flex flex-col border border-[#DFE1DC] dark:border-[#252A34] bg-white/96 dark:bg-[#13161B]/96 backdrop-blur-sm rounded-lg overflow-hidden"
+        >
+          <div className="flex items-center border-b border-[#DFE1DC] dark:border-[#252A34] px-2 pt-2 gap-1">
+            <button
+              type="button"
+              onClick={() => setExplorerTab('canvases')}
+              className={`flex-1 pb-2 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
+                explorerTab === 'canvases'
+                  ? 'border-blue-500 text-[#14171C] dark:text-[#ECEFF4]'
+                  : 'border-transparent text-[#5B6370] dark:text-[#8E98A8]'
+              }`}
+            >
+              Canvases
+            </button>
+            <button
+              type="button"
+              onClick={() => setExplorerTab('arch')}
+              className={`flex-1 pb-2 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
+                explorerTab === 'arch'
+                  ? 'border-blue-500 text-[#14171C] dark:text-[#ECEFF4]'
+                  : 'border-transparent text-[#5B6370] dark:text-[#8E98A8]'
+              }`}
+            >
+              Java Classes
+            </button>
+          </div>
+
+          {explorerTab === 'canvases' ? (
+            <div className="flex-1 flex flex-col overflow-hidden">
+              <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                {canvasesByFolder.map(([folder, items]) => {
+                  const isClosed = collapsedFolders[folder];
+                  return (
+                    <div key={folder}>
+                      <button
+                        type="button"
+                        onClick={() => setCollapsedFolders((p) => ({ ...p, [folder]: !p[folder] }))}
+                        className="w-full flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
+                      >
+                        {isClosed ? <Folder className="w-3.5 h-3.5" /> : <FolderOpen className="w-3.5 h-3.5" />}
+                        <span className="truncate">{folder}</span>
+                        <span className="ml-auto font-mono text-[10px] opacity-60">{items.length}</span>
+                      </button>
+                      {!isClosed && (
+                        <div className="pl-4 space-y-0.5 mt-0.5">
+                          {items.map((c) => (
+                            <div
+                              key={c.id}
+                              onMouseEnter={() => {
+                                if (c.id !== effectiveCanvasId) {
+                                  prefetchCanvasData(c.id);
+                                }
+                              }}
+                              className={`group flex items-center justify-between px-2 py-1 rounded text-xs cursor-pointer ${
+                                c.id === effectiveCanvasId
+                                  ? 'bg-blue-500/12 text-blue-600 dark:text-blue-400 font-medium'
+                                  : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+                              }`}
+                              onClick={() => {
+                                onSelectCanvas(c.id);
+                                setExplorerOpen(false);
+                              }}
+                            >
+                              <span className="truncate">{c.name}</span>
+                              {activeCanvases.length > 1 && (
+                                <button
+                                  type="button"
+                                  title="Archive canvas to Trash"
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    updateCanvasMeta(uid, c.id, { archived: true });
+                                  }}
+                                  className="opacity-0 group-hover:opacity-100 p-0.5 text-[#5B6370] hover:text-red-500 cursor-pointer"
+                                >
+                                  <Archive className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <form
+                onSubmit={handleCreateNewCanvas}
+                className="p-2.5 border-t border-[#DFE1DC] dark:border-[#252A34] space-y-1.5"
+              >
+                <input
+                  type="text"
+                  value={newCanvasName}
+                  onChange={(e) => setNewCanvasName(e.target.value)}
+                  placeholder="New canvas title…"
+                  maxLength={100}
+                  className="w-full px-2.5 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
+                />
+                <div className="flex gap-1.5">
+                  <select
+                    value={newCanvasFolder}
+                    onChange={(e) => setNewCanvasFolder(e.target.value)}
+                    className="flex-1 px-2 py-1 text-[11px] rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
+                  >
+                    {DEFAULT_CANVAS_FOLDERS.map((f) => (
+                      <option key={f} value={f}>{f}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={!newCanvasName.trim()}
+                    className="px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </div>
+              </form>
+            </div>
+          ) : (
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              <div className="px-2 py-1 text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
+                Drag or click to place a live-linked UML entity
+              </div>
+              {linkableArchNodes.map((node) => (
+                <div
+                  key={node.id}
+                  draggable
+                  onDragStart={(e) => e.dataTransfer.setData('text/heckmeck-arch-id', node.id)}
+                  onClick={() => {
+                    const rect = stageRef.current?.getBoundingClientRect();
+                    const cx = rect ? (rect.width / 2 - viewport.panX) / viewport.zoom : 200;
+                    const cy = rect ? (rect.height / 2 - viewport.panY) / viewport.zoom : 200;
+                    const kind: CanvasElementKind =
+                      node.kind === 'interface'
+                        ? 'uml-interface'
+                        : node.kind === 'enum'
+                        ? 'uml-enum'
+                        : node.kind === 'layer'
+                        ? 'arch-layer'
+                        : 'uml-class';
+                    spawnElement(kind, cx - 115, cy - 70, {
+                      archEntityId: node.kind === 'layer' ? '' : node.id,
+                      title: node.name,
+                      width: node.kind === 'layer' ? 500 : 240,
+                      height: node.kind === 'layer' ? 200 : Math.max(130, 64 + (node.fields.length + node.methods.length) * 18),
+                    });
+                    setExplorerOpen(false);
+                  }}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded text-xs hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-grab active:cursor-grabbing"
+                >
+                  <span className="font-mono truncate">{node.name}</span>
+                  <span className="text-[10px] text-[#5B6370] dark:text-[#8E98A8] ml-2 shrink-0">
+                    {node.kind}
+                  </span>
+                </div>
+              ))}
+              {linkableArchNodes.length === 0 && (
+                <div className="px-2 py-4 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                  Define classes in Java Architecture to drag them here.
+                </div>
+              )}
+            </div>
+          )}
+        </aside>
+      )}
+
+      {/* Progressive-Disclosure Floating Contextual Inspector (ONLY shown when selected & opened) */}
+      {!distractionFree && inspectorOpen && (
+        <CanvasInspector
+          selectedElements={selectedElements}
+          selectedEdge={selectedEdge}
+          archNodes={archNodes}
+          archMap={archMap}
+          onClose={() => setInspectorOpen(false)}
+          onUpdateElement={handleUpdateElement}
+          onUpdateArchEntity={(archId, updates) =>
+            runSave(() => updateArchitectureNode(uid, archId, updates))
+          }
+          onPromoteToArch={handlePromoteToArch}
+          onOpenArchEntity={onOpenArchEntity}
+          onUpdateEdge={(id, updates) =>
+            effectiveCanvasId
+              ? runSave(() => updateCanvasEdge(uid, effectiveCanvasId, id, updates))
+              : undefined
+          }
+          onDeleteEdge={(id) => {
+            if (!effectiveCanvasId) return;
+            setSelectedEdgeId(null);
+            runSave(() => deleteCanvasEdge(effectiveCanvasId, id));
+          }}
+          onAlignSelected={handleAlignSelected}
+          onGroupSelected={handleGroupSelected}
+          onUngroupSelected={handleUngroupSelected}
+          onDeleteSelected={handleDeleteSelected}
+        />
+      )}
+
+      {/* Compact Floating Tool Dock (Bottom-Center) */}
+      {!distractionFree && currentCanvas && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/95 dark:bg-[#13161B]/95 backdrop-blur-sm"
+        >
+          <ToolBtn active={tool === 'select'} onClick={() => setTool('select')} title="Select (V)">
+            <MousePointer2 className="w-3.5 h-3.5" />
+          </ToolBtn>
+          <ToolBtn active={tool === 'pan'} onClick={() => setTool('pan')} title="Pan (H or Space)">
+            <Hand className="w-3.5 h-3.5" />
+          </ToolBtn>
+
+          <div className="w-px h-4 bg-[#DFE1DC] dark:bg-[#252A34] mx-1" />
+
+          {/* UML Types Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setUmlMenuOpen((v) => !v);
+                setDiagramMenuOpen(false);
+              }}
+              title="UML Class / Interface / Enum (C)"
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
+                tool.startsWith('uml-')
+                  ? 'bg-blue-600 text-white'
+                  : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+              }`}
+            >
+              <Box className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline font-medium">UML</span>
+              <ChevronDown className="w-3 h-3 opacity-70" />
+            </button>
+            {umlMenuOpen && (
+              <div className="absolute bottom-full mb-2 left-0 w-40 py-1 rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] shadow-md">
+                {(
+                  [
+                    { id: 'uml-class', label: 'UML Class' },
+                    { id: 'uml-interface', label: 'UML Interface' },
+                    { id: 'uml-enum', label: 'UML Enum' },
+                  ] as { id: CanvasTool; label: string }[]
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setTool(item.id);
+                      setUmlMenuOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Diagrams & Layers Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setDiagramMenuOpen((v) => !v);
+                setUmlMenuOpen(false);
+              }}
+              title="Sequence, State, Activity, Layer & Flowchart"
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
+                ['sequence-lifeline', 'state-node', 'activity-node', 'arch-layer', 'flowchart'].includes(tool)
+                  ? 'bg-blue-600 text-white'
+                  : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline font-medium">Diagram</span>
+              <ChevronDown className="w-3 h-3 opacity-70" />
+            </button>
+            {diagramMenuOpen && (
+              <div className="absolute bottom-full mb-2 left-0 w-44 py-1 rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] shadow-md">
+                {(
+                  [
+                    { id: 'sequence-lifeline', label: 'Sequence Lifeline' },
+                    { id: 'state-node', label: 'State Node' },
+                    { id: 'activity-node', label: 'Activity Node' },
+                    { id: 'arch-layer', label: 'Architectural Layer' },
+                    { id: 'flowchart', label: 'Flowchart Step' },
+                  ] as { id: CanvasTool; label: string }[]
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setTool(item.id);
+                      setDiagramMenuOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <ToolBtn
+            active={tool === 'connect'}
+            onClick={() => setTool('connect')}
+            title="UML Connector (L)"
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+          </ToolBtn>
+
+          <div className="w-px h-4 bg-[#DFE1DC] dark:bg-[#252A34] mx-1" />
+
+          <ToolBtn active={tool === 'sticky'} onClick={() => setTool('sticky')} title="Sticky Note (N)">
+            <StickyNote className="w-3.5 h-3.5" />
+          </ToolBtn>
+          <ToolBtn active={tool === 'text'} onClick={() => setTool('text')} title="Text (T)">
+            <Type className="w-3.5 h-3.5" />
+          </ToolBtn>
+          <ToolBtn active={tool === 'math'} onClick={() => setTool('math')} title="Math / LaTeX (M)">
+            <Sigma className="w-3.5 h-3.5" />
+          </ToolBtn>
+          <ToolBtn active={tool === 'path'} onClick={() => setTool('path')} title="Freehand Vector (P)">
+            <Pencil className="w-3.5 h-3.5" />
+          </ToolBtn>
+          <ToolBtn active={tool === 'image'} onClick={() => setTool('image')} title="Image Reference (I)">
+            <ImageIcon className="w-3.5 h-3.5" />
+          </ToolBtn>
+          <ToolBtn active={tool === 'frame'} onClick={() => setTool('frame')} title="Frame (F)">
+            <Frame className="w-3.5 h-3.5" />
+          </ToolBtn>
+
+          {tool === 'connect' && (
+            <select
+              value={defaultEdgeType}
+              onChange={(e) => setDefaultEdgeType(e.target.value as EdgeRelationType)}
+              className="ml-1 px-1.5 py-1 text-[11px] rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
+              title="Default UML connector type"
+            >
+              <option value="association">Association</option>
+              <option value="inheritance">Inheritance</option>
+              <option value="implementation">Implementation</option>
+              <option value="composition">Composition</option>
+              <option value="aggregation">Aggregation</option>
+              <option value="dependency">Dependency</option>
+              <option value="sequence-msg">Sequence Msg</option>
+              <option value="flow">Flow</option>
+            </select>
+          )}
+        </div>
+      )}
+
+      {/* Subtle Bottom-Right Local Viewport & Minimap Controls (Per-User Only) */}
+      {!distractionFree && currentCanvas && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed bottom-3 right-3 z-30 flex flex-col items-end gap-2"
+        >
+          {minimapOpen && (
+            <div className="w-48 h-32 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/95 dark:bg-[#13161B]/95 p-1.5 overflow-hidden">
+              <svg
+                viewBox={`${minimapBounds.minX} ${minimapBounds.minY} ${minimapBounds.width} ${minimapBounds.height}`}
+                className="w-full h-full cursor-pointer"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const rx = (e.clientX - rect.left) / rect.width;
+                  const ry = (e.clientY - rect.top) / rect.height;
+                  const targetX = minimapBounds.minX + rx * minimapBounds.width;
+                  const targetY = minimapBounds.minY + ry * minimapBounds.height;
+                  const stage = stageRef.current?.getBoundingClientRect();
+                  if (stage) {
+                    setViewport((v) => ({
+                      ...v,
+                      panX: stage.width / 2 - targetX * v.zoom,
+                      panY: stage.height / 2 - targetY * v.zoom,
+                    }));
+                  }
+                }}
+              >
+                {renderedElements.map((el) => (
+                  <rect
+                    key={el.id}
+                    x={el.x}
+                    y={el.y}
+                    width={el.width}
+                    height={el.height}
+                    fill={selectedIds.has(el.id) ? '#3B82F6' : isDark ? '#4B5563' : '#94A3B8'}
+                    fillOpacity={0.75}
+                    rx={4}
+                  />
+                ))}
+                {stageRef.current && (
+                  <rect
+                    x={-viewport.panX / viewport.zoom}
+                    y={-viewport.panY / viewport.zoom}
+                    width={stageRef.current.clientWidth / viewport.zoom}
+                    height={stageRef.current.clientHeight / viewport.zoom}
+                    fill="rgba(59,130,246,0.08)"
+                    stroke="#3B82F6"
+                    strokeWidth={Math.max(4, minimapBounds.width / 120)}
+                  />
+                )}
+              </svg>
+            </div>
+          )}
+
+          <div className="flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/94 dark:bg-[#13161B]/94 backdrop-blur-sm text-xs">
+            <button
+              type="button"
+              onClick={() => setSnapToGrid((v) => !v)}
+              title="Toggle grid snapping"
+              className={`p-1 rounded cursor-pointer ${
+                snapToGrid ? 'text-blue-600 dark:text-blue-400' : 'text-[#5B6370] dark:text-[#8E98A8]'
+              }`}
+            >
+              <Grid className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMinimapOpen((v) => !v)}
+              title="Toggle minimap"
+              className={`p-1 rounded cursor-pointer ${
+                minimapOpen ? 'text-blue-600 dark:text-blue-400' : 'text-[#5B6370] dark:text-[#8E98A8]'
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+            </button>
+            <div className="w-px h-3.5 bg-[#DFE1DC] dark:bg-[#252A34] mx-0.5" />
+            <button
+              type="button"
+              onClick={() => setViewport((v) => ({ ...v, zoom: Math.max(0.2, +(v.zoom - 0.15).toFixed(2)) }))}
+              className="p-1 text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
+              title="Zoom out"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={handleFitView}
+              className="px-1.5 font-mono text-[11px] tabular-nums text-[#14171C] dark:text-[#ECEFF4] hover:text-blue-500 cursor-pointer"
+              title="Fit diagram to viewport (Ctrl+0)"
+            >
+              {Math.round(viewport.zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewport((v) => ({ ...v, zoom: Math.min(2.5, +(v.zoom + 0.15).toFixed(2)) }))}
+              className="p-1 text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
+              title="Zoom in"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={handleFitView}
+              className="p-1 text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
+              title="Fit view"
+            >
+              <Maximize2 className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const ToolBtn: React.FC<{
+  active: boolean;
+  onClick: () => void;
+  title: string;
+  children: React.ReactNode;
+}> = ({ active, onClick, title, children }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    title={title}
+    className={`p-1.5 rounded transition-colors cursor-pointer ${
+      active
+        ? 'bg-blue-600 text-white'
+        : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
+    }`}
+  >
+    {children}
+  </button>
+);

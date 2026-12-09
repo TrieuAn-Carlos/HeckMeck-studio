@@ -1,0 +1,150 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Public Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+  }
+
+  h1, h2, h3, h4, button, nav {
+    font-family: var(--font-display);
+  }
+
+  code, pre, kbd, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Subtle engineering studio scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 138, 155, 0.28);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 138, 155, 0.48);
+}
+
+/* Prose styling for Game Design & Notebook documents */
+.studio-prose {
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.7;
+  color: inherit;
+}
+.studio-prose h1 {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin-top: 1.75rem;
+  margin-bottom: 0.75rem;
+}
+.studio-prose h2 {
+  font-family: var(--font-display);
+  font-size: 1.1875rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+}
+.studio-prose h3 {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 1.25rem;
+  margin-bottom: 0.4rem;
+}
+.studio-prose p {
+  margin-bottom: 0.85rem;
+}
+.studio-prose ul, .studio-prose ol {
+  padding-left: 1.35rem;
+  margin-bottom: 0.85rem;
+}
+.studio-prose ul {
+  list-style-type: disc;
+}
+.studio-prose ol {
+  list-style-type: decimal;
+}
+.studio-prose li {
+  margin-bottom: 0.25rem;
+}
+.studio-prose code:not(pre code) {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  padding: 0.12rem 0.35rem;
+  border-radius: 3px;
+  background: rgba(128, 138, 155, 0.14);
+}
+.studio-prose pre {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  padding: 0.9rem 1.05rem;
+  border-radius: 6px;
+  overflow-x: auto;
+  margin: 1rem 0;
+  border: 1px solid rgba(128, 138, 155, 0.2);
+  background: rgba(13, 15, 18, 0.04);
+}
+.dark .studio-prose pre {
+  background: #13161B;
+  border-color: #252A34;
+}
+.studio-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 0.875rem;
+}
+.studio-prose th, .studio-prose td {
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid rgba(128, 138, 155, 0.2);
+}
+.studio-prose th {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 0.8125rem;
+}
+.studio-prose blockquote {
+  padding: 0.5rem 1rem;
+  margin: 1rem 0;
+  border: 1px solid rgba(128, 138, 155, 0.22);
+  border-radius: 6px;
+  opacity: 0.88;
+}
+.studio-prose hr {
+  border: 0;
+  border-top: 1px solid rgba(128, 138, 155, 0.2);
+  margin: 1.5rem 0;
+}
+.studio-prose img {
+  max-width: 100%;
+  border-radius: 6px;
+  margin: 0.75rem 0;
+}
+

@@ -1,0 +1,6 @@
+{
+  "name": "Heckmeck Studio",
+  "description": "Private collaborative software design studio for a three-person Java Heckmeck team: technical vector UML canvas, live-linked Java architecture explorer, game design room, work division, and engineering notebook.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
