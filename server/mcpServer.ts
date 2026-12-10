@@ -1,6 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import type { Request, Response } from 'express';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 import { WORKSPACE_ID } from './mcpConfig.ts';
 import type { AuthenticatedMcpContext } from './mcpAuth.ts';
@@ -478,23 +477,45 @@ export function createHeckmeckMcpServer(ctx: AuthenticatedMcpContext): McpServer
 }
 
 /**
- * Handles a stateless Streamable HTTP MCP request using the official SDK transport.
+ * Handles a stateless Streamable HTTP MCP request using the official Web Standards SDK transport.
+ * Runs identically in Node.js (via Hono/Express bridge) and Cloudflare Workers.
  */
 export async function handleStatelessMcpHttpRequest(
-  req: Request,
-  res: Response,
+  request: Request,
   ctx: AuthenticatedMcpContext
-): Promise<void> {
+): Promise<Response> {
+  if (request.method === 'GET') {
+    return new Response(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        error: {
+          code: -32000,
+          message: 'Method Not Allowed: stateless MCP server accepts POST and DELETE requests.',
+        },
+        id: null,
+      }),
+      {
+        status: 405,
+        headers: {
+          'Content-Type': 'application/json',
+          Allow: 'POST, DELETE',
+        },
+      }
+    );
+  }
+
   const server = createHeckmeckMcpServer(ctx);
-  const transport = new StreamableHTTPServerTransport({
+  const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+    maxRequestBodySize: 512 * 1024,
   });
 
-  res.on('close', () => {
-    transport.close().catch(() => {});
-    server.close().catch(() => {});
-  });
-
-  await server.connect(transport);
-  await transport.handleRequest(req, res, req.body);
+  try {
+    await server.connect(transport);
+    return await transport.handleRequest(request);
+  } finally {
+    await transport.close().catch(() => {});
+    await server.close().catch(() => {});
+  }
 }

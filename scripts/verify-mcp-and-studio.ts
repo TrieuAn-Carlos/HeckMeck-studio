@@ -1,9 +1,10 @@
 /**
- * Automated Verification Suite for Heckmeck Studio (Phases A–D)
- * Tests security gates, OAuth 2.1 discovery/DCR, MCP SDK protocol, read-only enforcement,
+ * Automated Verification Suite for Heckmeck Studio (Phases A–E)
+ * Tests security gates, OAuth 2.1 discovery/DCR, MCP WebStandard SDK protocol, read-only enforcement,
  * architecture validation (errors vs advisory warnings), UML layout & manual-position preservation,
  * human-only SHA-256 approval binding, stale-revision protection, audit log hygiene,
- * concurrency-safe rollback, and Vietnamese tutorial sandbox isolation.
+ * concurrency-safe rollback, Vietnamese tutorial sandbox isolation,
+ * AND dual-runtime parity + conflict guards between Node/AI Studio (`server.ts`) and Cloudflare Workers (`worker.ts`).
  *
  * Uses an in-memory FirestoreRestClient harness so tests NEVER modify live production data.
  */
@@ -13,6 +14,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { SignJWT } from 'jose';
 import { createApiApp } from '../server';
+import cloudflareWorker, { type CloudflareWorkerEnv } from '../worker';
 import {
   AUTHORIZED_MCP_EMAIL,
   WORKSPACE_ID,
@@ -27,14 +29,11 @@ import {
 import {
   applyApprovedProposal,
   approveProposalByHuman,
-  buildProposalPreview,
   createStagedProposal,
   executeSafeRollback,
   inspectAuditRollback,
 } from '../server/mcpChangesets';
-import { createHeckmeckMcpServer } from '../server/mcpServer';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import express from 'express';
+import { handleStatelessMcpHttpRequest } from '../server/mcpServer';
 
 // --- In-Memory FirestoreRestClient Harness (Zero Live DB Side Effects) ---
 class InMemoryFirestoreHarness {
@@ -52,7 +51,9 @@ class InMemoryFirestoreHarness {
     return this.store.get(relPath) || null;
   }
 
-  async getDoc<T = Record<string, unknown>>(relPath: string): Promise<(T & { id: string; _updateTime?: string }) | null> {
+  async getDoc<T = Record<string, unknown>>(
+    relPath: string
+  ): Promise<(T & { id: string; _updateTime?: string }) | null> {
     const found = this.store.get(relPath);
     if (!found) return null;
     const parts = relPath.split('/');
@@ -62,7 +63,9 @@ class InMemoryFirestoreHarness {
     };
   }
 
-  async listDocs<T = Record<string, unknown>>(collectionRelPath: string): Promise<(T & { id: string; _updateTime?: string })[]> {
+  async listDocs<T = Record<string, unknown>>(
+    collectionRelPath: string
+  ): Promise<(T & { id: string; _updateTime?: string })[]> {
     const prefix = `${collectionRelPath.replace(/\/+$/, '')}/`;
     const out: (T & { id: string; _updateTime?: string })[] = [];
     for (const [k, v] of this.store.entries()) {
@@ -75,7 +78,6 @@ class InMemoryFirestoreHarness {
   }
 
   async commitWrites(writes: AtomicCommitWrite[]): Promise<void> {
-    // Stage & validate preconditions first for true atomic semantics
     const nowIso = new Date().toISOString();
     const nextSnapshot = new Map(this.store);
     for (const w of writes) {
@@ -192,9 +194,11 @@ async function runTests() {
   };
 
   // Set deterministic test master key to verify cross-instance / cold-start persistence
-  process.env.MCP_MASTER_KEY = 'test-master-key-for-automated-verification-32bytes';
+  const testMasterKey = 'test-master-key-for-automated-verification-32bytes';
+  process.env.MCP_MASTER_KEY = testMasterKey;
+  delete process.env.APP_URL;
 
-  // --- TEST 1: HTTP Security & OAuth 2.1 Discovery / DCR ---
+  // --- TEST 1: HTTP Security & OAuth 2.1 Discovery / DCR (Node Express -> Hono Adapter) ---
   const app = createApiApp();
   const server = await new Promise<http.Server>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -202,6 +206,18 @@ async function runTests() {
   const addr = server.address();
   assert(addr && typeof addr === 'object');
   const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const wrongEmailPat = `heck_pat_${encryptEnvelope(
+    JSON.stringify({
+      v: 1,
+      kind: 'pat',
+      grantId: 'grt_1',
+      uid: 'uid_teammate_2',
+      email: 'teammate2@gmail.com',
+      scopes: ['mcp:read'],
+      fbRefreshToken: 'fake',
+    })
+  )}`;
 
   try {
     // 1a. Unauthenticated /api/mcp must return 401 with RFC 9728 WWW-Authenticate challenge
@@ -242,9 +258,24 @@ async function runTests() {
       `${baseUrl}/oauth/authorize?response_type=code&client_id=${encodeURIComponent(dcr.client_id)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:8765/callback')}&code_challenge=abc1234567890&code_challenge_method=S256`
     );
     assert.equal(authzPageRes.status, 200);
+    assert.equal(authzPageRes.headers.get('cache-control'), 'no-store');
     pass('Stateless RFC 7591 DCR client registration & PKCE S256 authorization page verified');
 
-    // 1d. Tampered PAT, wrong-account PAT, wrong-audience JWT, and MCP PAT on admin route all rejected
+    // 1d. Form-urlencoded OAuth token endpoint cleanly rejects invalid grant with 400 JSON (never 500)
+    const formTokenRes = await fetch(`${baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: 'heck_code_invalid',
+        code_verifier: 'verifier123',
+      }).toString(),
+    });
+    assert.equal(formTokenRes.status, 400);
+    const formTokenJson = (await formTokenRes.json()) as { error?: string };
+    assert.equal(formTokenJson.error, 'invalid_grant');
+
+    // 1e. Tampered PAT, wrong-account PAT, wrong-audience JWT, and MCP PAT on admin route all rejected
     const badPatRes = await fetch(`${baseUrl}/api/mcp`, {
       method: 'POST',
       headers: { Authorization: 'Bearer heck_pat_invalid.tampered.token', 'Content-Type': 'application/json' },
@@ -252,17 +283,6 @@ async function runTests() {
     });
     assert.equal(badPatRes.status, 401);
 
-    const wrongEmailPat = `heck_pat_${encryptEnvelope(
-      JSON.stringify({
-        v: 1,
-        kind: 'pat',
-        grantId: 'grt_1',
-        uid: 'uid_teammate_2',
-        email: 'teammate2@gmail.com',
-        scopes: ['mcp:read'],
-        fbRefreshToken: 'fake',
-      })
-    )}`;
     const wrongEmailRes = await fetch(`${baseUrl}/api/mcp`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${wrongEmailPat}`, 'Content-Type': 'application/json' },
@@ -290,7 +310,7 @@ async function runTests() {
     });
     assert.equal(wrongAudRes.status, 401);
 
-    // 1e. AI PAT presented to owner-only approval or status routes (via header OR JSON body) MUST be rejected (403)
+    // 1f. AI PAT presented to owner-only approval or status routes (via header OR JSON body) MUST be rejected (403)
     const selfApproveAttempt = await fetch(`${baseUrl}/api/mcp-admin/proposals/prop_1/approve`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${wrongEmailPat}`, 'Content-Type': 'application/json' },
@@ -306,43 +326,116 @@ async function runTests() {
     assert.equal(bodyPatAdminStatus.status, 403);
     const bodyPatJson = (await bodyPatAdminStatus.json()) as { error?: string };
     assert(typeof bodyPatJson.error === 'string' && bodyPatJson.error.length > 0);
-    pass('Invalid/tampered tokens (401), non-owner email (403), wrong RFC 8707 audience (401), and AI self-approval/status via PAT (403) rejected');
+    pass('Invalid/tampered tokens (401), non-owner email (403), wrong RFC 8707 audience (401), form-urlencoded OAuth rejection (400), and AI self-approval/status via PAT (403) rejected');
+
+    // --- TEST 2: Dual-Runtime Parity (Node Express Adapter vs. Cloudflare Worker `worker.ts`) ---
+    const workerOrigin = 'https://heckmeck-studio.example.workers.dev';
+    const workerEnv: CloudflareWorkerEnv = {
+      MCP_MASTER_KEY: testMasterKey,
+      APP_URL: workerOrigin,
+      ASSETS: {
+        fetch: async (req: Request) =>
+          new Response(`<html>SPA:${new URL(req.url).pathname}</html>`, {
+            status: 200,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          }),
+      },
+    };
+
+    const wf = (relPath: string, init?: RequestInit) =>
+      cloudflareWorker.fetch(new Request(`${workerOrigin}${relPath}`, init), workerEnv);
+
+    // 2a. Discovery parity & Cloudflare Worker env.APP_URL propagation
+    const wPrmRes = await wf('/.well-known/oauth-protected-resource');
+    assert.equal(wPrmRes.status, 200);
+    const wPrm = (await wPrmRes.json()) as { resource: string; authorization_servers: string[] };
+    assert.equal(wPrm.resource, `${workerOrigin}/api/mcp`);
+    assert.deepEqual(wPrm.authorization_servers, [workerOrigin]);
+
+    const wAsmRes = await wf('/.well-known/oauth-authorization-server');
+    assert.equal(wAsmRes.status, 200);
+    const wAsm = (await wAsmRes.json()) as { issuer: string; token_endpoint: string };
+    assert.equal(wAsm.issuer, workerOrigin);
+    assert.equal(wAsm.token_endpoint, `${workerOrigin}/oauth/token`);
+
+    // 2b. Unauthenticated /api/mcp on Cloudflare Worker returns exact 401 + RFC 9728 header
+    const wUnauth = await wf('/api/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'initialize', id: 1 }),
+    });
+    assert.equal(wUnauth.status, 401);
+    assert.equal(
+      wUnauth.headers.get('www-authenticate'),
+      `Bearer resource_metadata="${workerOrigin}/.well-known/oauth-protected-resource"`
+    );
+
+    // 2c. DCR + Authorize + PAT rejection parity on Cloudflare Worker
+    const wDcrRes = await wf('/oauth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Claude Code CLI',
+        redirect_uris: ['http://127.0.0.1:54321/callback'],
+      }),
+    });
+    assert.equal(wDcrRes.status, 201);
+    const wDcr = (await wDcrRes.json()) as { client_id: string };
+    assert(wDcr.client_id.startsWith('dcr_'));
+
+    const wAuthzRes = await wf(
+      `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(wDcr.client_id)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:54321/callback')}&code_challenge=xyz1234567890&code_challenge_method=S256`
+    );
+    assert.equal(wAuthzRes.status, 200);
+    assert.equal(wAuthzRes.headers.get('cache-control'), 'no-store');
+
+    const wAdminPat = await wf('/api/mcp-admin/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ firebaseIdToken: wrongEmailPat }),
+    });
+    assert.equal(wAdminPat.status, 403);
+
+    // 2d. Unmatched backend paths NEVER fall through to SPA HTML on either Node or Cloudflare Worker
+    const [node404, worker404, workerWellKnown404] = await Promise.all([
+      fetch(`${baseUrl}/api/non-existent-route`),
+      wf('/api/non-existent-route'),
+      wf('/.well-known/does-not-exist'),
+    ]);
+    assert.equal(node404.status, 404);
+    assert.equal(worker404.status, 404);
+    assert.equal(workerWellKnown404.status, 404);
+    assert.deepEqual(await node404.json(), { error: 'Not found.' });
+    assert.deepEqual(await worker404.json(), { error: 'Not found.' });
+
+    // 2e. Frontend SPA path delegates cleanly to env.ASSETS on Cloudflare Worker
+    const wSpaRes = await wf('/rooms/architecture');
+    assert.equal(wSpaRes.status, 200);
+    assert((await wSpaRes.text()).includes('SPA:/rooms/architecture'));
+
+    pass('Dual-runtime parity verified: Node/AI Studio adapter and Cloudflare Worker return identical OAuth, MCP auth, 404 JSON, and SPA routing');
   } finally {
     server.close();
   }
 
-  // --- TEST 2: Official MCP SDK Protocol + Read-Only Enforcement + Malformed Input Rejection ---
+  // --- TEST 3: Official MCP SDK WebStandard Streamable HTTP Protocol + Read-Only Enforcement ---
   const ownerUid = 'uid_owner_trieuan';
   const harness = new InMemoryFirestoreHarness();
   seedBaselineWorkspace(harness, ownerUid);
   const fsClient = harness as unknown as FirestoreRestClient;
 
-  const mcpTestApp = express();
-  mcpTestApp.use(express.json());
-  mcpTestApp.post('/mcp-ro', async (req, res) => {
-    const srv = createHeckmeckMcpServer({
-      ownerUid,
-      email: AUTHORIZED_MCP_EMAIL,
-      grantId: 'grt_ro',
-      scopes: new Set(['mcp:read']),
-      authKind: 'pat',
-      fs: fsClient,
-      firebaseIdToken: 'mock_token',
-    });
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    await srv.connect(transport);
-    await transport.handleRequest(req, res, req.body);
-  });
-
-  const mcpSrv = await new Promise<http.Server>((resolve) => {
-    const s = mcpTestApp.listen(0, '127.0.0.1', () => resolve(s));
-  });
-  const mcpAddr = mcpSrv.address();
-  assert(mcpAddr && typeof mcpAddr === 'object');
-  const mcpUrl = `http://127.0.0.1:${mcpAddr.port}/mcp-ro`;
+  const roCtx = {
+    ownerUid,
+    email: AUTHORIZED_MCP_EMAIL,
+    grantId: 'grt_ro',
+    scopes: new Set<'mcp:read' | 'mcp:propose'>(['mcp:read']),
+    authKind: 'pat' as const,
+    fs: fsClient,
+    firebaseIdToken: 'mock_token',
+  };
 
   const rpc = async (method: string, params: Record<string, unknown>, id: number) => {
-    const res = await fetch(mcpUrl, {
+    const req = new Request('https://heckmeck-studio.example.workers.dev/api/mcp', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -350,72 +443,75 @@ async function runTests() {
       },
       body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
     });
+    const res = await handleStatelessMcpHttpRequest(req, roCtx);
+    assert.equal(res.status, 200);
     const text = await res.text();
-    // StreamableHTTPServerTransport may respond with SSE or JSON
     if (text.trim().startsWith('event:') || text.includes('data:')) {
-      const dataLine = text
-        .split('\n')
-        .find((l) => l.startsWith('data:'));
+      const dataLine = text.split('\n').find((l) => l.startsWith('data:'));
       return JSON.parse((dataLine || 'data:{}').slice(5).trim());
     }
     return JSON.parse(text);
   };
 
-  try {
-    const init = await rpc(
-      'initialize',
-      {
-        protocolVersion: '2025-03-26',
-        capabilities: {},
-        clientInfo: { name: 'verify-suite', version: '1.0.0' },
+  const init = await rpc(
+    'initialize',
+    {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'verify-suite', version: '1.0.0' },
+    },
+    1
+  );
+  assert(init.result?.serverInfo?.name === 'heckmeck-studio-mcp');
+
+  const toolsResp = await rpc('tools/list', {}, 2);
+  const toolNames: string[] = (toolsResp.result?.tools || []).map((t: { name: string }) => t.name);
+  assert(toolNames.includes('get_project_context'));
+  assert(toolNames.includes('get_entity_context'));
+  assert(toolNames.includes('validate_architecture'));
+  assert(toolNames.includes('propose_changes'));
+  assert(!toolNames.some((n) => n.includes('approve') || n.includes('delete') || n.includes('reset')));
+
+  const ctxResp = await rpc('tools/call', { name: 'get_project_context', arguments: { detail: 'compact' } }, 3);
+  const ctxJson = JSON.parse(ctxResp.result.content[0].text);
+  assert.equal(ctxJson.counts.architectureNodes, 2);
+
+  // Read-only token MUST NOT be allowed to propose changes
+  const roWriteResp = await rpc(
+    'tools/call',
+    {
+      name: 'propose_changes',
+      arguments: {
+        title: 'Should fail',
+        operations: [{ op: 'create_canvas', name: 'Nope' }],
       },
-      1
-    );
-    assert(init.result?.serverInfo?.name === 'heckmeck-studio-mcp');
+    },
+    4
+  );
+  assert.equal(roWriteResp.result.isError, true);
+  assert(roWriteResp.result.content[0].text.includes('INSUFFICIENT_SCOPE'));
 
-    const toolsResp = await rpc('tools/list', {}, 2);
-    const toolNames: string[] = (toolsResp.result?.tools || []).map((t: { name: string }) => t.name);
-    assert(toolNames.includes('get_project_context'));
-    assert(toolNames.includes('get_entity_context'));
-    assert(toolNames.includes('validate_architecture'));
-    assert(toolNames.includes('propose_changes'));
-    assert(!toolNames.some((n) => n.includes('approve') || n.includes('delete') || n.includes('reset')));
+  // Malformed tool input MUST be rejected
+  const badInputResp = await rpc(
+    'tools/call',
+    {
+      name: 'get_entity_context',
+      arguments: {},
+    },
+    5
+  );
+  assert.equal(badInputResp.result.isError, true);
 
-    const ctxResp = await rpc('tools/call', { name: 'get_project_context', arguments: { detail: 'compact' } }, 3);
-    const ctxJson = JSON.parse(ctxResp.result.content[0].text);
-    assert.equal(ctxJson.counts.architectureNodes, 2);
+  // Stateless GET /api/mcp returns clean 405 JSON instead of hanging Worker SSE stream
+  const getMcpRes = await handleStatelessMcpHttpRequest(
+    new Request('https://heckmeck-studio.example.workers.dev/api/mcp', { method: 'GET' }),
+    roCtx
+  );
+  assert.equal(getMcpRes.status, 405);
+  assert.equal(getMcpRes.headers.get('allow'), 'POST, DELETE');
+  pass('Official MCP SDK WebStandard Streamable HTTP handshake, tool list, read-only enforcement, malformed input rejection, and stateless GET 405 passed');
 
-    // Read-only token MUST NOT be allowed to propose changes
-    const roWriteResp = await rpc(
-      'tools/call',
-      {
-        name: 'propose_changes',
-        arguments: {
-          title: 'Should fail',
-          operations: [{ op: 'create_canvas', name: 'Nope' }],
-        },
-      },
-      4
-    );
-    assert.equal(roWriteResp.result.isError, true);
-    assert(roWriteResp.result.content[0].text.includes('INSUFFICIENT_SCOPE'));
-
-    // Malformed tool input MUST be rejected
-    const badInputResp = await rpc(
-      'tools/call',
-      {
-        name: 'get_entity_context',
-        arguments: {},
-      },
-      5
-    );
-    assert.equal(badInputResp.result.isError, true);
-    pass('Official MCP SDK Streamable HTTP handshake, tool list, read-only enforcement, and malformed input rejection passed');
-  } finally {
-    mcpSrv.close();
-  }
-
-  // --- TEST 3: Deterministic Architecture Validation (Errors vs Advisory Warnings) ---
+  // --- TEST 4: Deterministic Architecture Validation (Errors vs Advisory Warnings) ---
   const valSnap: LoadedWorkspaceSnapshot = {
     workspace: { id: WORKSPACE_ID, title: 'Heckmeck Studio', ownerUid, memberUids: [ownerUid] },
     members: [],
@@ -434,7 +530,7 @@ async function runTests() {
               height: 120,
               zIndex: 1,
               groupId: '',
-              archEntityId: '', // Unlinked draft UML -> MUST be advisory warning, NOT error!
+              archEntityId: '',
               title: 'DraftHelper',
               body: '',
               umlFields: [],
@@ -461,7 +557,7 @@ async function runTests() {
         responsibilities: [],
         fields: [],
         methods: [],
-        dependencyIds: ['a2'], // Cycle A <-> B -> MUST be advisory warning!
+        dependencyIds: ['a2'],
         designNotes: '',
         ownerUid,
         status: 'draft',
@@ -480,7 +576,7 @@ async function runTests() {
         responsibilities: [],
         fields: [],
         methods: [],
-        dependencyIds: ['a1', 'missing_ref'], // missing_ref -> confirmed error!
+        dependencyIds: ['a1', 'missing_ref'],
         designNotes: '',
         ownerUid,
         status: 'draft',
@@ -504,7 +600,7 @@ async function runTests() {
   assert(valReport.disclaimer.includes('NOT Java compilation'));
   pass('Architecture validator distinguishes confirmed errors from advisory warnings (unlinked drafts & cycles)');
 
-  // --- TEST 4: Batch Changeset, Auto-Layout, Manual Position Preservation, Human Approval, Stale Revision & Safe Rollback ---
+  // --- TEST 5: Batch Changeset, Auto-Layout, Manual Position Preservation, Human Approval, Stale Revision & Safe Rollback ---
   const batchProp = await createStagedProposal(fsClient, ownerUid, {
     title: 'Add DicePool & link to existing Core Domain UML',
     summary: 'Creates DicePool class, links UML box on existing diagram without moving Grill, updates Grill, adds work item & note.',
@@ -561,7 +657,6 @@ async function runTests() {
     ],
   });
 
-  // Verify visual preview preserved Grill's exact manual coordinates (140, 220) and laid out DicePool without overlap!
   const mainVisual = batchProp.preview.visualCanvases.find((v) => v.canvasId === 'cvs_main');
   assert(mainVisual, 'Expected visual canvas diff for cvs_main');
   const grillAfter = mainVisual.afterElements.find((e) => e.id === 'el_grill_manual');
@@ -570,16 +665,13 @@ async function runTests() {
   assert(diceAfter && diceAfter.x >= 140 + 240, 'New UML box must be auto-placed in open whitespace without overlapping existing element');
   assert.equal(mainVisual.afterEdges.length, 1);
 
-  // Applying BEFORE human approval MUST fail
   await assert.rejects(
     () => applyApprovedProposal(fsClient, ownerUid, batchProp.proposalId, 'mcp'),
     /APPROVAL_REQUIRED/
   );
 
-  // Human approves exact hash
   await approveProposalByHuman(fsClient, ownerUid, batchProp.proposalId, batchProp.changesetHash);
 
-  // Simulate teammate concurrently editing Grill (rev 2 -> rev 3) BEFORE apply -> MUST fail with STALE_REVISION!
   const grillRaw = harness.getRaw(`workspaces/${WORKSPACE_ID}/architectureNodes/arch_cls_grill`)!;
   harness.seed(`workspaces/${WORKSPACE_ID}/architectureNodes/arch_cls_grill`, {
     ...grillRaw,
@@ -592,7 +684,6 @@ async function runTests() {
   );
   pass('Batch changeset preserved manual coordinates, blocked unapproved apply, and rejected stale revision on concurrent teammate edit');
 
-  // Now create a fresh proposal against rev 3, approve, apply atomically, then test concurrency-safe rollback!
   const prop2 = await createStagedProposal(fsClient, ownerUid, {
     title: 'Fresh DicePool batch after rev 3',
     operations: [
@@ -616,7 +707,6 @@ async function runTests() {
   const applied = await applyApprovedProposal(fsClient, ownerUid, prop2.proposalId, 'mcp');
   assert.equal(applied.appliedCount, 2);
 
-  // Verify audit log exists and contains ZERO secrets/tokens
   const auditDoc = await harness.getDoc<Record<string, unknown>>(
     `workspaces/${WORKSPACE_ID}/mcpAuditLogs/${applied.auditId}`
   );
@@ -624,7 +714,6 @@ async function runTests() {
   const auditJsonStr = JSON.stringify(auditDoc);
   assert(!auditJsonStr.includes('heck_pat_') && !auditJsonStr.includes('refresh_token'));
 
-  // Simulate teammate editing Grill AFTER MCP apply (rev 4 -> rev 5)
   const grillPost = harness.getRaw(`workspaces/${WORKSPACE_ID}/architectureNodes/arch_cls_grill`)!;
   assert.equal(grillPost.rev, 4);
   harness.seed(`workspaces/${WORKSPACE_ID}/architectureNodes/arch_cls_grill`, {
@@ -633,7 +722,6 @@ async function runTests() {
     purpose: 'Teammate newer edit that rollback must preserve!',
   });
 
-  // Rollback inspection MUST detect 1 concurrent human edit & full rollback MUST refuse
   const rbCheck = await inspectAuditRollback(fsClient, applied.auditId);
   assert.equal(rbCheck.conflictCount, 1);
   assert.equal(rbCheck.safeCount, 1);
@@ -642,7 +730,6 @@ async function runTests() {
     /CONCURRENT_EDIT_CONFLICT/
   );
 
-  // Partial rollback restores untouched created entity (archives it) while PRESERVING teammate's newer edit on Grill!
   const rbRes = await executeSafeRollback(fsClient, ownerUid, applied.auditId, true);
   assert.equal(rbRes.result, 'partial_rollback');
   assert.equal(rbRes.rolledBackCount, 1);
@@ -651,7 +738,53 @@ async function runTests() {
   assert.equal(grillAfterRollback.purpose, 'Teammate newer edit that rollback must preserve!');
   pass('Atomic apply, secret-free audit log, and concurrency-safe rollback preserving teammate edits passed');
 
-  // --- TEST 5: In-App Vietnamese Tutorial Practice Mode Isolation Audit ---
+  // --- TEST 6: Cloudflare Workers Compatibility & AI Studio Non-Conflict Guard ---
+  const workerBundleFiles = [
+    'worker.ts',
+    'server/apiApp.ts',
+    'server/mcpConfig.ts',
+    'server/mcpAuth.ts',
+    'server/mcpServer.ts',
+    'server/firebaseAuthRest.ts',
+    'server/mcpChangesets.ts',
+    'server/mcpValidatorAndContext.ts',
+    'server/mcpLayoutEngine.ts',
+  ];
+  const forbiddenInWorker = [
+    /from\s+['"]node:fs['"]/,
+    /from\s+['"]node:http['"]/,
+    /from\s+['"]node:https['"]/,
+    /from\s+['"]node:net['"]/,
+    /from\s+['"]express['"]/,
+    /from\s+['"]dotenv/,
+    /from\s+['"]vite['"]/,
+    /from\s+['"]firebase-admin/,
+  ];
+  for (const relFile of workerBundleFiles) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), relFile), 'utf8');
+    for (const pattern of forbiddenInWorker) {
+      assert(
+        !pattern.test(src),
+        `${relFile} contains forbidden Node-only import (${pattern}) that breaks Cloudflare Workers`
+      );
+    }
+  }
+
+  const wranglerSrc = fs.readFileSync(path.resolve(process.cwd(), 'wrangler.jsonc'), 'utf8');
+  assert(wranglerSrc.includes('"main": "worker.ts"'), 'wrangler.jsonc must point main to worker.ts');
+  assert(wranglerSrc.includes('nodejs_compat'), 'wrangler.jsonc must enable nodejs_compat');
+  assert(wranglerSrc.includes('single-page-application'), 'wrangler.jsonc must configure SPA asset handling');
+  assert(wranglerSrc.includes('/api/*') && wranglerSrc.includes('/.well-known/*'), 'wrangler.jsonc must run worker first for API/OAuth/MCP routes');
+
+  const pkgJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as {
+    scripts: Record<string, string>;
+  };
+  assert(pkgJson.scripts.dev.includes('server.ts'), 'AI Studio dev script must remain wired to server.ts');
+  assert(pkgJson.scripts.start.includes('server.ts'), 'Node start script must remain wired to server.ts');
+  assert(pkgJson.scripts.build.includes('vite build'), 'Build script must produce dist/ via vite build');
+  pass('Cloudflare Worker runtime compatibility & AI Studio non-conflict guard passed (zero Node-only leaks)');
+
+  // --- TEST 7: In-App Vietnamese Tutorial Practice Mode Isolation Audit ---
   const tutorialFiles = [
     'src/lib/tutorialSandboxStore.ts',
     'src/components/tutorial/GameTutorialOverlay.tsx',

@@ -1,353 +1,128 @@
 import 'dotenv/config';
-import express, { type Request, type Response } from 'express';
+import express, { type Request as ExpressRequest, type Response as ExpressResponse } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  AUTHORIZED_MCP_EMAIL,
-  SlidingWindowRateLimiter,
-  WORKSPACE_ID,
-  hasPersistentMasterKey,
-  resolvePublicOrigin,
-} from './server/mcpConfig.ts';
-import { AuthError, invalidateCachedFirebaseToken } from './server/firebaseAuthRest.ts';
-import {
-  authenticateInteractiveOwnerBrowser,
-  authenticateMcpRequest,
-  handleAuthServerMetadata,
-  handleDynamicClientRegistration,
-  handleOAuthAuthorizeComplete,
-  handleOAuthAuthorizePage,
-  handleOAuthTokenExchange,
-  handleProtectedResourceMetadata,
-  mintPersonalAccessToken,
-  type McpGrantDoc,
-  type McpScope,
-} from './server/mcpAuth.ts';
-import {
-  applyApprovedProposal,
-  approveProposalByHuman,
-  buildProposalPreview,
-  executeSafeRollback,
-  inspectAuditRollback,
-  rejectProposalByHuman,
-  type StoredAuditDoc,
-  type StoredProposalDoc,
-} from './server/mcpChangesets.ts';
-import { handleStatelessMcpHttpRequest } from './server/mcpServer.ts';
+import { createHonoApiApp } from './server/apiApp.ts';
 
-const mcpLimiter = new SlidingWindowRateLimiter(60, 60_000);
-const oauthLimiter = new SlidingWindowRateLimiter(30, 60_000);
+const MAX_ADAPTER_BODY_BYTES = 520 * 1024;
 
-function sendError(res: Response, err: unknown, fallbackStatus = 500): void {
-  if (err instanceof AuthError) {
-    res.status(err.statusCode).json({ error: err.message || 'Authentication failed.' });
-    return;
-  }
-  const msg = err instanceof Error && err.message ? err.message : 'Unexpected server error.';
-  console.error('[heckmeck-api-error]', fallbackStatus, msg);
-  res.status(fallbackStatus).json({ error: msg });
+function readRawRequestBody(req: ExpressRequest, maxBytes: number): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    req.on('data', (chunk: Buffer | string) => {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      total += buf.length;
+      if (total > maxBytes) {
+        req.pause();
+        fail(new Error('PAYLOAD_TOO_LARGE'));
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(new Uint8Array(Buffer.concat(chunks)));
+    });
+    req.on('error', (err) => fail(err));
+  });
 }
 
+function buildWebHeaders(req: ExpressRequest): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const v of value) headers.append(key, v);
+    } else {
+      headers.set(key, value);
+    }
+  }
+  if (!headers.has('x-forwarded-for') && !headers.has('cf-connecting-ip') && req.ip) {
+    headers.set('x-forwarded-for', req.ip);
+  }
+  return headers;
+}
+
+/**
+ * Node.js / AI Studio Express wrapper that forwards all API, OAuth, and well-known
+ * requests directly into the shared runtime-agnostic Hono app (`server/apiApp.ts`).
+ * Guarantees 100% behavioral parity between AI Studio Node dev and Cloudflare Workers.
+ */
 export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '512kb' }));
-  app.use(express.urlencoded({ extended: false, limit: '64kb' }));
 
-  // --- OAuth 2.1 Discovery & Dynamic Client Registration (RFC 9728, 8414, 7591) ---
-  app.get('/.well-known/oauth-protected-resource', handleProtectedResourceMetadata);
-  app.get('/.well-known/oauth-protected-resource/api/mcp', handleProtectedResourceMetadata);
-  app.get('/.well-known/oauth-authorization-server', handleAuthServerMetadata);
-  app.get('/.well-known/oauth-authorization-server/api/mcp', handleAuthServerMetadata);
-  app.get('/.well-known/openid-configuration', handleAuthServerMetadata);
+  const honoApp = createHonoApiApp();
 
-  app.post('/oauth/register', (req, res) => {
-    const rate = oauthLimiter.check(req.ip || 'global');
-    if (!rate.allowed) {
-      res.status(429).json({ error: 'rate_limit_exceeded', retry_after: rate.retryAfterSec });
-      return;
-    }
-    handleDynamicClientRegistration(req, res).catch((err) => sendError(res, err, 400));
-  });
-
-  app.get('/oauth/authorize', (req, res) => {
-    handleOAuthAuthorizePage(req, res).catch((err) => sendError(res, err, 400));
-  });
-
-  app.post('/oauth/authorize/complete', (req, res) => {
-    handleOAuthAuthorizeComplete(req, res).catch((err) => sendError(res, err, 403));
-  });
-
-  app.post('/oauth/token', (req, res) => {
-    const rate = oauthLimiter.check(req.ip || 'global');
-    if (!rate.allowed) {
-      res.status(429).json({ error: 'rate_limit_exceeded', retry_after: rate.retryAfterSec });
-      return;
-    }
-    handleOAuthTokenExchange(req, res).catch((err) => sendError(res, err, 400));
-  });
-
-  // --- Streamable HTTP Remote MCP Endpoint (/api/mcp) ---
-  // Strictly authenticated via OAuth 2.1 Bearer JWT or Scoped PAT — NEVER unauthenticated.
-  const handleMcp = async (req: Request, res: Response) => {
-    const origin = resolvePublicOrigin(req);
-    const rate = mcpLimiter.check(req.ip || 'mcp');
-    if (!rate.allowed) {
-      res.setHeader('Retry-After', String(rate.retryAfterSec));
-      res.status(429).json({
-        jsonrpc: '2.0',
-        error: { code: -32029, message: 'Rate limit exceeded. Please wait before retrying.' },
-        id: null,
-      });
-      return;
-    }
-
-    let ctx;
+  app.use(['/api', '/oauth', '/.well-known'], async (req: ExpressRequest, res: ExpressResponse) => {
     try {
-      ctx = await authenticateMcpRequest(req);
-    } catch (err) {
-      const status = err instanceof AuthError ? err.statusCode : 401;
-      if (status === 401) {
-        res.setHeader(
-          'WWW-Authenticate',
-          `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`
-        );
+      const protocol = req.protocol || 'http';
+      const host = req.get('host') || 'localhost:3000';
+      const url = new URL(req.originalUrl, `${protocol}://${host}`).toString();
+      const method = req.method.toUpperCase();
+      const headers = buildWebHeaders(req);
+
+      let body: Uint8Array | undefined;
+      if (method !== 'GET' && method !== 'HEAD') {
+        try {
+          const raw = await readRawRequestBody(req, MAX_ADAPTER_BODY_BYTES);
+          if (raw.byteLength > 0) body = raw;
+        } catch (err) {
+          if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
+            res.status(413).json({ error: 'Request body exceeds allowed size limit.' });
+            return;
+          }
+          throw err;
+        }
       }
-      res.status(status).json({
-        jsonrpc: '2.0',
-        error: {
-          code: status === 403 ? -32003 : -32001,
-          message: err instanceof Error ? err.message : 'Authentication required.',
-        },
-        id: null,
-      });
-      return;
-    }
 
-    try {
-      await handleStatelessMcpHttpRequest(req, res, ctx);
+      const webRequest = new Request(url, {
+        method,
+        headers,
+        ...(body ? { body: Buffer.from(body) } : {}),
+      });
+
+      const webResponse = await honoApp.fetch(webRequest, {
+        MCP_MASTER_KEY: process.env.MCP_MASTER_KEY,
+        APP_URL: process.env.APP_URL,
+      });
+
+      res.status(webResponse.status);
+      const getSetCookie = (webResponse.headers as Headers & { getSetCookie?: () => string[] })
+        .getSetCookie;
+      const setCookies = typeof getSetCookie === 'function' ? getSetCookie.call(webResponse.headers) : [];
+      webResponse.headers.forEach((value, key) => {
+        if (key.toLowerCase() === 'set-cookie') return;
+        res.setHeader(key, value);
+      });
+      if (setCookies.length > 0) {
+        res.setHeader('set-cookie', setCookies);
+      }
+
+      if (method === 'HEAD') {
+        res.end();
+        return;
+      }
+
+      const buf = Buffer.from(await webResponse.arrayBuffer());
+      res.end(buf);
     } catch (err) {
       if (!res.headersSent) {
-        res.status(500).json({
-          jsonrpc: '2.0',
-          error: {
-            code: -32603,
-            message: err instanceof Error ? err.message : 'MCP execution failed.',
-          },
-          id: null,
-        });
+        const msg = err instanceof Error && err.message ? err.message : 'Unexpected server error.';
+        console.error('[heckmeck-node-adapter-error]', msg);
+        res.status(500).json({ error: msg });
       }
     }
-  };
-
-  app.post('/api/mcp', handleMcp);
-  app.get('/api/mcp', handleMcp);
-  app.delete('/api/mcp', handleMcp);
-
-  // --- Owner-Only Interactive Studio Browser Admin API (/api/mcp-admin/*) ---
-  // Strictly requires live interactive Firebase ID token from verified trieuan0505@gmail.com + ownerUid.
-  // Explicitly rejects MCP OAuth/PAT tokens so AI can NEVER self-approve or manage credentials.
-
-  const handleAdminStatus = async (req: Request, res: Response) => {
-    try {
-      const owner = await authenticateInteractiveOwnerBrowser(req);
-      const base = `workspaces/${WORKSPACE_ID}`;
-      const [grants, proposals, auditLogs] = await Promise.all([
-        owner.fs.listDocs<McpGrantDoc>(`${base}/mcpGrants`, 50),
-        owner.fs.listDocs<StoredProposalDoc>(`${base}/mcpProposals`, 50),
-        owner.fs.listDocs<StoredAuditDoc>(`${base}/mcpAuditLogs`, 50),
-      ]);
-
-      const origin = resolvePublicOrigin(req);
-      res.json({
-        ownerUid: owner.uid,
-        ownerEmail: AUTHORIZED_MCP_EMAIL,
-        mcpEndpointUrl: `${origin}/api/mcp`,
-        oauthDiscoveryUrl: `${origin}/.well-known/oauth-protected-resource`,
-        persistentKeyConfigured: hasPersistentMasterKey(),
-        grants: [...grants].sort((a, b) =>
-          String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
-        ),
-        proposals: [...proposals]
-          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
-          .map((p) => ({
-            id: p.id,
-            title: p.title,
-            summary: p.summary,
-            status: p.status,
-            changesetHash: p.changesetHash,
-            approvedHash: p.approvedHash || null,
-            errorMessage: p.errorMessage || null,
-            createdAt: p.createdAt || null,
-            approvedAt: p.approvedAt || null,
-            appliedAt: p.appliedAt || null,
-          })),
-        auditLogs: [...auditLogs]
-          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
-          .map((a) => ({
-            id: a.id,
-            source: a.source,
-            changesetId: a.changesetId,
-            changesetHash: a.changesetHash,
-            title: a.title,
-            result: a.result,
-            affectedCount: a.affectedCount,
-            rollbackSummary: a.rollbackSummary || null,
-            createdAt: a.createdAt || null,
-            rolledBackAt: a.rolledBackAt || null,
-          })),
-      });
-    } catch (err) {
-      sendError(res, err, 403);
-    }
-  };
-  app.get('/api/mcp-admin/status', handleAdminStatus);
-  app.post('/api/mcp-admin/status', handleAdminStatus);
-
-  app.post('/api/mcp-admin/grants', async (req, res) => {
-    try {
-      const owner = await authenticateInteractiveOwnerBrowser(req);
-      const body = (req.body || {}) as {
-        label?: string;
-        scopes?: McpScope[];
-        firebaseRefreshToken?: string;
-      };
-      if (!body.firebaseRefreshToken || typeof body.firebaseRefreshToken !== 'string') {
-        res.status(400).json({ error: 'Missing owner Firebase refresh token.' });
-        return;
-      }
-      const minted = await mintPersonalAccessToken(owner.fs, {
-        ownerUid: owner.uid,
-        email: owner.email,
-        label: (body.label || 'CLI Personal Access Token').slice(0, 120),
-        scopes: Array.isArray(body.scopes) ? body.scopes : ['mcp:read'],
-        firebaseRefreshToken: body.firebaseRefreshToken,
-      });
-      res.status(201).json(minted);
-    } catch (err) {
-      sendError(res, err, 400);
-    }
-  });
-
-  app.post('/api/mcp-admin/grants/:grantId/revoke', async (req, res) => {
-    try {
-      const owner = await authenticateInteractiveOwnerBrowser(req);
-      const grantId = String(req.params.grantId || '').trim();
-      if (!/^[a-zA-Z0-9_-]{3,128}$/.test(grantId)) {
-        res.status(400).json({ error: 'Invalid grantId.' });
-        return;
-      }
-      await owner.fs.commitWrites([
-        {
-          type: 'update',
-          path: `workspaces/${WORKSPACE_ID}/mcpGrants/${grantId}`,
-          data: { revoked: true },
-          serverTimestampFields: ['revokedAt', 'updatedAt'],
-        },
-      ]);
-      invalidateCachedFirebaseToken(grantId);
-      res.json({ revoked: true, grantId });
-    } catch (err) {
-      sendError(res, err, 400);
-    }
-  });
-
-  const handleProposalPreview = async (req: Request, res: Response) => {
-    try {
-      const owner = await authenticateInteractiveOwnerBrowser(req);
-      const preview = await buildProposalPreview(owner.fs, owner.uid, req.params.proposalId);
-      if (!preview) {
-        res.status(404).json({ error: 'Proposal not found.' });
-        return;
-      }
-      res.json(preview);
-    } catch (err) {
-      sendError(res, err, 400);
-    }
-  };
-  app.get('/api/mcp-admin/proposals/:proposalId/preview', handleProposalPreview);
-  app.post('/api/mcp-admin/proposals/:proposalId/preview', handleProposalPreview);
-
-  app.post('/api/mcp-admin/proposals/:proposalId/approve', async (req, res) => {
-    try {
-      const owner = await authenticateInteractiveOwnerBrowser(req);
-      const reviewedHash =
-        typeof req.body?.changesetHash === 'string' ? req.body.changesetHash : undefined;
-      const result = await approveProposalByHuman(
-        owner.fs,
-        owner.uid,
-        req.params.proposalId,
-        reviewedHash
-      );
-      res.json(result);
-    } catch (err) {
-      sendError(res, err, 409);
-    }
-  });
-
-  app.post('/api/mcp-admin/proposals/:proposalId/reject', async (req, res) => {
-    try {
-      const owner = await authenticateInteractiveOwnerBrowser(req);
-      await rejectProposalByHuman(owner.fs, req.params.proposalId);
-      res.json({ status: 'rejected', proposalId: req.params.proposalId });
-    } catch (err) {
-      sendError(res, err, 400);
-    }
-  });
-
-  app.post('/api/mcp-admin/proposals/:proposalId/apply', async (req, res) => {
-    try {
-      const owner = await authenticateInteractiveOwnerBrowser(req);
-      const result = await applyApprovedProposal(
-        owner.fs,
-        owner.uid,
-        req.params.proposalId,
-        'human'
-      );
-      res.json(result);
-    } catch (err) {
-      sendError(res, err, 409);
-    }
-  });
-
-  const handleRollbackCheck = async (req: Request, res: Response) => {
-    try {
-      const owner = await authenticateInteractiveOwnerBrowser(req);
-      const inspection = await inspectAuditRollback(owner.fs, req.params.auditId);
-      res.json({
-        auditId: inspection.audit.id,
-        title: inspection.audit.title,
-        result: inspection.audit.result,
-        conflictCount: inspection.conflictCount,
-        safeCount: inspection.safeCount,
-        items: inspection.items,
-      });
-    } catch (err) {
-      sendError(res, err, 400);
-    }
-  };
-  app.get('/api/mcp-admin/audit/:auditId/rollback-check', handleRollbackCheck);
-  app.post('/api/mcp-admin/audit/:auditId/rollback-check', handleRollbackCheck);
-
-  app.post('/api/mcp-admin/audit/:auditId/rollback', async (req, res) => {
-    try {
-      const owner = await authenticateInteractiveOwnerBrowser(req);
-      const allowPartial = Boolean(req.body?.allowPartial);
-      const result = await executeSafeRollback(
-        owner.fs,
-        owner.uid,
-        req.params.auditId,
-        allowPartial
-      );
-      res.json(result);
-    } catch (err) {
-      sendError(res, err, 409);
-    }
-  });
-
-  // Never let unmatched API, OAuth, or well-known routes fall through to SPA index.html
-  app.use(['/api', '/oauth', '/.well-known'], (_req, res) => {
-    res.status(404).json({ error: 'Not found.' });
   });
 
   return app;

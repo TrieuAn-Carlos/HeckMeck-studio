@@ -1,9 +1,13 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
+import firebaseConfigJson from '../firebase-applet-config.json' with { type: 'json' };
 
 export const AUTHORIZED_MCP_EMAIL = 'trieuan0505@gmail.com';
 export const WORKSPACE_ID = 'heckmeck-main';
+
+export interface RuntimeEnv {
+  MCP_MASTER_KEY?: string;
+  APP_URL?: string;
+}
 
 export interface FirebaseAppletConfig {
   projectId: string;
@@ -14,30 +18,39 @@ export interface FirebaseAppletConfig {
   oAuthClientId?: string;
 }
 
-let cachedFbConfig: FirebaseAppletConfig | null = null;
+const STATIC_FB_CONFIG = firebaseConfigJson as FirebaseAppletConfig;
 
 export function getFirebaseAppletConfig(): FirebaseAppletConfig {
-  if (cachedFbConfig) return cachedFbConfig;
-  const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-  const raw = fs.readFileSync(cfgPath, 'utf8');
-  cachedFbConfig = JSON.parse(raw) as FirebaseAppletConfig;
-  return cachedFbConfig;
+  return STATIC_FB_CONFIG;
+}
+
+export function readRuntimeEnvVar(key: keyof RuntimeEnv, env?: RuntimeEnv): string | undefined {
+  const fromBinding = env?.[key];
+  if (typeof fromBinding === 'string' && fromBinding.trim()) {
+    return fromBinding.trim();
+  }
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  const fromProcess = proc?.env?.[key];
+  if (typeof fromProcess === 'string' && fromProcess.trim()) {
+    return fromProcess.trim();
+  }
+  return undefined;
 }
 
 let ephemeralFallbackKey: Buffer | null = null;
 
-export function hasPersistentMasterKey(): boolean {
-  const val = process.env.MCP_MASTER_KEY?.trim() || '';
+export function hasPersistentMasterKey(env?: RuntimeEnv): boolean {
+  const val = readRuntimeEnvVar('MCP_MASTER_KEY', env) || '';
   return val.length >= 16;
 }
 
 /**
- * Derives a 32-byte AES-256 / HMAC master key from process.env.MCP_MASTER_KEY.
- * Never hardcodes secrets. If unset in local dev, derives an ephemeral per-process
+ * Derives a 32-byte AES-256 / HMAC master key from MCP_MASTER_KEY (Worker env binding or process.env).
+ * Never hardcodes secrets. If unset in local dev, derives an ephemeral per-isolate/process
  * random key and surfaces persistentKeyConfigured=false in the owner console.
  */
-export function getMasterKey(): Buffer {
-  const configured = process.env.MCP_MASTER_KEY?.trim();
+export function getMasterKey(env?: RuntimeEnv): Buffer {
+  const configured = readRuntimeEnvVar('MCP_MASTER_KEY', env);
   if (configured && configured.length >= 16) {
     return crypto.createHash('sha256').update(`heckmeck-mcp-v1:${configured}`).digest();
   }
@@ -47,9 +60,9 @@ export function getMasterKey(): Buffer {
   return ephemeralFallbackKey;
 }
 
-export function getSigningSecret(): Uint8Array {
+export function getSigningSecret(env?: RuntimeEnv): Uint8Array {
   return new Uint8Array(
-    crypto.createHmac('sha256', getMasterKey()).update('jwt-signing-key-v1').digest()
+    crypto.createHmac('sha256', getMasterKey(env)).update('jwt-signing-key-v1').digest()
   );
 }
 
@@ -57,8 +70,8 @@ export function getSigningSecret(): Uint8Array {
  * AES-256-GCM authenticated encryption for delegating owner credentials cleanly
  * without writing private keys to disk.
  */
-export function encryptEnvelope(plaintext: string): string {
-  const key = getMasterKey();
+export function encryptEnvelope(plaintext: string, env?: RuntimeEnv): string {
+  const key = getMasterKey(env);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
@@ -66,7 +79,7 @@ export function encryptEnvelope(plaintext: string): string {
   return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
 }
 
-export function decryptEnvelope(token: string): string | null {
+export function decryptEnvelope(token: string, env?: RuntimeEnv): string | null {
   try {
     const parts = token.split('.');
     if (parts.length !== 3) return null;
@@ -74,7 +87,7 @@ export function decryptEnvelope(token: string): string | null {
     const tag = Buffer.from(parts[1], 'base64url');
     const ciphertext = Buffer.from(parts[2], 'base64url');
     if (iv.length !== 12 || tag.length !== 16) return null;
-    const decipher = crypto.createDecipheriv('aes-256-gcm', getMasterKey(), iv);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getMasterKey(env), iv);
     decipher.setAuthTag(tag);
     const out = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
     return out.toString('utf8');
@@ -117,18 +130,51 @@ export function makeServerId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(5).toString('hex')}`;
 }
 
-export function resolvePublicOrigin(req: {
-  protocol?: string;
-  get?: (header: string) => string | undefined;
-}): string {
-  const envUrl = process.env.APP_URL?.trim();
+export type OriginResolvableRequest =
+  | Request
+  | {
+      url?: string;
+      protocol?: string;
+      headers?: Headers;
+      get?: (header: string) => string | undefined;
+    };
+
+function readHeader(req: OriginResolvableRequest, name: string): string | undefined {
+  if ('headers' in req && req.headers instanceof Headers) {
+    return req.headers.get(name) || undefined;
+  }
+  if ('get' in req && typeof req.get === 'function') {
+    return req.get(name) || undefined;
+  }
+  return undefined;
+}
+
+export function resolvePublicOrigin(req: OriginResolvableRequest, env?: RuntimeEnv): string {
+  const envUrl = readRuntimeEnvVar('APP_URL', env);
   if (envUrl && /^https?:\/\//i.test(envUrl)) {
     return envUrl.replace(/\/+$/, '');
   }
-  const xfProto = req.get?.('x-forwarded-proto')?.split(',')[0]?.trim();
-  const xfHost = req.get?.('x-forwarded-host')?.split(',')[0]?.trim();
-  const host = xfHost || req.get?.('host') || 'localhost:3000';
-  const proto = xfProto || req.protocol || (host.includes('localhost') ? 'http' : 'https');
+
+  let parsedUrl: URL | null = null;
+  if ('url' in req && typeof req.url === 'string' && /^https?:\/\//i.test(req.url)) {
+    try {
+      parsedUrl = new URL(req.url);
+    } catch {
+      parsedUrl = null;
+    }
+  }
+
+  const xfProto = readHeader(req, 'x-forwarded-proto')?.split(',')[0]?.trim();
+  const xfHost = readHeader(req, 'x-forwarded-host')?.split(',')[0]?.trim();
+  const host = xfHost || readHeader(req, 'host') || parsedUrl?.host || 'localhost:3000';
+  const fallbackProto = parsedUrl
+    ? parsedUrl.protocol.replace(/:$/, '')
+    : 'protocol' in req && req.protocol
+      ? req.protocol
+      : host.includes('localhost') || host.startsWith('127.0.0.1')
+        ? 'http'
+        : 'https';
+  const proto = xfProto || fallbackProto;
   return `${proto}://${host}`.replace(/\/+$/, '');
 }
 
