@@ -324,65 +324,65 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
 
   return (
     <div
-      className="studio-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
+      className="studio-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4"
       onClick={onClose}
     >
       <div
-        className="studio-modal-in w-full max-w-xl max-h-[82vh] flex flex-col border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] rounded-[14px] shadow-[0_24px_64px_rgba(0,0,0,0.34)] overflow-hidden"
+        className="studio-modal-in w-full max-w-xl max-h-[82vh] flex flex-col border border-[#E2E4DF] dark:border-[#242933] bg-white dark:bg-[#13161B] rounded-[14px] shadow-[0_24px_64px_rgba(0,0,0,0.28)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#DFE1DC] dark:border-[#252A34]">
-          <div className="flex items-center gap-4">
-            <h2 className="text-sm font-semibold text-[#14171C] dark:text-[#ECEFF4]">
-              Workspace
+        <div className="px-6 pt-5 border-b border-[#E7E8E4] dark:border-[#222730]">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-[#14171C] dark:text-[#ECEFF4]">
+              Workspace Settings
             </h2>
-            <div className="flex items-center gap-1">
-              {(
-                [
-                  { id: 'team', label: `Team (${members.length}/3)` },
-                  { id: 'profile', label: 'My Profile' },
-                  { id: 'backup', label: 'Backup' },
-                  { id: 'trash', label: `Trash (${totalArchived})` },
-                ] as { id: Tab; label: string }[]
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    setTab(t.id);
-                    setStatusMsg('');
-                  }}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    tab === t.id
-                      ? 'bg-[#EFEFED] dark:bg-[#1E232C] text-[#14171C] dark:text-[#ECEFF4]'
-                      : 'text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
+            <StudioTooltip label="Close" shortcut="Esc" side="bottom">
+              <button
+                type="button"
+                onClick={onClose}
+                className="studio-btn-ghost p-1.5 -mr-1.5"
+                aria-label="Close workspace settings"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </StudioTooltip>
           </div>
-          <StudioTooltip label="Close" shortcut="Esc" side="bottom">
-            <button
-              type="button"
-              onClick={onClose}
-              className="studio-press p-1 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
-              aria-label="Close workspace settings"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </StudioTooltip>
+          <div className="flex items-center gap-5 mt-3 -mb-px">
+            {(
+              [
+                { id: 'team', label: `Team (${members.length}/3)` },
+                { id: 'profile', label: 'Profile' },
+                { id: 'backup', label: 'Backup' },
+                { id: 'trash', label: `Trash (${totalArchived})` },
+              ] as { id: Tab; label: string }[]
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setTab(t.id);
+                  setStatusMsg('');
+                }}
+                className={`pb-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                  tab === t.id
+                    ? 'border-[#181B20] dark:border-[#ECEFF4] text-[#14171C] dark:text-[#ECEFF4]'
+                    : 'border-transparent text-[#666E7B] dark:text-[#8A94A6] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
           {auxError && (tab === 'backup' || tab === 'trash') && (
-            <div className="rounded-md border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
+            <div className="rounded-lg border border-red-500/30 bg-red-500/[0.06] px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
               <span className="truncate">{auxError}</span>
               <button
                 type="button"
                 onClick={() => void loadAuxData()}
-                className="studio-press shrink-0 inline-flex items-center gap-1 font-medium underline cursor-pointer"
+                className="studio-btn-ghost text-red-700 dark:text-red-300 px-2 py-1 text-xs shrink-0"
               >
                 <RefreshCw className="w-3 h-3" />
                 Retry
@@ -392,22 +392,22 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
           {tab === 'team' && (
             <>
               <div>
-                <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-2.5">
+                <h3 className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8] mb-2.5">
                   Active Members ({members.length} of 3)
                 </h3>
-                <div className="divide-y divide-[#DFE1DC] dark:divide-[#252A34] border border-[#DFE1DC] dark:border-[#252A34] rounded-md">
+                <div className="divide-y divide-[#ECEEE9] dark:divide-[#1F242D] border border-[#E5E7E2] dark:border-[#242933] rounded-lg">
                   {members.map((m) => (
                     <div key={m.uid} className="flex items-center justify-between px-3.5 py-2.5">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span
-                          className="w-2.5 h-2.5 rounded-sm shrink-0"
+                          className="w-2.5 h-2.5 rounded-[3px] shrink-0"
                           style={{ backgroundColor: m.color }}
                         />
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-[#14171C] dark:text-[#ECEFF4] truncate">
                             {m.displayName} {m.uid === uid ? '(You)' : ''}
                           </div>
-                          <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
+                          <div className="text-[11px] text-[#666E7B] dark:text-[#8A94A6]">
                             {m.roleLabel || 'Developer'}
                             {m.uid === workspace.ownerUid ? ' · Lead' : ''}
                           </div>
@@ -419,31 +419,31 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
               </div>
 
               <div>
-                <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-2">
+                <h3 className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8] mb-2">
                   Shareable Invite Code
                 </h3>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 px-3 py-2 text-xs font-mono rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4]">
+                  <code className="flex-1 px-3 py-2 text-xs font-mono rounded-lg border border-[#E5E7E2] dark:border-[#242933] bg-[#F8F8F6] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4]">
                     {workspace.inviteCode}
                   </code>
                   <button
                     type="button"
                     onClick={handleCopyCode}
-                    className="studio-press inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                    className="studio-btn-secondary px-3 py-2 text-xs"
                   >
-                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copied ? 'Copied' : 'Copy'}
+                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? 'Copied' : 'Copy Code'}
                   </button>
                   {isOwner && (
-                    <StudioTooltip label="Generate a new invite code" side="top">
+                    <StudioTooltip label="Replace current code with a fresh one" side="top">
                       <button
                         type="button"
                         disabled={busy}
                         onClick={handleRotateCode}
-                        className="studio-press inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                        className="studio-btn-secondary px-3 py-2 text-xs"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
-                        Rotate
+                        Generate New Code
                       </button>
                     </StudioTooltip>
                   )}
@@ -451,21 +451,21 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
               </div>
 
               <div>
-                <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-2">
+                <h3 className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8] mb-2">
                   Email Allowlist ({workspace.allowedEmails.length}/3)
                 </h3>
                 <div className="space-y-1.5 mb-2.5">
                   {workspace.allowedEmails.map((em) => (
                     <div
                       key={em}
-                      className="flex items-center justify-between px-3 py-1.5 text-xs rounded-md border border-[#DFE1DC] dark:border-[#252A34]"
+                      className="flex items-center justify-between px-3.5 py-2 text-xs rounded-lg border border-[#E5E7E2] dark:border-[#242933]"
                     >
                       <span className="font-mono text-[11px]">{em}</span>
                       {isOwner && workspace.allowedEmails.length > 1 && (
                         <button
                           type="button"
                           onClick={() => handleRemoveEmail(em)}
-                          className="text-[11px] text-[#5B6370] hover:text-red-500 cursor-pointer"
+                          className="studio-btn-danger-ghost px-2 py-0.5 text-[11px]"
                         >
                           Remove
                         </button>
@@ -480,23 +480,23 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                       value={newEmail}
                       onChange={(e) => setNewEmail(e.target.value)}
                       placeholder="teammate@university.edu"
-                      className="flex-1 px-3 py-1.5 text-xs rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
+                      className="flex-1 px-3 py-2 text-xs rounded-lg border border-[#E5E7E2] dark:border-[#242933] bg-[#F8F8F6] dark:bg-[#0D0F12] focus:outline-none focus:border-[#181B20] dark:focus:border-[#9CA5B4]"
                     />
                     <button
                       type="submit"
                       disabled={busy || !newEmail.trim()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+                      className="studio-btn-primary px-3.5 py-2 text-xs"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
-                      Invite
+                      Add Email
                     </button>
                   </form>
                 )}
               </div>
 
               {!workspace.seededStarter && onSeedStarter && (
-                <div className="pt-4 border-t border-[#DFE1DC] dark:border-[#252A34] flex items-center justify-between gap-4">
-                  <div className="text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                <div className="pt-4 border-t border-[#ECEEE9] dark:border-[#222730] flex items-center justify-between gap-4">
+                  <div className="text-xs text-[#5B6370] dark:text-[#8E98A8] leading-relaxed">
                     Load optional Heckmeck draft architecture, UML classes, and unverified rule outlines.
                   </div>
                   <button
@@ -511,7 +511,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                         setBusy(false);
                       }
                     }}
-                    className="px-3 py-1.5 text-xs font-medium rounded-md border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] whitespace-nowrap shrink-0 cursor-pointer"
+                    className="studio-btn-secondary px-3 py-1.5 text-xs shrink-0"
                   >
                     Load Draft Starter
                   </button>
@@ -523,49 +523,59 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
           {tab === 'profile' && (
             <form onSubmit={handleSaveProfile} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium mb-1.5">Display Name</label>
+                <label className="block text-xs font-medium text-[#5B6370] dark:text-[#8E98A8] mb-1.5">
+                  Display Name
+                </label>
                 <input
                   type="text"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   maxLength={80}
-                  className="w-full px-3 py-2 text-xs rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#E5E7E2] dark:border-[#242933] bg-[#F8F8F6] dark:bg-[#0D0F12] focus:outline-none focus:border-[#181B20] dark:focus:border-[#9CA5B4]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1.5">Team Focus / Role</label>
+                <label className="block text-xs font-medium text-[#5B6370] dark:text-[#8E98A8] mb-1.5">
+                  Team Focus / Role
+                </label>
                 <input
                   type="text"
                   value={roleLabel}
                   onChange={(e) => setRoleLabel(e.target.value)}
                   maxLength={60}
                   placeholder="e.g. Core Rules & State Engine"
-                  className="w-full px-3 py-2 text-xs rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#E5E7E2] dark:border-[#242933] bg-[#F8F8F6] dark:bg-[#0D0F12] focus:outline-none focus:border-[#181B20] dark:focus:border-[#9CA5B4]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1.5">Identity Marker Color</label>
-                <div className="flex items-center gap-2">
+                <label className="block text-xs font-medium text-[#5B6370] dark:text-[#8E98A8] mb-2">
+                  Identity Marker Color
+                </label>
+                <div className="flex items-center gap-2.5">
                   {MEMBER_COLORS.map((c) => (
                     <button
                       key={c}
                       type="button"
                       onClick={() => setMemberColor(c)}
-                      className={`w-6 h-6 rounded-md cursor-pointer ${
-                        memberColor === c ? 'ring-2 ring-offset-2 ring-blue-500 dark:ring-offset-[#13161B]' : ''
+                      className={`w-6 h-6 rounded-md transition-transform cursor-pointer ${
+                        memberColor === c
+                          ? 'ring-2 ring-offset-2 ring-[#181B20] dark:ring-[#ECEFF4] dark:ring-offset-[#13161B] scale-105'
+                          : 'hover:scale-105'
                       }`}
                       style={{ backgroundColor: c }}
                     />
                   ))}
                 </div>
               </div>
-              <button
-                type="submit"
-                disabled={busy}
-                className="px-4 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
-              >
-                Save Profile
-              </button>
+              <div className="pt-2">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="studio-btn-primary px-4 py-2 text-xs"
+                >
+                  Save Profile
+                </button>
+              </div>
             </form>
           )}
 
@@ -576,19 +586,19 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={handleExportBackup}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md bg-[#14171C] text-white dark:bg-[#ECEFF4] dark:text-[#0D0F12] hover:opacity-90 cursor-pointer"
+                  className="studio-btn-primary px-3.5 py-2 text-xs"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Export Full JSON Backup
+                  Download Backup (JSON)
                 </button>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                  className="studio-btn-secondary px-3.5 py-2 text-xs"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  Restore from JSON
+                  Import Backup
                 </button>
                 <input
                   ref={fileInputRef}
@@ -599,10 +609,13 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                 />
               </div>
 
-              <form onSubmit={handleCreateSnapshot} className="space-y-2.5 pt-4 border-t border-[#DFE1DC] dark:border-[#252A34]">
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
+              <form
+                onSubmit={handleCreateSnapshot}
+                className="space-y-2.5 pt-4 border-t border-[#ECEEE9] dark:border-[#222730]"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[#5B6370] dark:text-[#8E98A8]">
                   <History className="w-3.5 h-3.5" />
-                  <span>Log Milestone Checkpoint</span>
+                  <span>Milestone Checkpoint</span>
                 </div>
                 <div className="flex gap-2">
                   <input
@@ -611,14 +624,14 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                     onChange={(e) => setSnapLabel(e.target.value)}
                     placeholder="e.g. Pre-milestone-1 class diagram freeze"
                     maxLength={120}
-                    className="flex-1 px-3 py-1.5 text-xs rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
+                    className="flex-1 px-3 py-2 text-xs rounded-lg border border-[#E5E7E2] dark:border-[#242933] bg-[#F8F8F6] dark:bg-[#0D0F12] focus:outline-none focus:border-[#181B20] dark:focus:border-[#9CA5B4]"
                   />
                   <button
                     type="submit"
                     disabled={busy || !snapLabel.trim()}
-                    className="px-3 py-1.5 text-xs font-medium rounded-md border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                    className="studio-btn-secondary px-3.5 py-2 text-xs"
                   >
-                    Log
+                    Save Checkpoint
                   </button>
                 </div>
                 <input
@@ -627,22 +640,26 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                   onChange={(e) => setSnapNotes(e.target.value)}
                   placeholder="Optional checkpoint note"
                   maxLength={500}
-                  className="w-full px-3 py-1.5 text-xs rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#E5E7E2] dark:border-[#242933] bg-[#F8F8F6] dark:bg-[#0D0F12] focus:outline-none focus:border-[#181B20] dark:focus:border-[#9CA5B4]"
                 />
               </form>
 
               {loadingAux && snapshots.length === 0 ? (
                 <div className="space-y-2" aria-busy="true">
-                  <div className="h-12 rounded-md bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
-                  <div className="h-12 rounded-md bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
+                  <div className="h-12 rounded-lg bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
+                  <div className="h-12 rounded-lg bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
                 </div>
               ) : snapshots.length > 0 && (
-                <div className="divide-y divide-[#DFE1DC] dark:divide-[#252A34] border border-[#DFE1DC] dark:border-[#252A34] rounded-md">
+                <div className="divide-y divide-[#ECEEE9] dark:divide-[#1F242D] border border-[#E5E7E2] dark:border-[#242933] rounded-lg">
                   {snapshots.map((s) => (
                     <div key={s.id} className="px-3.5 py-2.5 text-xs">
-                      <div className="font-medium">{s.label}</div>
-                      {s.notes && <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-0.5">{s.notes}</div>}
-                      <div className="text-[11px] font-mono tabular-nums text-[#5B6370] dark:text-[#8E98A8] mt-1">
+                      <div className="font-medium text-[#14171C] dark:text-[#ECEFF4]">{s.label}</div>
+                      {s.notes && (
+                        <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-0.5">
+                          {s.notes}
+                        </div>
+                      )}
+                      <div className="text-[11px] font-mono tabular-nums text-[#666E7B] dark:text-[#8A94A6] mt-1">
                         {s.counts.canvases} canvases · {s.counts.architectureNodes} arch · {s.counts.gameDesignDocs} specs · {s.counts.workItems} work · {s.counts.notebookPages} pages
                       </div>
                     </div>
@@ -656,30 +673,30 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
             <div className="space-y-4">
               {loadingAux && totalArchived === 0 ? (
                 <div className="space-y-2" aria-busy="true">
-                  <div className="h-9 rounded-md bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
-                  <div className="h-9 rounded-md bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
+                  <div className="h-9 rounded-lg bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
+                  <div className="h-9 rounded-lg bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
                 </div>
               ) : totalArchived === 0 ? (
-                <p className="text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                <p className="text-xs text-[#666E7B] dark:text-[#8A94A6] py-3">
                   Trash is empty. Archived canvases, entities, specs, and notes appear here for recovery.
                 </p>
               ) : (
-                <div className="divide-y divide-[#DFE1DC] dark:divide-[#252A34] border border-[#DFE1DC] dark:border-[#252A34] rounded-md">
+                <div className="divide-y divide-[#ECEEE9] dark:divide-[#1F242D] border border-[#E5E7E2] dark:border-[#242933] rounded-lg">
                   {archivedCanvases.map((c) => (
-                    <div key={c.id} className="flex items-center justify-between px-3.5 py-2 text-xs">
-                      <span>Canvas · {c.name}</span>
-                      <div className="flex items-center gap-2.5">
+                    <div key={c.id} className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs">
+                      <span className="truncate">Canvas · {c.name}</span>
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() => handleRestoreItem(c.name, () => updateCanvasMeta(uid, c.id, { archived: false }))}
-                          className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                          className="studio-btn-ghost px-2 py-1 text-[11px]"
                         >
                           <RotateCcw className="w-3 h-3" /> Restore
                         </button>
                         <button
                           type="button"
                           onClick={() => handlePermanentDelete(c.name, () => deleteCanvasPermanent(c.id))}
-                          className="inline-flex items-center gap-1 text-red-500 hover:underline cursor-pointer"
+                          className="studio-btn-danger-ghost px-2 py-1 text-[11px]"
                         >
                           <Trash2 className="w-3 h-3" /> Delete
                         </button>
@@ -687,9 +704,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                     </div>
                   ))}
                   {archivedArch.map((a) => (
-                    <div key={a.id} className="flex items-center justify-between px-3.5 py-2 text-xs">
-                      <span>Architecture · {a.name}</span>
-                      <div className="flex items-center gap-2.5">
+                    <div key={a.id} className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs">
+                      <span className="truncate">Architecture · {a.name}</span>
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() =>
@@ -697,14 +714,14 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                               updateArchitectureNode(uid, a.id, { archived: false, rev: a.rev + 1 })
                             )
                           }
-                          className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                          className="studio-btn-ghost px-2 py-1 text-[11px]"
                         >
                           <RotateCcw className="w-3 h-3" /> Restore
                         </button>
                         <button
                           type="button"
                           onClick={() => handlePermanentDelete(a.name, () => deleteArchitectureNode(a.id))}
-                          className="inline-flex items-center gap-1 text-red-500 hover:underline cursor-pointer"
+                          className="studio-btn-danger-ghost px-2 py-1 text-[11px]"
                         >
                           <Trash2 className="w-3 h-3" /> Delete
                         </button>
@@ -712,9 +729,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                     </div>
                   ))}
                   {archivedGdd.map((g) => (
-                    <div key={g.id} className="flex items-center justify-between px-3.5 py-2 text-xs">
-                      <span>Game Spec · {g.title}</span>
-                      <div className="flex items-center gap-2.5">
+                    <div key={g.id} className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs">
+                      <span className="truncate">Game Spec · {g.title}</span>
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() =>
@@ -724,14 +741,14 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                               true
                             )
                           }
-                          className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                          className="studio-btn-ghost px-2 py-1 text-[11px]"
                         >
                           <RotateCcw className="w-3 h-3" /> Restore
                         </button>
                         <button
                           type="button"
                           onClick={() => handlePermanentDelete(g.title, () => deleteGameDesignDoc(g.id), true)}
-                          className="inline-flex items-center gap-1 text-red-500 hover:underline cursor-pointer"
+                          className="studio-btn-danger-ghost px-2 py-1 text-[11px]"
                         >
                           <Trash2 className="w-3 h-3" /> Delete
                         </button>
@@ -739,9 +756,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                     </div>
                   ))}
                   {archivedWork.map((w) => (
-                    <div key={w.id} className="flex items-center justify-between px-3.5 py-2 text-xs">
-                      <span>Work · {w.title}</span>
-                      <div className="flex items-center gap-2.5">
+                    <div key={w.id} className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs">
+                      <span className="truncate">Work · {w.title}</span>
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() =>
@@ -751,14 +768,14 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                               true
                             )
                           }
-                          className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                          className="studio-btn-ghost px-2 py-1 text-[11px]"
                         >
                           <RotateCcw className="w-3 h-3" /> Restore
                         </button>
                         <button
                           type="button"
                           onClick={() => handlePermanentDelete(w.title, () => deleteWorkItem(w.id), true)}
-                          className="inline-flex items-center gap-1 text-red-500 hover:underline cursor-pointer"
+                          className="studio-btn-danger-ghost px-2 py-1 text-[11px]"
                         >
                           <Trash2 className="w-3 h-3" /> Delete
                         </button>
@@ -766,9 +783,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                     </div>
                   ))}
                   {archivedNb.map((n) => (
-                    <div key={n.id} className="flex items-center justify-between px-3.5 py-2 text-xs">
-                      <span>Notebook · {n.title}</span>
-                      <div className="flex items-center gap-2.5">
+                    <div key={n.id} className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs">
+                      <span className="truncate">Notebook · {n.title}</span>
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() =>
@@ -778,14 +795,14 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                               true
                             )
                           }
-                          className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                          className="studio-btn-ghost px-2 py-1 text-[11px]"
                         >
                           <RotateCcw className="w-3 h-3" /> Restore
                         </button>
                         <button
                           type="button"
                           onClick={() => handlePermanentDelete(n.title, () => deleteNotebookPage(n.id), true)}
-                          className="inline-flex items-center gap-1 text-red-500 hover:underline cursor-pointer"
+                          className="studio-btn-danger-ghost px-2 py-1 text-[11px]"
                         >
                           <Trash2 className="w-3 h-3" /> Delete
                         </button>
@@ -798,7 +815,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
           )}
 
           {statusMsg && (
-            <div className="text-xs text-blue-600 dark:text-blue-400">{statusMsg}</div>
+            <div className="text-xs text-[#5B6370] dark:text-[#9CA5B4]">{statusMsg}</div>
           )}
         </div>
       </div>

@@ -4,12 +4,8 @@ import {
   AlertTriangle,
   Check,
   Copy,
-  History,
-  KeyRound,
   RefreshCw,
   RotateCcw,
-  ShieldCheck,
-  Terminal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -450,101 +446,96 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
     },
   };
 
+  const formatStatus = (val: string) =>
+    val
+      .split('_')
+      .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : ''))
+      .join(' ');
+
   return (
     <div
       onClick={onClose}
-      className="studio-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-3 sm:p-5"
+      className="studio-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
-      aria-label="Owner MCP Console"
+      aria-label="Remote MCP Access"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="studio-modal-in w-full max-w-6xl h-[90vh] flex flex-col rounded-[16px] border border-[#DFE1DC] dark:border-[#262C36] bg-[#F6F6F4] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4] shadow-2xl overflow-hidden"
+        className="studio-modal-in w-full max-w-5xl h-[88vh] flex flex-col rounded-[14px] border border-[#E2E4DF] dark:border-[#242933] bg-white dark:bg-[#13161B] text-[#14171C] dark:text-[#ECEFF4] shadow-[0_24px_64px_rgba(0,0,0,0.32)] overflow-hidden"
       >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#DFE1DC] dark:border-[#222730] bg-white dark:bg-[#13161B]">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Terminal className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-            <h2 className="text-sm font-semibold truncate">Owner MCP Console</h2>
-            <span className="hidden sm:inline text-[11px] font-mono text-[#5B6370] dark:text-[#8E98A8]">
-              · Restricted to {statusData?.ownerEmail || user.email}
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={loadStatus}
-              disabled={loading}
-              className="studio-press inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
-            </button>
-            <StudioTooltip label="Close" shortcut="Esc" side="bottom">
+        {/* Unified Top Area & Underline Tabs */}
+        <div className="px-6 pt-5 border-b border-[#E7E8E4] dark:border-[#222730]">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2.5 min-w-0">
+              <h2 className="text-[15px] font-semibold tracking-[-0.015em] truncate">
+                Remote MCP Access
+              </h2>
+              <span className="hidden sm:inline text-xs font-mono text-[#666E7B] dark:text-[#8A94A6] truncate">
+                {statusData?.ownerEmail || user.email}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                aria-label="Close MCP console"
-                onClick={onClose}
-                className="studio-press rounded p-1 text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                onClick={loadStatus}
+                disabled={loading}
+                className="studio-btn-ghost px-2.5 py-1.5 text-xs"
               >
-                <X className="w-4 h-4" />
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                Refresh
               </button>
-            </StudioTooltip>
+              <StudioTooltip label="Close" shortcut="Esc" side="bottom">
+                <button
+                  type="button"
+                  aria-label="Close Remote MCP Access"
+                  onClick={onClose}
+                  className="studio-btn-ghost p-1.5 -mr-1.5"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </StudioTooltip>
+            </div>
           </div>
-        </div>
 
-        {/* Navigation Tabs */}
-        <div className="flex items-center gap-1 px-5 py-2 border-b border-[#DFE1DC] dark:border-[#222730] bg-[#FAFBF9] dark:bg-[#101318] text-xs">
-          <button
-            type="button"
-            onClick={() => setTab('connect')}
-            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-medium cursor-pointer ${
-              tab === 'connect'
-                ? 'bg-blue-600 text-white'
-                : 'text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
-            }`}
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-            Connect &amp; Grants
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('proposals')}
-            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-medium cursor-pointer ${
-              tab === 'proposals'
-                ? 'bg-blue-600 text-white'
-                : 'text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
-            }`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Pending Proposals {pendingCount > 0 ? `(${pendingCount})` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('audit')}
-            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-medium cursor-pointer ${
-              tab === 'audit'
-                ? 'bg-blue-600 text-white'
-                : 'text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
-            }`}
-          >
-            <History className="w-3.5 h-3.5" />
-            Audit &amp; Rollback
-          </button>
+          <div className="flex items-center gap-6 mt-3 -mb-px">
+            {(
+              [
+                { id: 'connect', label: 'Connection' },
+                {
+                  id: 'proposals',
+                  label: pendingCount > 0 ? `Proposals (${pendingCount})` : 'Proposals',
+                },
+                { id: 'audit', label: 'History & Rollback' },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`pb-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                  tab === t.id
+                    ? 'border-[#181B20] dark:border-[#ECEFF4] text-[#14171C] dark:text-[#ECEFF4]'
+                    : 'border-transparent text-[#666E7B] dark:text-[#8A94A6] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Feedback Banners */}
         {(error || actionNotice) && (
-          <div className="px-5 pt-3 space-y-2">
+          <div className="px-6 pt-4 space-y-2">
             {error && (
-              <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
+              <div className="rounded-lg border border-red-500/30 bg-red-500/[0.06] px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
                 <span className="min-w-0 break-words">{error}</span>
                 <button
                   type="button"
                   onClick={loadStatus}
                   disabled={loading}
-                  className="studio-press shrink-0 inline-flex items-center gap-1 font-medium underline cursor-pointer disabled:opacity-50"
+                  className="studio-btn-ghost text-red-700 dark:text-red-300 px-2 py-1 text-xs shrink-0"
                 >
                   <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
                   Retry
@@ -552,7 +543,7 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
               </div>
             )}
             {actionNotice && (
-              <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.06] px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
                 {actionNotice}
               </div>
             )}
@@ -560,146 +551,160 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
         )}
 
         {/* Main Content */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
           {tab === 'connect' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
               {/* Left: Connection & Client Snippets */}
-              <div className="lg:col-span-7 space-y-4">
+              <div className="lg:col-span-7 space-y-6">
                 {statusData && !statusData.persistentKeyConfigured && (
-                  <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                  <div className="rounded-lg border border-amber-500/35 bg-amber-500/[0.07] p-3.5 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2.5">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <div>
-                      <p className="font-semibold">Set MCP_MASTER_KEY for Cold-Start Persistence</p>
-                      <p className="text-[11px] mt-0.5">
-                        Add a 32+ character secret named <code className="font-mono">MCP_MASTER_KEY</code> in AI Studio Secrets so issued OAuth grants and Personal Access Tokens survive Cloud Run restarts.
+                      <p className="font-medium">Set MCP_MASTER_KEY for persistence</p>
+                      <p className="text-[11px] mt-0.5 leading-relaxed opacity-90">
+                        Add a 32+ character secret named <code className="font-mono">MCP_MASTER_KEY</code> in AI Studio Secrets so issued OAuth grants and access tokens survive server restarts.
                       </p>
                     </div>
                   </div>
                 )}
 
                 {/^https?:\/\/ais-(dev|pre)-/i.test(mcpUrl) && (
-                  <div className="rounded-md border border-amber-500/50 bg-amber-500/12 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/[0.08] p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                     <div>
-                      <p className="font-semibold">Private Preview URL — Publish to Cloud Run First</p>
-                      <p className="text-[11px] mt-0.5 leading-relaxed">
-                        This <code className="font-mono">ais-dev-</code> / <code className="font-mono">ais-pre-</code> URL sits behind Google AI Studio&apos;s cookie login gateway, which redirects external CLIs (Claude Code, Codex, Cursor) to an HTML page (<code className="font-mono">JSON Parse error: Unrecognized token &apos;&lt;&apos;</code>). Publish the app to Cloud Run and use your published <code className="font-mono">https://&lt;your-app&gt;.run.app/api/mcp</code> URL instead.
+                      <p className="font-medium">Private Preview URL — Publish to Cloud Run First</p>
+                      <p className="text-[11px] mt-0.5 leading-relaxed opacity-90">
+                        This <code className="font-mono">ais-dev-</code> / <code className="font-mono">ais-pre-</code> URL sits behind Google AI Studio&apos;s cookie login gateway, which redirects external CLIs to an HTML page. Publish to Cloud Run and use your published <code className="font-mono">https://&lt;your-app&gt;.run.app/api/mcp</code> URL instead.
                       </p>
                     </div>
                   </div>
                 )}
 
-                <div className="rounded-lg border border-[#DFE1DC] dark:border-[#222730] bg-white dark:bg-[#13161B] p-4 space-y-3">
+                <section className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold">Remote MCP Endpoint</h3>
-                    <span className="text-[11px] font-mono text-[#5B6370] dark:text-[#8E98A8]">
+                    <h3 className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8]">
+                      Endpoint URL
+                    </h3>
+                    <span className="text-[11px] font-mono text-[#767F8D] dark:text-[#7E8899]">
                       UID: {statusData?.ownerUid || user.uid}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <code className="flex-1 rounded bg-[#FAFBF9] dark:bg-[#0D0F12] border border-[#DFE1DC] dark:border-[#222730] px-2.5 py-1.5 text-xs font-mono truncate">
+                    <code className="flex-1 rounded-lg bg-[#F8F8F6] dark:bg-[#0D0F12] border border-[#E5E7E2] dark:border-[#242933] px-3 py-2 text-xs font-mono truncate">
                       {mcpUrl}
                     </code>
                     <button
                       type="button"
                       onClick={() => copyText('url', mcpUrl)}
-                      className="rounded border border-[#D4D7D0] dark:border-[#2A303B] px-2.5 py-1.5 text-xs hover:border-blue-500/60 cursor-pointer inline-flex items-center gap-1"
+                      className="studio-btn-secondary px-3 py-2 text-xs shrink-0"
                     >
-                      {copiedId === 'url' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                      Copy
+                      {copiedId === 'url' ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {copiedId === 'url' ? 'Copied' : 'Copy URL'}
                     </button>
                   </div>
-                  <p className="text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
-                    External CLI/cloud clients should connect to your published HTTPS Cloud Run URL (not the cookie-gated AI Studio dev preview URL). Works independently of whether Heckmeck Studio is open in your browser.
+                  <p className="text-[11px] text-[#666E7B] dark:text-[#8A94A6] leading-relaxed">
+                    External CLI and cloud clients should connect to your published HTTPS Cloud Run URL. Works even when Heckmeck Studio is closed in your browser.
                   </p>
-                </div>
+                </section>
 
                 {/* Client Config Snippets */}
-                <div className="rounded-lg border border-[#DFE1DC] dark:border-[#222730] bg-white dark:bg-[#13161B] p-4 space-y-3">
+                <section className="pt-5 border-t border-[#ECEEE9] dark:border-[#222730] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8]">
+                      Client Setup
+                    </h3>
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
                     {(Object.keys(clientSnippets) as ClientTab[]).map((cKey) => (
                       <button
                         key={cKey}
                         type="button"
                         onClick={() => setClientTab(cKey)}
-                        className={`rounded px-2.5 py-1 text-xs cursor-pointer ${
+                        className={`rounded-md px-2.5 py-1 text-xs transition-colors cursor-pointer ${
                           clientTab === cKey
-                            ? 'bg-blue-600 text-white font-medium'
-                            : 'border border-[#DFE1DC] dark:border-[#252A34] text-[#5B6370] dark:text-[#8E98A8]'
+                            ? 'bg-[#181B20] text-[#F9F9F8] dark:bg-[#ECEFF4] dark:text-[#111317] font-medium'
+                            : 'text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#F2F2EF] dark:hover:bg-[#1B2029]'
                         }`}
                       >
                         {clientSnippets[cKey].title}
                       </button>
                     ))}
                   </div>
-                  <p className="text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
+                  <p className="text-[11px] text-[#666E7B] dark:text-[#8A94A6] leading-relaxed">
                     {clientSnippets[clientTab].authNote}
                   </p>
                   <div className="relative">
-                    <pre className="rounded bg-[#FAFBF9] dark:bg-[#0B0D10] border border-[#DFE1DC] dark:border-[#222730] p-3 text-[11px] font-mono overflow-x-auto">
+                    <pre className="rounded-lg bg-[#F8F8F6] dark:bg-[#0B0D10] border border-[#E5E7E2] dark:border-[#222730] p-3.5 pr-24 text-[11px] font-mono overflow-x-auto leading-relaxed">
                       {clientSnippets[clientTab].snippet}
                     </pre>
                     <button
                       type="button"
                       onClick={() => copyText(clientTab, clientSnippets[clientTab].snippet)}
-                      className="absolute top-2 right-2 rounded border border-[#D4D7D0] dark:border-[#2A303B] bg-white dark:bg-[#13161B] px-2 py-1 text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                      className="studio-btn-secondary absolute top-2.5 right-2.5 px-2.5 py-1 text-[11px]"
                     >
-                      {copiedId === clientTab ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                      Copy
+                      {copiedId === clientTab ? (
+                        <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      {copiedId === clientTab ? 'Copied' : 'Copy'}
                     </button>
                   </div>
-                </div>
+                </section>
               </div>
 
               {/* Right: Scoped Personal Access Tokens & Active Grants */}
-              <div className="lg:col-span-5 space-y-4">
-                <form
-                  onSubmit={handleMintPat}
-                  className="rounded-lg border border-[#DFE1DC] dark:border-[#222730] bg-white dark:bg-[#13161B] p-4 space-y-3"
-                >
-                  <h3 className="text-xs font-semibold">Generate Scoped Personal Access Token</h3>
+              <div className="lg:col-span-5 lg:border-l lg:border-[#ECEEE9] dark:lg:border-[#222730] lg:pl-7 space-y-6">
+                <form onSubmit={handleMintPat} className="space-y-3">
+                  <h3 className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8]">
+                    Personal Access Token
+                  </h3>
                   <input
                     type="text"
                     value={patLabel}
                     onChange={(e) => setPatLabel(e.target.value)}
                     placeholder="Token label (e.g. Codex CLI Laptop)"
-                    className="w-full rounded border border-[#D4D7D0] dark:border-[#2A303B] bg-[#FAFBF9] dark:bg-[#0D0F12] px-2.5 py-1.5 text-xs"
+                    className="w-full rounded-lg border border-[#E5E7E2] dark:border-[#242933] bg-[#F8F8F6] dark:bg-[#0D0F12] px-3 py-2 text-xs focus:outline-none focus:border-[#181B20] dark:focus:border-[#9CA5B4]"
                   />
-                  <label className="flex items-start gap-2 text-xs cursor-pointer">
+                  <label className="flex items-start gap-2.5 text-xs cursor-pointer">
                     <input
                       type="checkbox"
                       checked={patAllowPropose}
                       onChange={(e) => setPatAllowPropose(e.target.checked)}
-                      className="mt-0.5"
+                      className="mt-0.5 rounded"
                     />
                     <span>
                       Allow staged write proposals (<code className="font-mono text-[11px]">mcp:propose</code>)
-                      <span className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
-                        AI still requires your explicit click in Pending Proposals before any workspace change is applied.
+                      <span className="block text-[11px] text-[#666E7B] dark:text-[#8A94A6] mt-0.5">
+                        Every proposed change still requires your manual approval before applying.
                       </span>
                     </span>
                   </label>
                   <button
                     type="submit"
                     disabled={actionBusy}
-                    className="w-full rounded-md bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50 cursor-pointer"
+                    className="studio-btn-primary w-full px-3.5 py-2 text-xs"
                   >
-                    Mint Token
+                    Create Access Token
                   </button>
 
                   {mintedToken && (
-                    <div className="rounded border border-emerald-500/40 bg-emerald-500/10 p-3 space-y-1.5">
-                      <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                        Copy token now — it is never stored in Firestore and cannot be shown again.
+                    <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/[0.07] p-3 space-y-2">
+                      <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                        Copy this token now — it cannot be shown again.
                       </p>
                       <div className="flex items-center gap-1.5">
-                        <code className="flex-1 text-[10px] font-mono break-all bg-white/80 dark:bg-[#0D0F12] p-1.5 rounded">
+                        <code className="flex-1 text-[10px] font-mono break-all bg-white dark:bg-[#0D0F12] border border-emerald-500/20 p-2 rounded-md">
                           {mintedToken}
                         </code>
                         <button
                           type="button"
                           onClick={() => copyText('minted', mintedToken)}
-                          className="shrink-0 rounded border border-emerald-500/40 px-2 py-1 text-[11px] cursor-pointer"
+                          className="studio-btn-secondary shrink-0 px-2.5 py-1.5 text-[11px]"
                         >
                           {copiedId === 'minted' ? 'Copied' : 'Copy'}
                         </button>
@@ -709,29 +714,29 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
                 </form>
 
                 {/* Active & Revoked Grants */}
-                <div className="rounded-lg border border-[#DFE1DC] dark:border-[#222730] bg-white dark:bg-[#13161B] p-4 space-y-2.5">
-                  <h3 className="text-xs font-semibold">
+                <div className="pt-5 border-t border-[#ECEEE9] dark:border-[#222730] space-y-2.5">
+                  <h3 className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8]">
                     Issued Grants ({statusData?.grants.length || 0})
                   </h3>
                   {(statusData?.grants || []).length === 0 ? (
-                    <p className="text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                    <p className="text-xs text-[#666E7B] dark:text-[#8A94A6]">
                       No MCP grants issued yet.
                     </p>
                   ) : (
-                    <ul className="divide-y divide-[#ECEEE9] dark:divide-[#1E232C] max-h-60 overflow-y-auto">
+                    <ul className="divide-y divide-[#ECEEE9] dark:divide-[#1E232C] max-h-64 overflow-y-auto">
                       {(statusData?.grants || []).map((g) => (
-                        <li key={g.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                        <li key={g.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                           <div className="min-w-0">
                             <p className="font-medium truncate">
                               {g.label}
                               {g.revoked && (
-                                <span className="ml-1.5 text-[10px] font-mono text-red-500">
-                                  REVOKED
+                                <span className="ml-2 text-[11px] font-normal text-red-600 dark:text-red-400">
+                                  Revoked
                                 </span>
                               )}
                             </p>
-                            <p className="text-[10px] font-mono text-[#5B6370] dark:text-[#8E98A8]">
-                              {g.kind.toUpperCase()} · {g.scopes.join(', ')}
+                            <p className="text-[11px] font-mono text-[#666E7B] dark:text-[#8A94A6] mt-0.5">
+                              {g.kind === 'pat' ? 'Token' : 'OAuth'} · {g.scopes.join(', ')}
                             </p>
                           </div>
                           {!g.revoked && (
@@ -739,10 +744,10 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
                               type="button"
                               onClick={() => handleRevokeGrant(g)}
                               disabled={actionBusy}
-                              className="studio-press shrink-0 inline-flex items-center gap-1 rounded border border-red-500/40 px-2 py-1 text-[11px] text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                              className="studio-btn-danger-ghost shrink-0 px-2 py-1 text-[11px]"
                             >
                               <Trash2 className="w-3 h-3" />
-                              Revoke
+                              Revoke Access
                             </button>
                           )}
                         </li>
@@ -755,13 +760,15 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
           )}
 
           {tab === 'proposals' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-full">
               {/* Proposals List */}
-              <div className="lg:col-span-4 rounded-lg border border-[#DFE1DC] dark:border-[#222730] bg-white dark:bg-[#13161B] p-3 space-y-2">
-                <h3 className="text-xs font-semibold px-1">Staged Changesets</h3>
+              <div className="lg:col-span-4 lg:border-r lg:border-[#ECEEE9] dark:lg:border-[#222730] lg:pr-5 space-y-2.5">
+                <h3 className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8] px-1">
+                  Staged Changesets
+                </h3>
                 {(statusData?.proposals || []).length === 0 ? (
-                  <p className="text-xs text-[#5B6370] dark:text-[#8E98A8] px-1 py-4">
-                    No AI changeset proposals yet. When an AI calls <code className="font-mono">propose_changes</code>, it will appear here for your visual review.
+                  <p className="text-xs text-[#666E7B] dark:text-[#8A94A6] px-1 py-4 leading-relaxed">
+                    No staged proposals yet. When an external client calls <code className="font-mono">propose_changes</code>, it will appear here for visual review.
                   </p>
                 ) : (
                   <ul className="space-y-1">
@@ -770,19 +777,19 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
                         <button
                           type="button"
                           onClick={() => handleSelectProposal(p.id)}
-                          className={`w-full text-left rounded-md px-2.5 py-2 text-xs transition-colors cursor-pointer ${
+                          className={`w-full text-left rounded-lg px-3 py-2.5 text-xs transition-colors cursor-pointer ${
                             selectedProposalId === p.id
-                              ? 'bg-blue-600/15 text-blue-700 dark:text-blue-300'
-                              : 'hover:bg-[#F3F4F1] dark:hover:bg-[#191D24]'
+                              ? 'bg-[#F0F1EE] dark:bg-[#1D222B] text-[#14171C] dark:text-[#ECEFF4]'
+                              : 'hover:bg-[#F6F6F4] dark:hover:bg-[#191D24]'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-medium truncate">{p.title}</span>
-                            <span className="text-[10px] font-mono uppercase shrink-0">
-                              {p.status}
+                            <span className="text-[11px] text-[#666E7B] dark:text-[#8A94A6] shrink-0">
+                              {formatStatus(p.status)}
                             </span>
                           </div>
-                          <p className="text-[10px] font-mono text-[#5B6370] dark:text-[#8E98A8] mt-0.5 truncate">
+                          <p className="text-[10px] font-mono text-[#767F8D] dark:text-[#7E8899] mt-0.5 truncate">
                             {p.changesetHash.slice(0, 12)}…
                           </p>
                         </button>
@@ -793,18 +800,18 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
               </div>
 
               {/* Visual Preview & Explicit Human Approval Controls */}
-              <div className="lg:col-span-8 rounded-lg border border-[#DFE1DC] dark:border-[#222730] bg-white dark:bg-[#13161B] p-4 space-y-4">
+              <div className="lg:col-span-8 space-y-4">
                 {previewLoading ? (
-                  <p className="text-xs text-[#5B6370] dark:text-[#8E98A8] py-8 text-center">
-                    Building visual before/after preview and validating live revisions…
+                  <p className="text-xs text-[#666E7B] dark:text-[#8A94A6] py-10 text-center">
+                    Building visual before/after preview and checking live revisions…
                   </p>
                 ) : !previewData ? (
-                  <p className="text-xs text-[#5B6370] dark:text-[#8E98A8] py-8 text-center">
-                    Select a changeset on the left to inspect its visual UML &amp; architecture diff.
+                  <p className="text-xs text-[#666E7B] dark:text-[#8A94A6] py-10 text-center">
+                    Select a changeset on the left to inspect its UML and architecture diff.
                   </p>
                 ) : (
                   <>
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-[#ECEEE9] dark:border-[#222730] pb-3">
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-[#ECEEE9] dark:border-[#222730] pb-4">
                       <div>
                         <h3 className="text-sm font-semibold">{previewData.title}</h3>
                         {previewData.summary && (
@@ -812,8 +819,8 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
                             {previewData.summary}
                           </p>
                         )}
-                        <p className="text-[10px] font-mono text-[#5B6370] dark:text-[#8E98A8] mt-1">
-                          SHA-256: {previewData.changesetHash.slice(0, 24)}… · Status: {previewData.status.toUpperCase()}
+                        <p className="text-[11px] font-mono text-[#666E7B] dark:text-[#8A94A6] mt-1">
+                          SHA-256: {previewData.changesetHash.slice(0, 20)}… · {formatStatus(previewData.status)}
                         </p>
                       </div>
 
@@ -822,27 +829,27 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
                           <>
                             <button
                               type="button"
+                              disabled={actionBusy}
+                              onClick={handleRejectProposal}
+                              className="studio-btn-danger-ghost px-2.5 py-1.5 text-xs"
+                            >
+                              Reject
+                            </button>
+                            <button
+                              type="button"
                               disabled={actionBusy || previewData.staleConflicts.length > 0}
                               onClick={() => handleApproveProposal(false)}
-                              className="rounded-md border border-blue-500 px-3 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 disabled:opacity-40 cursor-pointer"
+                              className="studio-btn-secondary px-3 py-1.5 text-xs"
                             >
-                              Approve Only
+                              Approve
                             </button>
                             <button
                               type="button"
                               disabled={actionBusy || previewData.staleConflicts.length > 0}
                               onClick={() => handleApproveProposal(true)}
-                              className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+                              className="studio-btn-primary px-3.5 py-1.5 text-xs"
                             >
-                              Approve &amp; Apply
-                            </button>
-                            <button
-                              type="button"
-                              disabled={actionBusy}
-                              onClick={handleRejectProposal}
-                              className="rounded-md border border-red-500/40 px-2.5 py-1.5 text-xs text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
-                            >
-                              Reject
+                              Approve &amp; Apply Now
                             </button>
                           </>
                         )}
@@ -851,9 +858,9 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
                             type="button"
                             disabled={actionBusy || !previewData.canApply}
                             onClick={handleApplyApproved}
-                            className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer"
+                            className="studio-btn-primary px-3.5 py-1.5 text-xs"
                           >
-                            Apply Approved Changeset
+                            Apply Changes
                           </button>
                         )}
                       </div>
@@ -867,33 +874,33 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
           )}
 
           {tab === 'audit' && (
-            <div className="space-y-4">
+            <div className="space-y-5">
               {rollbackCheck && (
-                <div className="rounded-lg border border-blue-500/40 bg-white dark:bg-[#13161B] p-4 space-y-3">
+                <div className="rounded-lg border border-[#DCDED9] dark:border-[#2C3340] bg-[#FAFBF9] dark:bg-[#171B22] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold">
-                      Rollback Conflict Check: {rollbackCheck.title}
+                      Rollback Conflict Check · {rollbackCheck.title}
                     </h3>
                     <button
                       type="button"
                       onClick={() => setRollbackCheck(null)}
-                      className="text-xs text-[#5B6370] dark:text-[#8E98A8] cursor-pointer"
+                      className="studio-btn-ghost px-2 py-1 text-xs"
                     >
-                      Close
+                      Dismiss
                     </button>
                   </div>
 
                   {rollbackCheck.conflictCount > 0 ? (
-                    <div className="rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-300">
-                      {rollbackCheck.conflictCount} entity(ies) have newer edits since this MCP changeset and will NEVER be overwritten. You may safely roll back only the {rollbackCheck.safeCount} untouched entity(ies).
+                    <div className="rounded-md border border-amber-500/35 bg-amber-500/[0.08] p-2.5 text-xs text-amber-800 dark:text-amber-300">
+                      {rollbackCheck.conflictCount} item(s) have newer edits since this changeset and will be preserved. You can safely restore the {rollbackCheck.safeCount} untouched item(s).
                     </div>
                   ) : (
-                    <div className="rounded border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs text-emerald-700 dark:text-emerald-300">
-                      All {rollbackCheck.safeCount} entity(ies) match their applied revisions — full rollback is safe.
+                    <div className="rounded-md border border-emerald-500/35 bg-emerald-500/[0.08] p-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+                      All {rollbackCheck.safeCount} item(s) match their applied revisions — full rollback is safe.
                     </div>
                   )}
 
-                  <ul className="divide-y divide-[#ECEEE9] dark:divide-[#1E232C] text-xs max-h-48 overflow-y-auto">
+                  <ul className="divide-y divide-[#ECEEE9] dark:divide-[#222730] text-xs max-h-48 overflow-y-auto">
                     {rollbackCheck.items.map((item) => (
                       <li key={item.docPath} className="py-1.5 flex items-center justify-between gap-2">
                         <span className="font-mono truncate">{item.label}</span>
@@ -910,46 +917,46 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
                     ))}
                   </ul>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 pt-1">
                     {rollbackCheck.conflictCount === 0 ? (
                       <button
                         type="button"
                         disabled={actionBusy}
                         onClick={() => handleExecuteRollback(rollbackCheck.auditId, false)}
-                        className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 cursor-pointer"
+                        className="studio-btn-primary px-3.5 py-1.5 text-xs"
                       >
-                        Confirm Full Rollback
+                        Restore All Items
                       </button>
                     ) : rollbackCheck.safeCount > 0 ? (
                       <button
                         type="button"
                         disabled={actionBusy}
                         onClick={() => handleExecuteRollback(rollbackCheck.auditId, true)}
-                        className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500 cursor-pointer"
+                        className="studio-btn-secondary px-3.5 py-1.5 text-xs"
                       >
-                        Safe Partial Rollback ({rollbackCheck.safeCount} untouched only)
+                        Restore {rollbackCheck.safeCount} Untouched Items
                       </button>
                     ) : null}
                   </div>
                 </div>
               )}
 
-              <div className="rounded-lg border border-[#DFE1DC] dark:border-[#222730] bg-white dark:bg-[#13161B] divide-y divide-[#ECEEE9] dark:divide-[#1E232C]">
+              <div className="divide-y divide-[#ECEEE9] dark:divide-[#1E232C] border-t border-[#ECEEE9] dark:border-[#1E232C]">
                 {(statusData?.auditLogs || []).length === 0 ? (
-                  <p className="p-6 text-xs text-center text-[#5B6370] dark:text-[#8E98A8]">
+                  <p className="py-10 text-xs text-center text-[#666E7B] dark:text-[#8A94A6]">
                     No MCP changesets have been applied yet.
                   </p>
                 ) : (
                   (statusData?.auditLogs || []).map((a) => (
-                    <div key={a.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div key={a.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold truncate">{a.title}</span>
-                          <span className="font-mono text-[10px] uppercase text-[#5B6370] dark:text-[#8E98A8]">
-                            {a.source} · {a.result}
+                          <span className="font-medium truncate">{a.title}</span>
+                          <span className="text-[11px] text-[#666E7B] dark:text-[#8A94A6]">
+                            {a.source === 'mcp' ? 'MCP' : 'Manual'} · {formatStatus(a.result)}
                           </span>
                         </div>
-                        <p className="text-[11px] font-mono text-[#5B6370] dark:text-[#8E98A8] mt-0.5">
+                        <p className="text-[11px] font-mono text-[#666E7B] dark:text-[#8A94A6] mt-0.5">
                           {a.affectedCount} entities · hash {a.changesetHash.slice(0, 12)}…
                           {a.createdAt ? ` · ${new Date(a.createdAt).toLocaleString()}` : ''}
                         </p>
@@ -964,10 +971,10 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
                           type="button"
                           disabled={actionBusy}
                           onClick={() => handleInspectRollback(a.id)}
-                          className="shrink-0 inline-flex items-center gap-1.5 rounded-md border border-[#D4D7D0] dark:border-[#2A303B] px-3 py-1.5 text-xs hover:border-blue-500/60 cursor-pointer"
+                          className="studio-btn-secondary shrink-0 px-3 py-1.5 text-xs"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          Check Rollback
+                          Inspect Rollback
                         </button>
                       )}
                     </div>

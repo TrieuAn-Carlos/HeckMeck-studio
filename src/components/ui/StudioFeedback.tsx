@@ -276,10 +276,10 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
                         dismissToast(item.id);
                       }
                     }}
-                    className={`studio-press shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                    className={`shrink-0 px-2.5 py-1 text-[11.5px] ${
                       item.tone === 'error'
-                        ? 'bg-red-600/12 text-red-600 dark:text-red-400 hover:bg-red-600/20'
-                        : 'bg-blue-600/12 text-blue-600 dark:text-blue-400 hover:bg-blue-600/20'
+                        ? 'studio-btn-danger-ghost'
+                        : 'studio-btn-secondary'
                     }`}
                   >
                     {actionBusyId === item.id && <Loader2 className="w-3 h-3 animate-spin" />}
@@ -291,7 +291,7 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
                   type="button"
                   onClick={() => dismissToast(item.id)}
                   aria-label="Dismiss notification"
-                  className="shrink-0 p-0.5 rounded text-[#8E96A4] hover:text-[#14171C] dark:hover:text-white transition-colors cursor-pointer"
+                  className="shrink-0 p-1 rounded text-[#8E96A4] hover:text-[#14171C] dark:hover:text-white transition-colors cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -301,7 +301,7 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
           document.body
         )}
 
-      {/* Frosted Confirmation Modal for Destructive / Irreversible Actions */}
+      {/* Quiet Confirmation Dialog for Destructive / Irreversible Actions */}
       {typeof document !== 'undefined' &&
         pendingConfirm &&
         createPortal(
@@ -310,37 +310,35 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
             aria-modal="true"
             aria-labelledby="studio-confirm-title"
             onClick={() => resolveConfirm(false)}
-            className="studio-backdrop-in fixed inset-0 z-[100] bg-black/50 backdrop-blur-[3px] flex items-center justify-center p-4"
+            className="studio-backdrop-in fixed inset-0 z-[100] bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="studio-modal-in w-full max-w-[380px] rounded-[16px] border border-black/10 dark:border-white/10 bg-white/96 dark:bg-[#161A22]/96 backdrop-blur-xl shadow-[0_24px_64px_rgba(0,0,0,0.38)] p-5 text-[#14171C] dark:text-[#F2F4F8]"
+              className="studio-modal-in w-full max-w-[388px] rounded-[14px] border border-[#E2E4DF] dark:border-[#242934] bg-white dark:bg-[#14171D] shadow-[0_24px_64px_rgba(0,0,0,0.34)] p-6 text-[#14171C] dark:text-[#ECEFF4]"
             >
               <h3
                 id="studio-confirm-title"
-                className="text-[15px] font-semibold tracking-[-0.01em] leading-snug"
+                className="text-[15px] font-semibold tracking-[-0.015em] leading-snug"
               >
                 {pendingConfirm.title}
               </h3>
-              <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#5B6370] dark:text-[#9AA3B2]">
+              <p className="mt-2 text-[13px] leading-relaxed text-[#5B6370] dark:text-[#98A2B2]">
                 {pendingConfirm.description}
               </p>
-              <div className="mt-5 flex items-center justify-end gap-2">
+              <div className="mt-6 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   autoFocus
                   onClick={() => resolveConfirm(false)}
-                  className="studio-press px-3.5 py-1.5 rounded-[8px] text-[12.5px] font-medium border border-[#DFE1DC] dark:border-[#2A313D] text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#1E242E] transition-colors cursor-pointer"
+                  className="studio-btn-secondary px-3.5 py-1.5 text-[12.5px]"
                 >
                   {pendingConfirm.cancelLabel || 'Cancel'}
                 </button>
                 <button
                   type="button"
                   onClick={() => resolveConfirm(true)}
-                  className={`studio-press px-3.5 py-1.5 rounded-[8px] text-[12.5px] font-medium text-white transition-colors cursor-pointer ${
-                    pendingConfirm.destructive
-                      ? 'bg-red-600 hover:bg-red-500'
-                      : 'bg-blue-600 hover:bg-blue-500'
+                  className={`px-3.5 py-1.5 text-[12.5px] ${
+                    pendingConfirm.destructive ? 'studio-btn-danger' : 'studio-btn-primary'
                   }`}
                 >
                   {pendingConfirm.confirmLabel || 'Confirm'}

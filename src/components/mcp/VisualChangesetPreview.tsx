@@ -323,7 +323,7 @@ export const VisualChangesetPreview: React.FC<{ preview: ChangesetPreviewData }>
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-semibold">
-              <Eye className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <Eye className="w-3.5 h-3.5 text-[#5B6370] dark:text-[#8E98A8]" />
               <span>Visual UML Diagram Diff</span>
               <span className="ml-2 text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
                 ■ Added
@@ -335,16 +335,16 @@ export const VisualChangesetPreview: React.FC<{ preview: ChangesetPreviewData }>
                 ■ Preserved
               </span>
             </div>
-            <div className="inline-flex rounded border border-[#DFE1DC] dark:border-[#252A34] overflow-hidden text-[11px]">
+            <div className="inline-flex rounded-md border border-[#E2E4DF] dark:border-[#252A34] overflow-hidden text-[11px]">
               {(['side-by-side', 'before', 'after'] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
                   onClick={() => setViewMode(m)}
-                  className={`px-2 py-1 capitalize cursor-pointer ${
+                  className={`px-2.5 py-1 capitalize transition-colors cursor-pointer ${
                     viewMode === m
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-white dark:bg-[#13161B] text-[#5B6370] dark:text-[#8E98A8]'
+                      ? 'bg-[#181B20] text-[#F9F9F8] dark:bg-[#ECEFF4] dark:text-[#111317] font-medium'
+                      : 'bg-white dark:bg-[#13161B] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
                   }`}
                 >
                   {m.replace('-', ' ')}
@@ -358,8 +358,8 @@ export const VisualChangesetPreview: React.FC<{ preview: ChangesetPreviewData }>
               <div className="text-xs font-medium flex items-center gap-2">
                 <span>{vc.canvasName}</span>
                 {vc.isNewCanvas && (
-                  <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
-                    NEW DIAGRAM
+                  <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                    New diagram
                   </span>
                 )}
               </div>
@@ -372,7 +372,7 @@ export const VisualChangesetPreview: React.FC<{ preview: ChangesetPreviewData }>
               >
                 {(viewMode === 'side-by-side' || viewMode === 'before') && (
                   <div className="space-y-1">
-                    <p className="text-[10px] font-mono uppercase text-[#5B6370] dark:text-[#8E98A8]">
+                    <p className="text-[11px] font-mono text-[#5B6370] dark:text-[#8E98A8]">
                       Before ({vc.beforeElements.length} elements, {vc.beforeEdges.length} edges)
                     </p>
                     <DiagramSvg
@@ -384,7 +384,7 @@ export const VisualChangesetPreview: React.FC<{ preview: ChangesetPreviewData }>
                 )}
                 {(viewMode === 'side-by-side' || viewMode === 'after') && (
                   <div className="space-y-1">
-                    <p className="text-[10px] font-mono uppercase text-[#5B6370] dark:text-[#8E98A8]">
+                    <p className="text-[11px] font-mono text-[#5B6370] dark:text-[#8E98A8]">
                       After ({vc.afterElements.length} elements, {vc.afterEdges.length} edges)
                     </p>
                     <DiagramSvg
@@ -404,7 +404,7 @@ export const VisualChangesetPreview: React.FC<{ preview: ChangesetPreviewData }>
       {changedArch.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold">
-            <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+            <Layers className="w-3.5 h-3.5 text-[#5B6370] dark:text-[#8E98A8]" />
             <span>Java Architecture Impact ({changedArch.length} changed)</span>
           </div>
           <div className="rounded-md border border-[#DFE1DC] dark:border-[#252A34] divide-y divide-[#ECEEE9] dark:divide-[#1E232C] text-xs">
@@ -502,7 +502,7 @@ export const VisualChangesetPreview: React.FC<{ preview: ChangesetPreviewData }>
                         : 'text-amber-600 dark:text-amber-400 mr-1.5'
                     }
                   >
-                    {d.action.toUpperCase()}
+                    {d.action === 'create' ? 'Create' : 'Update'}
                   </span>
                   {d.label}
                 </span>

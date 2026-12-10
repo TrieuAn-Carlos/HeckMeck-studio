@@ -388,14 +388,14 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                       <div className="flex gap-1.5">
                         <button
                           type="submit"
-                          className="studio-press px-2 py-0.5 text-[11px] rounded bg-blue-600 text-white cursor-pointer"
+                          className="studio-btn-primary px-2.5 py-1 text-[11px]"
                         >
-                          Add
+                          Create Spec
                         </button>
                         <button
                           type="button"
                           onClick={() => setAddingCat(null)}
-                          className="px-2 py-0.5 text-[11px] text-[#5B6370] cursor-pointer"
+                          className="studio-btn-ghost px-2 py-1 text-[11px]"
                         >
                           Cancel
                         </button>
@@ -424,8 +424,8 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                             isDragging
                               ? 'opacity-45'
                               : selected?.id === docItem.id
-                              ? 'bg-blue-500/12 text-blue-600 dark:text-blue-400 font-medium'
-                              : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+                              ? 'bg-[#EFEFED] dark:bg-[#1E232C] text-[#14171C] dark:text-[#F2F4F8] font-medium'
+                              : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#F3F3F0] dark:hover:bg-[#191D24]'
                           }`}
                         >
                           <GripVertical
@@ -476,7 +476,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                   type="button"
                   aria-label="Archive specification"
                   onClick={() => handleArchiveSelected(selected)}
-                  className="studio-press p-1.5 rounded hover:text-red-500 transition-colors cursor-pointer"
+                  className="studio-btn-danger-ghost p-1.5"
                 >
                   <Archive className="w-3.5 h-3.5" />
                 </button>
@@ -700,9 +700,9 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                     <button
                       type="submit"
                       disabled={!newImgUrl.trim()}
-                      className="px-3 py-1.5 text-xs font-medium rounded border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] disabled:opacity-40 cursor-pointer"
+                      className="studio-btn-secondary px-3 py-1.5 text-xs"
                     >
-                      Attach
+                      Attach Image
                     </button>
                   </form>
 

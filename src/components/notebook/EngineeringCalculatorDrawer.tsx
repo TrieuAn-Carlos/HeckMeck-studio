@@ -117,41 +117,43 @@ export const EngineeringCalculatorDrawer: React.FC<EngineeringCalculatorDrawerPr
 
   return (
     <aside className="studio-drawer-right-in w-[310px] shrink-0 border-l border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
-      <div className="h-12 px-3.5 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-center justify-between">
-        <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
-          Calculator
-        </span>
-        <button
-          type="button"
-          onClick={onClose}
-          className="p-1 text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
-          aria-label="Close calculator"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
-      <div className="flex border-b border-[#DFE1DC] dark:border-[#252A34] px-2 pt-1.5 gap-1">
-        {(
-          [
-            { id: 'expr', label: 'Expression' },
-            { id: 'prob', label: 'Heckmeck Prob.' },
-            { id: 'linear', label: 'Matrix / Vec' },
-          ] as const
-        ).map((t) => (
+      <div className="px-4 pt-3.5 border-b border-[#E7E8E4] dark:border-[#222730]">
+        <div className="flex items-center justify-between">
+          <span className="text-[13px] font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+            Math Calculator
+          </span>
           <button
-            key={t.id}
             type="button"
-            onClick={() => setTab(t.id)}
-            className={`flex-1 pb-2 text-[11px] font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
-              tab === t.id
-                ? 'border-blue-500 text-[#14171C] dark:text-[#ECEFF4]'
-                : 'border-transparent text-[#5B6370] dark:text-[#8E98A8]'
-            }`}
+            onClick={onClose}
+            className="studio-btn-ghost p-1 -mr-1"
+            aria-label="Close calculator"
           >
-            {t.label}
+            <X className="w-3.5 h-3.5" />
           </button>
-        ))}
+        </div>
+
+        <div className="flex mt-2.5 -mb-px gap-3">
+          {(
+            [
+              { id: 'expr', label: 'Expression' },
+              { id: 'prob', label: 'Probability' },
+              { id: 'linear', label: 'Matrix' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`pb-2 text-[11.5px] font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                tab === t.id
+                  ? 'border-[#181B20] dark:border-[#ECEFF4] text-[#14171C] dark:text-[#ECEFF4]'
+                  : 'border-transparent text-[#666E7B] dark:text-[#8A94A6] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
@@ -185,7 +187,7 @@ export const EngineeringCalculatorDrawer: React.FC<EngineeringCalculatorDrawerPr
               <button
                 type="button"
                 onClick={() => onInsertSnippet(`\n\`${expr.trim()} = ${exprResult.value}\`\n`)}
-                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                className="studio-btn-secondary w-full py-1.5 text-xs"
               >
                 <ArrowDownToLine className="w-3.5 h-3.5" />
                 Insert into Page
@@ -256,7 +258,7 @@ export const EngineeringCalculatorDrawer: React.FC<EngineeringCalculatorDrawerPr
                   `\n$$P(\\text{bust} \\mid k=${usedFaces}, n=${remainingDice}) = \\left(\\frac{${usedFaces}}{6}\\right)^{${remainingDice}} \\approx ${probStats.bustPct}\\%$$\n`
                 )
               }
-              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+              className="studio-btn-secondary w-full py-1.5 text-xs"
             >
               <ArrowDownToLine className="w-3.5 h-3.5" />
               Insert LaTeX Formula
@@ -326,7 +328,7 @@ export const EngineeringCalculatorDrawer: React.FC<EngineeringCalculatorDrawerPr
                     `\n\`\`\`text\n${matOp}(A${matOp !== 'det' && matOp !== 'inv' ? ', B' : ''}) = ${linearResult.value}\n\`\`\`\n`
                   )
                 }
-                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                className="studio-btn-secondary w-full py-1.5 text-xs"
               >
                 <ArrowDownToLine className="w-3.5 h-3.5" />
                 Insert Result

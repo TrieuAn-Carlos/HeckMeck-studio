@@ -297,9 +297,9 @@ export function StudioSelect<T extends string = string>({
                     }}
                     className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[6px] text-[12px] leading-tight transition-colors cursor-pointer text-left ${
                       isSelected
-                        ? 'bg-blue-600/12 text-blue-600 dark:text-blue-400 font-medium'
+                        ? 'bg-[#EFEFED] dark:bg-[#222834] text-[#14171C] dark:text-[#F2F4F8] font-medium'
                         : isHi
-                        ? 'bg-black/[0.05] dark:bg-white/[0.07] text-[#14171C] dark:text-[#F2F4F8]'
+                        ? 'bg-black/[0.04] dark:bg-white/[0.06] text-[#14171C] dark:text-[#F2F4F8]'
                         : 'text-[#242932] dark:text-[#D7DCE5]'
                     }`}
                   >

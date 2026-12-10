@@ -602,7 +602,7 @@ export const GameTutorialOverlay: React.FC<GameTutorialOverlayProps> = ({
                   <button
                     type="button"
                     onClick={handleNext}
-                    className="inline-flex items-center gap-0.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 text-[12px] font-medium transition-colors cursor-pointer"
+                    className="studio-btn-primary px-3 py-1.5 text-[12px]"
                   >
                     <span>Tiếp theo</span>
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -611,7 +611,7 @@ export const GameTutorialOverlay: React.FC<GameTutorialOverlayProps> = ({
                   <button
                     type="button"
                     onClick={handleNext}
-                    className="text-[12px] text-[#6E7785] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-white transition-colors cursor-pointer"
+                    className="studio-btn-ghost px-2.5 py-1.5 text-[12px]"
                   >
                     Bỏ qua
                   </button>
@@ -620,9 +620,9 @@ export const GameTutorialOverlay: React.FC<GameTutorialOverlayProps> = ({
                 <button
                   type="button"
                   onClick={onComplete}
-                  className="rounded-lg bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-1.5 text-[12px] font-medium transition-colors cursor-pointer"
+                  className="studio-btn-primary px-3.5 py-1.5 text-[12px]"
                 >
-                  Xong
+                  Hoàn tất
                 </button>
               )}
             </div>

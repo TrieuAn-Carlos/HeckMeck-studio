@@ -402,9 +402,9 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                 </div>
                 <button
                   type="submit"
-                  className="studio-press px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 transition-colors cursor-pointer"
+                  className="studio-btn-primary px-2.5 py-1 text-xs"
                 >
-                  Add
+                  Create Page
                 </button>
               </div>
             </form>
@@ -490,8 +490,8 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                               isDragging
                                 ? 'opacity-45'
                                 : selected?.id === page.id
-                                ? 'bg-blue-500/12 text-blue-600 dark:text-blue-400 font-medium'
-                                : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+                                ? 'bg-[#EFEFED] dark:bg-[#1E232C] text-[#14171C] dark:text-[#F2F4F8] font-medium'
+                                : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#F3F3F0] dark:hover:bg-[#191D24]'
                             }`}
                           >
                             <GripVertical
@@ -541,14 +541,14 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
               <button
                 type="button"
                 onClick={() => setCalcOpen((v) => !v)}
-                className={`studio-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                className={
                   calcOpen
-                    ? 'border-blue-500 text-blue-600 dark:text-blue-400 bg-blue-500/10'
-                    : 'border-[#DFE1DC] dark:border-[#252A34] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
-                }`}
+                    ? 'studio-btn-primary px-2.5 py-1 text-xs'
+                    : 'studio-btn-secondary px-2.5 py-1 text-xs'
+                }
               >
                 <Calculator className="w-3.5 h-3.5" />
-                Calculator
+                Math Calculator
               </button>
             </StudioTooltip>
             {selected && (
@@ -557,7 +557,7 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                   type="button"
                   aria-label="Archive notebook page"
                   onClick={() => handleArchiveSelected(selected)}
-                  className="studio-press p-1.5 rounded text-[#5B6370] hover:text-red-500 transition-colors cursor-pointer"
+                  className="studio-btn-danger-ghost p-1.5"
                 >
                   <Archive className="w-3.5 h-3.5" />
                 </button>

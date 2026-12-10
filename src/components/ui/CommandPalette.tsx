@@ -347,24 +347,24 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="studio-modal-in w-full max-w-[540px] rounded-[16px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#151922]/96 backdrop-blur-xl shadow-[0_24px_68px_rgba(0,0,0,0.38)] overflow-hidden text-[#14171C] dark:text-[#F2F4F8]"
+        className="studio-modal-in w-full max-w-[540px] rounded-[14px] border border-[#E2E4DF] dark:border-[#242934] bg-white dark:bg-[#14171D] shadow-[0_24px_64px_rgba(0,0,0,0.34)] overflow-hidden text-[#14171C] dark:text-[#ECEFF4]"
       >
-        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-black/8 dark:border-white/8">
+        <div className="flex items-center gap-2.5 px-4 py-3.5 border-b border-[#ECEEE9] dark:border-[#20252F]">
           <Search className="w-4 h-4 text-[#7C8594] shrink-0" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to canvas, Java class, task, note, or action…"
+            placeholder="Jump to a canvas, Java class, task, note, or setting…"
             className="flex-1 bg-transparent text-[13.5px] placeholder:text-[#8E96A4] focus:outline-none"
           />
-          <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-black/10 dark:border-white/10 text-[10px] font-mono text-[#7C8594]">
-            ESC
+          <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-[#E2E4DF] dark:border-[#2A303C] text-[10px] font-mono text-[#7C8594]">
+            Esc
           </kbd>
         </div>
 
-        <div ref={listRef} className="max-h-[54vh] overflow-y-auto p-1.5 space-y-2">
+        <div ref={listRef} className="max-h-[56vh] overflow-y-auto p-2 space-y-2.5">
           {filtered.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-[#7C8594] dark:text-[#8E98A8]">
               No matching canvases, classes, notes, or actions.
@@ -372,7 +372,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           ) : (
             sections.map((sec) => (
               <div key={sec.name}>
-                <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#7C8594] dark:text-[#7E8899]">
+                <div className="px-2.5 py-1 text-[11px] font-medium text-[#7C8594] dark:text-[#7E8899]">
                   {sec.name}
                 </div>
                 <div className="space-y-0.5">
@@ -388,14 +388,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                           onClose();
                           item.run();
                         }}
-                        className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-[9px] text-left transition-colors cursor-pointer ${
+                        className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-[8px] text-left transition-colors cursor-pointer ${
                           active
-                            ? 'bg-blue-600/12 text-blue-600 dark:text-blue-400'
-                            : 'text-[#1F242D] dark:text-[#E1E6EE] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                            ? 'bg-[#F0F1EE] dark:bg-[#1E232D] text-[#14171C] dark:text-white'
+                            : 'text-[#3A404B] dark:text-[#CBD2DD] hover:bg-[#F5F6F3] dark:hover:bg-[#1A1F28]'
                         }`}
                       >
                         <span className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <span className="shrink-0 opacity-85">{item.icon}</span>
+                          <span className="shrink-0 opacity-75">{item.icon}</span>
                           <span className="truncate text-[12.5px] font-medium">{item.title}</span>
                           {item.subtitle && (
                             <span className="text-[11px] font-mono text-[#7C8594] dark:text-[#7E8899] truncate">
@@ -408,7 +408,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                             {item.shortcut}
                           </kbd>
                         ) : active ? (
-                          <CornerDownLeft className="w-3 h-3 opacity-60 shrink-0" />
+                          <CornerDownLeft className="w-3 h-3 opacity-55 shrink-0" />
                         ) : null}
                       </button>
                     );
@@ -417,11 +417,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               </div>
             ))
           )}
-        </div>
-
-        <div className="px-3.5 py-2 border-t border-black/8 dark:border-white/8 flex items-center justify-between text-[10.5px] text-[#7C8594] dark:text-[#7E8899]">
-          <span>↑↓ Navigate · Enter Open</span>
-          <span className="font-mono">⌘K / Ctrl+K</span>
         </div>
       </div>
     </div>,

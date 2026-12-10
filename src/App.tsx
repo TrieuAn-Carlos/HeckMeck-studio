@@ -694,7 +694,7 @@ function StudioApp() {
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-[2.5px] rounded-r-full bg-blue-600 dark:bg-blue-400"
+                      className="absolute left-0 top-1/2 -translate-y-1/2 h-4 w-[2px] rounded-r bg-[#181B20] dark:bg-[#ECEFF4]"
                     />
                   )}
                   <StudioTooltip label={room.label} shortcut={room.shortcut} side="right">
@@ -707,8 +707,8 @@ function StudioApp() {
                       onClick={() => navigateToRoom(room.id)}
                       className={`studio-press w-9 h-9 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
                         active
-                          ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                          : 'text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
+                          ? 'bg-[#EFEFED] dark:bg-[#1E232C] text-[#14171C] dark:text-[#F2F4F8]'
+                          : 'text-[#666E7B] dark:text-[#8A94A6] hover:bg-[#F3F3F0] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
                       }`}
                     >
                       <Icon className="w-4 h-4" />
@@ -747,13 +747,13 @@ function StudioApp() {
 
             {/* Owner-Only MCP Entry — NEVER rendered for other accounts or inside Practice Mode */}
             {!practiceMode && isMcpOwner && (
-              <StudioTooltip label="Owner MCP Console" side="right">
+              <StudioTooltip label="Remote MCP Access" side="right">
                 <button
                   type="button"
                   onMouseEnter={() => loadOwnerMcpPanel()}
                   onClick={() => setMcpConsoleOpen(true)}
-                  aria-label="Owner MCP Console"
-                  className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-blue-600 dark:text-blue-400 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                  aria-label="Remote MCP Access"
+                  className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#666E7B] dark:text-[#8A94A6] hover:bg-[#F3F3F0] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
                 >
                   <Terminal className="w-4 h-4" />
                 </button>
@@ -804,9 +804,9 @@ function StudioApp() {
 
       {/* Primary Room Viewport */}
       <div className="relative flex-1 min-w-0 h-full overflow-hidden">
-        {/* Quiet Offline Connectivity Pill */}
+        {/* Quiet Offline Connectivity Notice */}
         {offline && !practiceMode && (
-          <div className="studio-popover-in fixed top-3 left-1/2 -translate-x-1/2 z-[60] inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-amber-500/35 bg-amber-50/95 dark:bg-[#231D12]/95 text-amber-800 dark:text-amber-300 backdrop-blur-md text-[11.5px] font-medium shadow-sm">
+          <div className="studio-popover-in fixed top-3 left-1/2 -translate-x-1/2 z-[60] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-amber-500/35 bg-amber-50/95 dark:bg-[#231D12]/95 text-amber-800 dark:text-amber-300 backdrop-blur-md text-[11.5px] font-medium shadow-sm">
             <WifiOff className="w-3.5 h-3.5" />
             Offline — changes queued locally
           </div>
@@ -910,25 +910,25 @@ function StudioApp() {
 
         {/* Unsynchronized Offline Writes Guard on Sign-Out (Never silently discards changes) */}
         {unsyncedSignOutPrompt && (
-          <div className="fixed bottom-4 right-4 z-50 max-w-sm rounded-lg border border-amber-500/50 bg-white dark:bg-[#13161B] p-4 shadow-xl text-xs space-y-2.5">
+          <div className="fixed bottom-4 right-4 z-50 max-w-sm rounded-xl border border-amber-500/40 bg-white dark:bg-[#13161B] p-4 shadow-xl text-xs space-y-2.5">
             <p className="font-semibold text-amber-700 dark:text-amber-300">
               Pending local edits have not finished syncing
             </p>
-            <p className="text-[#5B6370] dark:text-[#8E98A8]">
-              Signing out right now could discard unsynchronized offline changes. Reconnect to finish syncing, or force sign-out anyway.
+            <p className="text-[#5B6370] dark:text-[#8E98A8] leading-relaxed">
+              Signing out right now could discard unsynchronized offline changes. Reconnect to finish syncing, or sign out anyway.
             </p>
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setUnsyncedSignOutPrompt(false)}
-                className="rounded border border-[#D4D7D0] dark:border-[#2A303B] px-2.5 py-1 cursor-pointer"
+                className="studio-btn-secondary px-3 py-1.5 text-xs"
               >
                 Stay Signed In
               </button>
               <button
                 type="button"
                 onClick={() => handleSafeSignOut(true)}
-                className="rounded bg-red-600 px-2.5 py-1 text-white font-medium hover:bg-red-500 cursor-pointer"
+                className="studio-btn-danger px-3 py-1.5 text-xs"
               >
                 Force Sign Out
               </button>
@@ -938,14 +938,14 @@ function StudioApp() {
 
         {/* Explicit one-time draft starter bar shown ONLY when workspace is completely empty */}
         {isEmptyFreshWorkspace && (
-          <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/95 dark:bg-[#13161B]/95 backdrop-blur-sm text-xs shadow-sm">
+          <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl border border-[#E2E4DF] dark:border-[#252A34] bg-white/95 dark:bg-[#13161B]/95 backdrop-blur-sm text-xs shadow-sm">
             <span className="text-[#5B6370] dark:text-[#8E98A8]">
               Workspace is blank. Load optional Heckmeck draft starter?
             </span>
             <button
               type="button"
               onClick={handleSeedStarter}
-              className="px-3 py-1 rounded bg-blue-600 text-white font-medium hover:bg-blue-500 cursor-pointer whitespace-nowrap"
+              className="studio-btn-primary px-3 py-1.5 text-xs"
             >
               Load Draft Starter
             </button>
@@ -976,8 +976,8 @@ function StudioApp() {
                 className="w-full flex items-center justify-between px-3 py-2 text-[#14171C] dark:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
-                  <Search className="w-3.5 h-3.5 text-blue-500" />
-                  Quick Jump…
+                  <Search className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
+                  Search Workspace…
                 </span>
                 <kbd className="font-mono text-[10px] text-[#7C8594]">⌘K</kbd>
               </button>
@@ -990,7 +990,7 @@ function StudioApp() {
                 className="w-full flex items-center justify-between px-3 py-2 text-[#14171C] dark:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
-                  <Keyboard className="w-3.5 h-3.5 text-[#5B6370] dark:text-[#8E98A8]" />
+                  <Keyboard className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
                   Keyboard Shortcuts
                 </span>
                 <kbd className="font-mono text-[10px] text-[#7C8594]">?</kbd>
@@ -1005,7 +1005,9 @@ function StudioApp() {
                     onMouseEnter={() => preloadRoomChunk(room.id)}
                     onClick={() => navigateToRoom(room.id)}
                     className={`w-full flex items-center justify-between px-3 py-2 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer ${
-                      activeRoom === room.id ? 'text-blue-600 dark:text-blue-400 font-medium' : ''
+                      activeRoom === room.id
+                        ? 'bg-[#F2F2EF] dark:bg-[#1C212A] text-[#14171C] dark:text-[#F2F4F8] font-medium'
+                        : ''
                     }`}
                   >
                     <span className="inline-flex items-center gap-2">
@@ -1028,7 +1030,7 @@ function StudioApp() {
                   onClick={handleStartPractice}
                   className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
                 >
-                  <GraduationCap className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <GraduationCap className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
                   Hướng dẫn thực hành (VI)
                 </button>
               )}
@@ -1042,10 +1044,10 @@ function StudioApp() {
                     setMcpConsoleOpen(true);
                     setCanvasMenuOpen(false);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-blue-600 dark:text-blue-400 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                  className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
                 >
-                  <Terminal className="w-3.5 h-3.5" />
-                  Owner MCP Console
+                  <Terminal className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
+                  Remote MCP Access
                 </button>
               )}
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Keyboard, X } from 'lucide-react';
+import { X } from 'lucide-react';
 
 interface KeyboardShortcutsModalProps {
   open: boolean;
@@ -27,49 +27,49 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
   const groups = useMemo<ShortcutGroup[]>(
     () => [
       {
-        title: 'Global Navigation',
+        title: 'Navigation',
         items: [
-          { label: 'Quick Jump & Commands', keys: [mod, 'K'] },
-          { label: 'Keyboard Shortcuts Guide', keys: ['?'] },
-          { label: 'Overview Dashboard', keys: ['Alt', '0'] },
+          { label: 'Quick Jump', keys: [mod, 'K'] },
+          { label: 'Keyboard Shortcuts', keys: ['?'] },
+          { label: 'Overview', keys: ['Alt', '0'] },
           { label: 'Design Canvas', keys: ['Alt', '1'] },
           { label: 'Java Architecture', keys: ['Alt', '2'] },
-          { label: 'Game Design Docs', keys: ['Alt', '3'] },
+          { label: 'Game Design', keys: ['Alt', '3'] },
           { label: 'Work Division', keys: ['Alt', '4'] },
-          { label: 'Engineering Notebook', keys: ['Alt', '5'] },
+          { label: 'Notebook', keys: ['Alt', '5'] },
         ],
       },
       {
         title: 'Design Canvas',
         items: [
-          { label: 'Select & Move Tool', keys: ['V'] },
-          { label: 'Pan Tool (or hold Space)', keys: ['H'] },
-          { label: 'Add UML Class Box', keys: ['C'] },
+          { label: 'Select Tool', keys: ['V'] },
+          { label: 'Pan Canvas (or hold Space)', keys: ['H'] },
+          { label: 'New UML Class', keys: ['C'] },
           { label: 'Connect Relationship', keys: ['L'] },
-          { label: 'Text Label / Sticky Note', keys: ['T', 'D'] },
-          { label: 'Zoom to Fit Diagram', keys: ['Z'] },
-          { label: 'Toggle Inspector Panel', keys: ['\\'] },
-          { label: 'Undo / Redo Canvas Edit', keys: [mod, 'Z'] },
+          { label: 'Sticky Note / Text', keys: ['N', 'T'] },
+          { label: 'Fit Diagram to View', keys: [mod, '0'] },
+          { label: 'Focus Mode', keys: ['\\'] },
+          { label: 'Undo Last Edit', keys: [mod, 'Z'] },
         ],
       },
       {
-        title: 'Markdown & Specs',
+        title: 'Writing & Specs',
         items: [
-          { label: 'Slash Command Menu', keys: ['/'] },
-          { label: 'Cross-Link Canvas or Class', keys: ['[['] },
-          { label: 'Bold / Italic Selection', keys: [mod, 'B'] },
-          { label: 'Insert Markdown Link', keys: [mod, 'K'] },
-          { label: 'Flush & Save Immediately', keys: [mod, 'S'] },
-          { label: 'Indent / Outdent Line', keys: ['Tab'] },
+          { label: 'Slash Commands', keys: ['/'] },
+          { label: 'Link Canvas or Class', keys: ['[['] },
+          { label: 'Bold Selection', keys: [mod, 'B'] },
+          { label: 'Insert Link', keys: [mod, 'K'] },
+          { label: 'Save Immediately', keys: [mod, 'S'] },
+          { label: 'Indent Line', keys: ['Tab'] },
         ],
       },
       {
-        title: 'Modals, Drawers & Recovery',
+        title: 'Dialogs & Safety',
         items: [
-          { label: 'Close Active Modal or Drawer', keys: ['Esc'] },
-          { label: 'Navigate Command Palette', keys: ['↑', '↓'] },
-          { label: 'Confirm Focused Action', keys: ['Enter'] },
-          { label: 'Flush Drafts on Room Switch', keys: ['Auto'] },
+          { label: 'Dismiss Modal or Drawer', keys: ['Esc'] },
+          { label: 'Move Selection', keys: ['↑', '↓'] },
+          { label: 'Confirm Selection', keys: ['Enter'] },
+          { label: 'Auto-Save on Room Switch', keys: ['On'] },
         ],
       },
     ],
@@ -96,57 +96,44 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
       aria-modal="true"
       aria-labelledby="studio-shortcuts-title"
       onClick={onClose}
-      className="studio-backdrop-in fixed inset-0 z-[98] bg-black/50 backdrop-blur-[3px] flex items-center justify-center p-4"
+      className="studio-backdrop-in fixed inset-0 z-[98] bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="studio-modal-in w-full max-w-[680px] max-h-[84vh] flex flex-col rounded-[16px] border border-black/10 dark:border-white/10 bg-white/96 dark:bg-[#151922]/96 backdrop-blur-xl shadow-[0_24px_68px_rgba(0,0,0,0.4)] overflow-hidden text-[#14171C] dark:text-[#F2F4F8]"
+        className="studio-modal-in w-full max-w-[640px] max-h-[82vh] flex flex-col rounded-[14px] border border-[#E2E4DF] dark:border-[#242934] bg-white dark:bg-[#14171D] shadow-[0_24px_64px_rgba(0,0,0,0.28)] overflow-hidden text-[#14171C] dark:text-[#ECEFF4]"
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-black/8 dark:border-white/8">
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-[8px] bg-blue-500/12 text-blue-600 dark:text-blue-400 flex items-center justify-center">
-              <Keyboard className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 id="studio-shortcuts-title" className="text-[14.5px] font-semibold tracking-[-0.01em] leading-tight">
-                Keyboard Shortcuts
-              </h2>
-              <p className="text-[11.5px] text-[#5B6370] dark:text-[#8E98A8]">
-                Navigate rooms, draft diagrams, and edit specs without leaving the keyboard.
-              </p>
-            </div>
-          </div>
+        <div className="flex items-center justify-between px-7 pt-6 pb-3">
+          <h2 id="studio-shortcuts-title" className="text-[16px] font-semibold tracking-[-0.015em]">
+            Keyboard Shortcuts
+          </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close keyboard shortcuts"
-            className="studio-press p-1.5 rounded-[8px] text-[#5B6370] dark:text-[#8E98A8] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-[#14171C] dark:hover:text-white cursor-pointer"
+            className="studio-btn-ghost p-1.5"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div className="flex-1 overflow-y-auto px-7 pt-2 pb-7 grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-7">
           {groups.map((group) => (
-            <section
-              key={group.title}
-              className="rounded-[12px] border border-[#DFE1DC] dark:border-[#252A34] bg-[#FBFBFA] dark:bg-[#11141B] p-3.5"
-            >
-              <h3 className="text-[12px] font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-2.5">
+            <section key={group.title}>
+              <h3 className="text-[12px] font-semibold text-[#14171C] dark:text-[#ECEFF4] pb-2 mb-2 border-b border-[#ECEEE9] dark:border-[#20252F]">
                 {group.title}
               </h3>
               <div className="space-y-1.5">
                 {group.items.map((item) => (
                   <div
                     key={`${group.title}-${item.label}`}
-                    className="flex items-center justify-between gap-3 py-1 text-[12px]"
+                    className="flex items-center justify-between gap-3 py-1 text-[12.5px]"
                   >
-                    <span className="text-[#5B6370] dark:text-[#9AA3B2] truncate">{item.label}</span>
+                    <span className="text-[#5B6370] dark:text-[#98A2B2] truncate">{item.label}</span>
                     <span className="inline-flex items-center gap-1 shrink-0">
                       {item.keys.map((k, idx) => (
                         <kbd
                           key={`${item.label}-${idx}`}
-                          className="inline-flex items-center justify-center min-w-[22px] px-1.5 py-0.5 rounded-[5px] border border-[#DFE1DC] dark:border-[#2C3340] bg-white dark:bg-[#1A1F29] text-[10.5px] font-mono text-[#14171C] dark:text-[#E2E8F0] shadow-[0_1px_0_rgba(0,0,0,0.06)]"
+                          className="inline-flex items-center justify-center min-w-[22px] px-1.5 py-0.5 rounded-[5px] border border-[#E2E4DF] dark:border-[#2A303C] bg-[#F8F8F6] dark:bg-[#1A1F28] text-[10.5px] font-mono text-[#1F242D] dark:text-[#DCE2EC]"
                         >
                           {k}
                         </kbd>
@@ -157,11 +144,6 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
               </div>
             </section>
           ))}
-        </div>
-
-        <div className="px-5 py-2.5 border-t border-black/8 dark:border-white/8 flex items-center justify-between text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
-          <span>Press ? anytime outside text fields to toggle this guide.</span>
-          <span className="font-mono">Esc to close</span>
         </div>
       </div>
     </div>,

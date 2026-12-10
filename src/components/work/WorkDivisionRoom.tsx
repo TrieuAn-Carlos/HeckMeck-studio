@@ -610,10 +610,10 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           <button
             type="button"
             onClick={() => setAdding((v) => !v)}
-            className="studio-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-500 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="studio-btn-primary px-3 py-1.5 text-xs shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
-            Assign Work
+            New Task
           </button>
         </div>
       </header>
@@ -646,9 +646,9 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
             type="button"
             onClick={() => setOnlyMine((v) => !v)}
             aria-pressed={onlyMine}
-            className={`studio-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            className={`studio-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
               onlyMine
-                ? 'border-blue-500/50 bg-blue-500/12 text-blue-600 dark:text-blue-400'
+                ? 'border-transparent bg-[#181B20] text-[#F9F9F8] dark:bg-[#ECEFF4] dark:text-[#111317]'
                 : 'border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
             }`}
           >
@@ -699,14 +699,14 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           <button
             type="submit"
             disabled={!newTitle.trim()}
-            className="studio-press px-3 py-1.5 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 transition-colors cursor-pointer"
+            className="studio-btn-primary px-3 py-1.5 text-xs"
           >
-            Create
+            Create Task
           </button>
           <button
             type="button"
             onClick={() => setAdding(false)}
-            className="px-2.5 py-1.5 text-xs text-[#5B6370] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+            className="studio-btn-ghost px-2.5 py-1.5 text-xs"
           >
             Cancel
           </button>
@@ -779,7 +779,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                           ownerUid: onlyMine ? uid : '',
                         })
                       }
-                      className="studio-popover-in rounded-md border border-blue-500/50 bg-white dark:bg-[#13161B] p-2 space-y-1.5 shadow-sm"
+                      className="studio-popover-in rounded-lg border border-[#C8CBC4] dark:border-[#3A4150] bg-white dark:bg-[#13161B] p-2.5 space-y-2 shadow-sm"
                     >
                       <input
                         autoFocus
@@ -797,16 +797,16 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                             setQuickAddKey(null);
                             setQuickAddTitle('');
                           }}
-                          className="px-2 py-0.5 text-[11px] text-[#5B6370] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
+                          className="studio-btn-ghost px-2 py-1 text-[11px]"
                         >
                           Cancel
                         </button>
                         <button
                           type="submit"
                           disabled={!quickAddTitle.trim()}
-                          className="studio-press px-2 py-0.5 text-[11px] font-medium rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+                          className="studio-btn-primary px-2.5 py-1 text-[11px]"
                         >
-                          Add
+                          Add Task
                         </button>
                       </div>
                     </form>
@@ -889,7 +889,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                       onSubmit={(e) =>
                         handleQuickAddSubmit(e, { status: 'planned', ownerUid: m.uid })
                       }
-                      className="studio-popover-in rounded-md border border-blue-500/50 bg-white dark:bg-[#13161B] p-2 space-y-1.5 shadow-sm"
+                      className="studio-popover-in rounded-lg border border-[#C8CBC4] dark:border-[#3A4150] bg-white dark:bg-[#13161B] p-2.5 space-y-2 shadow-sm"
                     >
                       <input
                         autoFocus
@@ -907,16 +907,16 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                             setQuickAddKey(null);
                             setQuickAddTitle('');
                           }}
-                          className="px-2 py-0.5 text-[11px] text-[#5B6370] cursor-pointer"
+                          className="studio-btn-ghost px-2 py-1 text-[11px]"
                         >
                           Cancel
                         </button>
                         <button
                           type="submit"
                           disabled={!quickAddTitle.trim()}
-                          className="studio-press px-2 py-0.5 text-[11px] font-medium rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+                          className="studio-btn-primary px-2.5 py-1 text-[11px]"
                         >
-                          Add
+                          Add Task
                         </button>
                       </div>
                     </form>
@@ -1046,22 +1046,24 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           aria-label="Work item details"
           className={`studio-drawer-right-in fixed ${practiceMode ? 'top-[84px]' : 'top-12'} right-0 bottom-0 w-full max-w-[380px] z-30 border-l border-[#DFE1DC] dark:border-[#252A34] bg-white/98 dark:bg-[#13161B]/98 backdrop-blur-xl flex flex-col shadow-xl`}
         >
-          <div className="flex items-center justify-between px-4 py-3 border-b border-[#DFE1DC] dark:border-[#252A34]">
+          <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-[#E7E8E4] dark:border-[#222730]">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold">Work Item</span>
+              <span className="text-[13px] font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+                Task Details
+              </span>
               {isDrawerDirty && (
-                <span className="text-[10.5px] font-mono text-blue-600 dark:text-blue-400">
-                  unsaved
+                <span className="text-[11px] text-[#666E7B] dark:text-[#8A94A6]">
+                  · Unsaved
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               <StudioTooltip label="Archive to Trash" side="bottom">
                 <button
                   type="button"
                   aria-label="Archive work item"
                   onClick={() => handleArchiveSelected(selected)}
-                  className="studio-press p-1 rounded text-[#5B6370] hover:text-red-500 transition-colors cursor-pointer"
+                  className="studio-btn-danger-ghost p-1.5"
                 >
                   <Archive className="w-3.5 h-3.5" />
                 </button>
@@ -1071,7 +1073,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                   type="button"
                   aria-label="Close detail drawer"
                   onClick={() => selectItem(null)}
-                  className="studio-press p-1 rounded text-[#5B6370] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+                  className="studio-btn-ghost p-1.5 -mr-1"
                 >
                   <X className="w-4 h-4" />
                 </button>

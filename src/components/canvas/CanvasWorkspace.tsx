@@ -1636,7 +1636,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               const id = await createCanvas(uid, 'System Architecture', 'System Architecture');
               onSelectCanvas(id);
             }}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-500 cursor-pointer"
+            className="studio-btn-primary px-4 py-2 text-xs"
           >
             <Plus className="w-3.5 h-3.5" /> Create First Canvas
           </button>
@@ -1910,14 +1910,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               editingBaseRevRef.current = null;
               setConflict(null);
             }}
-            className="px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-500 cursor-pointer"
+            className="studio-btn-primary px-2.5 py-1 text-xs"
           >
-            Take Teammate&apos;s
+            Use Teammate&apos;s Version
           </button>
           <button
             type="button"
             onClick={() => setConflict(null)}
-            className="px-2.5 py-1 rounded border border-[#DFE1DC] dark:border-[#252A34] cursor-pointer"
+            className="studio-btn-secondary px-2.5 py-1 text-xs"
           >
             Keep Mine
           </button>
@@ -2199,9 +2199,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                   <button
                     type="submit"
                     disabled={!newCanvasName.trim()}
-                    className="px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer shrink-0"
+                    className="studio-btn-primary px-2.5 py-1 text-xs shrink-0"
                   >
-                    Add
+                    Create
                   </button>
                 </div>
               </form>

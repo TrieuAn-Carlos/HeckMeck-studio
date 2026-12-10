@@ -497,8 +497,8 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 : isDrop
                 ? 'ring-1 ring-blue-500/70 bg-blue-500/10'
                 : isSel
-                ? 'bg-blue-500/12 text-blue-600 dark:text-blue-400 font-medium'
-                : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+                ? 'bg-[#EFEFED] dark:bg-[#1E232C] text-[#14171C] dark:text-[#F2F4F8] font-medium'
+                : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#F3F3F0] dark:hover:bg-[#191D24]'
             }`}
           >
             <GripVertical
@@ -590,9 +590,9 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                   setAddingUnder('__root__');
                   setNewKind('layer');
                 }}
-                className="studio-press inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
+                className="studio-btn-secondary px-2.5 py-1 text-[11px]"
               >
-                <Plus className="w-3 h-3" /> Layer
+                <Plus className="w-3 h-3" /> Add Layer
               </button>
             </StudioTooltip>
           </div>
@@ -645,14 +645,14 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 </div>
                 <button
                   type="submit"
-                  className="studio-press px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 transition-colors cursor-pointer"
+                  className="studio-btn-primary px-2.5 py-1 text-xs"
                 >
                   Create
                 </button>
                 <button
                   type="button"
                   onClick={() => setAddingUnder(null)}
-                  className="px-2 py-1 text-xs text-[#5B6370] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+                  className="studio-btn-ghost px-2 py-1 text-xs"
                 >
                   Cancel
                 </button>
@@ -907,7 +907,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                       <button
                         type="button"
                         onClick={() => handleArchiveSelected(selected)}
-                        className="studio-press inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-[#5B6370] hover:text-red-500 rounded transition-colors cursor-pointer"
+                        className="studio-btn-danger-ghost px-2.5 py-1.5 text-xs"
                       >
                         <Archive className="w-3.5 h-3.5" />
                         Archive
