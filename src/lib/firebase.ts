@@ -7,12 +7,15 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  clearIndexedDbPersistence,
   doc,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  terminate,
+  waitForPendingWrites,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -114,6 +117,64 @@ export async function testConnection(): Promise<{ offline: boolean }> {
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
+}
+
+export async function flushPendingWritesSafe(timeoutMs = 3500): Promise<{ synced: boolean }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raced = await Promise.race([
+      waitForPendingWrites(db).then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      }),
+    ]);
+    return { synced: raced };
+  } catch {
+    return { synced: false };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+export interface SafeSignOutResult {
+  signedOut: boolean;
+  hadUnsyncedWrites: boolean;
+  clearedIndexedDb: boolean;
+}
+
+/**
+ * Flushes pending local writes before signing out and clearing IndexedDB persistence.
+ * Never silently discards unsynchronized offline changes unless force=true.
+ */
+export async function safeSignOutAndCleanupCache(options?: {
+  force?: boolean;
+  beforeSignOut?: () => void;
+}): Promise<SafeSignOutResult> {
+  const { synced } = await flushPendingWritesSafe(3000);
+  if (!synced && !options?.force) {
+    return { signedOut: false, hadUnsyncedWrites: true, clearedIndexedDb: false };
+  }
+
+  options?.beforeSignOut?.();
+  await firebaseSignOut(auth);
+
+  let clearedIndexedDb = false;
+  try {
+    // Only clear IndexedDB after pending writes are synced (or explicitly forced)
+    // In multi-tab scenarios clearIndexedDbPersistence may throw failed-precondition;
+    // catch gracefully while UID-scoped cache checks prevent any cross-account reads.
+    await terminate(db);
+    await clearIndexedDbPersistence(db);
+    clearedIndexedDb = true;
+    // Reload cleanly so next sign-in initializes a fresh Firestore instance
+    if (typeof window !== 'undefined') {
+      window.location.reload();
+    }
+  } catch {
+    clearedIndexedDb = false;
+  }
+
+  return { signedOut: true, hadUnsyncedWrites: !synced, clearedIndexedDb };
 }
 
 export async function signOutUser(): Promise<void> {

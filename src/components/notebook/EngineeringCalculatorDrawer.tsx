@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDownToLine, X } from 'lucide-react';
+import { StudioSelect } from '../ui/StudioSelect';
 
 type MathInstance = {
   evaluate: (expr: string) => unknown;
@@ -115,7 +116,7 @@ export const EngineeringCalculatorDrawer: React.FC<EngineeringCalculatorDrawerPr
   if (!open) return null;
 
   return (
-    <aside className="w-[310px] shrink-0 border-l border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
+    <aside className="studio-drawer-right-in w-[310px] shrink-0 border-l border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
       <div className="h-12 px-3.5 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-center justify-between">
         <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
           Calculator
@@ -269,17 +270,19 @@ export const EngineeringCalculatorDrawer: React.FC<EngineeringCalculatorDrawerPr
               <label className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1">
                 Operation
               </label>
-              <select
+              <StudioSelect<typeof matOp>
                 value={matOp}
-                onChange={(e) => setMatOp(e.target.value as typeof matOp)}
-                className="w-full px-2.5 py-1.5 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
-              >
-                <option value="multiply">A × B (Matrix / Scalar)</option>
-                <option value="add">A + B</option>
-                <option value="dot">dot(A, B) (Vectors)</option>
-                <option value="det">det(A)</option>
-                <option value="inv">inv(A)</option>
-              </select>
+                onChange={(val) => setMatOp(val)}
+                size="sm"
+                ariaLabel="Matrix or vector operation"
+                options={[
+                  { value: 'multiply', label: 'A × B (Matrix / Scalar)' },
+                  { value: 'add', label: 'A + B' },
+                  { value: 'dot', label: 'dot(A, B) (Vectors)' },
+                  { value: 'det', label: 'det(A)' },
+                  { value: 'inv', label: 'inv(A)' },
+                ]}
+              />
             </div>
 
             <div>

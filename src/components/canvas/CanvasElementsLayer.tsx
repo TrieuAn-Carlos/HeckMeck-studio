@@ -25,8 +25,8 @@ interface CanvasElementsLayerProps {
   onSelectElement: (id: string, additive: boolean) => void;
   onStartDrag: (e: React.PointerEvent, id: string) => void;
   onStartResize: (e: React.PointerEvent, id: string, handle: string) => void;
-  onStartConnect: (e: React.PointerEvent, id: string, side: Exclude<AnchorSide, 'auto'>) => void;
-  onFinishConnect: (id: string, side: Exclude<AnchorSide, 'auto'>) => void;
+  onStartConnect: (e: React.PointerEvent, id: string, side: AnchorSide) => void;
+  onFinishConnect: (id: string, side: AnchorSide, keepConnect?: boolean) => void;
   onDoubleClickElement: (id: string) => void;
   onCommitInlineTitle: (id: string, value: string) => void;
   onOpenArchEntity: (archId: string) => void;
@@ -35,6 +35,7 @@ interface CanvasElementsLayerProps {
   onToggleInspector: () => void;
   onUngroupSelected: () => void;
   connectingFromId: string | null;
+  magneticTargetId: string | null;
 }
 
 const RESIZE_HANDLES = ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w'] as const;
@@ -56,13 +57,14 @@ interface CanvasElementItemProps {
   isSelected: boolean;
   isSingleSelection: boolean;
   isEditing: boolean;
+  isMagneticTarget: boolean;
   tool: CanvasTool;
   connectingFromId: string | null;
   onSelectElement: (id: string, additive: boolean) => void;
   onStartDrag: (e: React.PointerEvent, id: string) => void;
   onStartResize: (e: React.PointerEvent, id: string, handle: string) => void;
-  onStartConnect: (e: React.PointerEvent, id: string, side: Exclude<AnchorSide, 'auto'>) => void;
-  onFinishConnect: (id: string, side: Exclude<AnchorSide, 'auto'>) => void;
+  onStartConnect: (e: React.PointerEvent, id: string, side: AnchorSide) => void;
+  onFinishConnect: (id: string, side: AnchorSide, keepConnect?: boolean) => void;
   onDoubleClickElement: (id: string) => void;
   onCommitInlineTitle: (id: string, value: string) => void;
   onOpenArchEntity: (archId: string) => void;
@@ -79,6 +81,7 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
     isSelected,
     isSingleSelection,
     isEditing,
+    isMagneticTarget,
     tool,
     connectingFromId,
     onSelectElement,
@@ -106,7 +109,7 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
     const isContainer = el.kind === 'frame' || el.kind === 'arch-layer';
     const strokeColor = el.style?.stroke || '';
     const fillColor = el.style?.fill || '';
-    const showPorts = isSelected || tool === 'connect' || Boolean(connectingFromId);
+    const alwaysShowPorts = isSelected || tool === 'connect' || Boolean(connectingFromId);
 
     const katexHtml = useMemo(() => {
       if (el.kind !== 'math' || isEditing) return '';
@@ -138,9 +141,9 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
           e.stopPropagation();
           if (tool === 'connect') {
             if (connectingFromId && connectingFromId !== el.id) {
-              onFinishConnect(el.id, 'auto' as Exclude<AnchorSide, 'auto'>);
+              onFinishConnect(el.id, 'auto', e.shiftKey);
             } else {
-              onStartConnect(e, el.id, 'right');
+              onStartConnect(e, el.id, 'auto');
             }
             return;
           }
@@ -151,8 +154,12 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
           e.stopPropagation();
           beginInline();
         }}
-        className={`absolute top-0 left-0 select-none group ${
+        className={`absolute top-0 left-0 select-none group rounded-[5px] transition-shadow duration-150 ${
           tool === 'connect' ? 'cursor-crosshair' : 'cursor-move'
+        } ${
+          isMagneticTarget
+            ? 'ring-2 ring-blue-500 shadow-[0_0_0_6px_rgba(59,130,246,0.18)]'
+            : ''
         }`}
       >
         {/* Contextual floating quick-action strip for single selected item */}
@@ -163,6 +170,7 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
           >
             <button
               type="button"
+              data-tour="element-inspect-btn"
               onClick={onToggleInspector}
               title="Inspect properties"
               className="p-1 text-[#5B6370] dark:text-[#9AA4B5] hover:text-[#14171C] dark:hover:text-[#ECEFF4] rounded cursor-pointer"
@@ -517,8 +525,8 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
           </div>
         )}
 
-        {/* Connection anchor ports (revealed on hover / connect mode / selection) */}
-        {showPorts && el.kind !== 'path' && (
+        {/* Connection anchor ports (always visible when selected/connecting, softly revealed on hover in select mode) */}
+        {el.kind !== 'path' && (
           <>
             {(['top', 'right', 'bottom', 'left'] as const).map((side) => {
               const posCls =
@@ -533,18 +541,22 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
                 <button
                   key={side}
                   type="button"
-                  title={`Connect from ${side}`}
+                  title={`Kéo từ cạnh ${side} để nối UML`}
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     onStartConnect(e, el.id, side);
                   }}
                   onPointerUp={(e) => {
-                    e.stopPropagation();
                     if (connectingFromId && connectingFromId !== el.id) {
-                      onFinishConnect(el.id, side);
+                      e.stopPropagation();
+                      onFinishConnect(el.id, side, e.shiftKey);
                     }
                   }}
-                  className={`absolute ${posCls} w-3 h-3 rounded-full bg-white dark:bg-[#0D0F12] border-2 border-blue-500 hover:scale-125 transition-transform z-20 cursor-crosshair`}
+                  className={`absolute ${posCls} w-3 h-3 rounded-full bg-white dark:bg-[#0D0F12] border-2 border-blue-500 hover:scale-125 transition-all duration-150 z-20 cursor-crosshair ${
+                    alwaysShowPorts
+                      ? 'opacity-100'
+                      : 'opacity-0 group-hover:opacity-90 pointer-events-none group-hover:pointer-events-auto'
+                  }`}
                 />
               );
             })}
@@ -592,6 +604,7 @@ export const CanvasElementsLayer: React.FC<CanvasElementsLayerProps> = React.mem
     onToggleInspector,
     onUngroupSelected,
     connectingFromId,
+    magneticTargetId,
   }) => {
     const sorted = useMemo(
       () => [...elements].sort((a, b) => a.zIndex - b.zIndex),
@@ -611,6 +624,7 @@ export const CanvasElementsLayer: React.FC<CanvasElementsLayerProps> = React.mem
               isSelected={isSelected}
               isSingleSelection={singleSelectedId === el.id}
               isEditing={editingId === el.id}
+              isMagneticTarget={magneticTargetId === el.id}
               tool={tool}
               connectingFromId={connectingFromId}
               onSelectElement={onSelectElement}

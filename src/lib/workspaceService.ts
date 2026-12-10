@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { isTutorialSandboxActive, tutorialSandboxApi } from './tutorialSandboxStore';
 import {
   MEMBER_COLORS,
   WORKSPACE_ID,
@@ -47,17 +48,29 @@ const clampStr = (val: string | undefined | null, max: number): string =>
 const clampArr = (arr: string[] | undefined | null, maxItems: number, maxItemLen = 240): string[] =>
   (arr ?? []).slice(0, maxItems).map((s) => String(s).slice(0, maxItemLen));
 
-export async function fetchWorkspace(): Promise<Workspace | null> {
+export async function fetchWorkspace(
+  currentUser?: { uid: string; email?: string | null } | null
+): Promise<Workspace | null> {
   const path = `workspaces/${WORKSPACE_ID}`;
   const wsRef = doc(db, 'workspaces', WORKSPACE_ID);
-  // Instant IndexedDB cache hit for returning teammates (<5ms); live onSnapshot reconciles remote changes
-  try {
-    const cached = await getDocFromCache(wsRef);
-    if (cached.exists()) {
-      return { id: cached.id, ...(cached.data() as Omit<Workspace, 'id'>) };
+  // Instant IndexedDB cache hit ONLY when cached workspace explicitly matches the signed-in user
+  // (prevents cross-account cache leakage on shared browsers)
+  if (currentUser?.uid) {
+    try {
+      const cached = await getDocFromCache(wsRef);
+      if (cached.exists()) {
+        const ws = { id: cached.id, ...(cached.data() as Omit<Workspace, 'id'>) };
+        const userEmail = (currentUser.email ?? '').trim().toLowerCase();
+        const isAuthorizedCached =
+          ws.memberUids.includes(currentUser.uid) ||
+          (Boolean(userEmail) && ws.allowedEmails.includes(userEmail));
+        if (isAuthorizedCached) {
+          return ws;
+        }
+      }
+    } catch {
+      // Cache miss — fall through to network fetch
     }
-  } catch {
-    // Cache miss — fall through to network fetch
   }
   try {
     const snap = await getDoc(wsRef);
@@ -70,6 +83,19 @@ export async function fetchWorkspace(): Promise<Workspace | null> {
       return null;
     }
     handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+/**
+ * One-shot cache-first work items read for the Overview Dashboard (no permanent duplicate listener).
+ */
+export async function fetchWorkItemsCacheFirst(): Promise<WorkItem[]> {
+  const q = query(collection(db, 'workspaces', WORKSPACE_ID, 'workItems'), limit(100));
+  try {
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkItem, 'id'>) }));
+  } catch {
+    return [];
   }
 }
 
@@ -254,6 +280,9 @@ export async function updateMemberProfile(
 // --- Canvases & Per-Object Elements / Edges ---
 
 export async function createCanvas(uid: string, name: string, folder: string): Promise<string> {
+  if (isTutorialSandboxActive()) {
+    return tutorialSandboxApi.createCanvas(uid, name, folder);
+  }
   const id = makeId('cvs');
   const path = `workspaces/${WORKSPACE_ID}/canvases/${id}`;
   try {
@@ -277,6 +306,10 @@ export async function updateCanvasMeta(
   canvasId: string,
   updates: Partial<Pick<CanvasMeta, 'name' | 'folder' | 'archived'>>
 ): Promise<void> {
+  if (isTutorialSandboxActive()) {
+    tutorialSandboxApi.updateCanvasMeta(uid, canvasId, updates);
+    return;
+  }
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}`;
   const payload: Record<string, unknown> = {
     updatedBy: uid,
@@ -342,6 +375,10 @@ export async function createCanvasElement(
   canvasId: string,
   el: Omit<CanvasElement, 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'>
 ): Promise<void> {
+  if (isTutorialSandboxActive()) {
+    tutorialSandboxApi.createCanvasElement(uid, canvasId, el);
+    return;
+  }
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/elements/${el.id}`;
   try {
     await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', el.id), {
@@ -382,6 +419,10 @@ export async function updateCanvasElement(
   elementId: string,
   updates: Partial<CanvasElement>
 ): Promise<void> {
+  if (isTutorialSandboxActive()) {
+    tutorialSandboxApi.updateCanvasElement(uid, canvasId, elementId, updates);
+    return;
+  }
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/elements/${elementId}`;
   try {
     await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', elementId), {
@@ -400,6 +441,10 @@ export async function batchUpdateCanvasElements(
   items: { id: string; updates: Partial<CanvasElement> }[]
 ): Promise<void> {
   if (items.length === 0) return;
+  if (isTutorialSandboxActive()) {
+    tutorialSandboxApi.batchUpdateCanvasElements(uid, canvasId, items);
+    return;
+  }
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/elements`;
   try {
     const batch = writeBatch(db);
@@ -422,6 +467,10 @@ export async function deleteCanvasElementsAndEdges(
   edgeIds: string[]
 ): Promise<void> {
   if (elementIds.length === 0 && edgeIds.length === 0) return;
+  if (isTutorialSandboxActive()) {
+    tutorialSandboxApi.deleteCanvasElementsAndEdges(canvasId, elementIds, edgeIds);
+    return;
+  }
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}`;
   try {
     const batch = writeBatch(db);
@@ -442,6 +491,10 @@ export async function createCanvasEdge(
   canvasId: string,
   edge: Omit<CanvasEdge, 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'>
 ): Promise<void> {
+  if (isTutorialSandboxActive()) {
+    tutorialSandboxApi.createCanvasEdge(uid, canvasId, edge);
+    return;
+  }
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/edges/${edge.id}`;
   try {
     await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'edges', edge.id), {
@@ -471,6 +524,10 @@ export async function updateCanvasEdge(
   edgeId: string,
   updates: Partial<CanvasEdge>
 ): Promise<void> {
+  if (isTutorialSandboxActive()) {
+    tutorialSandboxApi.updateCanvasEdge(uid, canvasId, edgeId, updates);
+    return;
+  }
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/edges/${edgeId}`;
   const payload: Record<string, unknown> = {
     updatedBy: uid,
@@ -494,6 +551,10 @@ export async function updateCanvasEdge(
 }
 
 export async function deleteCanvasEdge(canvasId: string, edgeId: string): Promise<void> {
+  if (isTutorialSandboxActive()) {
+    tutorialSandboxApi.deleteCanvasEdge(canvasId, edgeId);
+    return;
+  }
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/edges/${edgeId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'edges', edgeId));
@@ -508,6 +569,9 @@ export async function createArchitectureNode(
   uid: string,
   node: Omit<ArchitectureNode, 'id' | 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt' | 'rev' | 'archived'>
 ): Promise<string> {
+  if (isTutorialSandboxActive()) {
+    return tutorialSandboxApi.createArchitectureNode(uid, node);
+  }
   const id = makeId('arch');
   const path = `workspaces/${WORKSPACE_ID}/architectureNodes/${id}`;
   try {
@@ -542,6 +606,10 @@ export async function updateArchitectureNode(
   nodeId: string,
   updates: Partial<ArchitectureNode>
 ): Promise<void> {
+  if (isTutorialSandboxActive()) {
+    tutorialSandboxApi.updateArchitectureNode(uid, nodeId, updates);
+    return;
+  }
   const path = `workspaces/${WORKSPACE_ID}/architectureNodes/${nodeId}`;
   const payload: Record<string, unknown> = {
     updatedBy: uid,
@@ -583,6 +651,9 @@ export async function createGameDesignDoc(
   uid: string,
   item: Omit<GameDesignDoc, 'id' | 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt' | 'rev' | 'archived'>
 ): Promise<string> {
+  if (isTutorialSandboxActive()) {
+    return tutorialSandboxApi.createGameDesignDoc(uid, item);
+  }
   const id = makeId('gdd');
   const path = `workspaces/${WORKSPACE_ID}/gameDesignDocs/${id}`;
   try {
@@ -612,6 +683,10 @@ export async function updateGameDesignDoc(
   docId: string,
   updates: Partial<GameDesignDoc>
 ): Promise<void> {
+  if (isTutorialSandboxActive()) {
+    tutorialSandboxApi.updateGameDesignDoc(uid, docId, updates);
+    return;
+  }
   const path = `workspaces/${WORKSPACE_ID}/gameDesignDocs/${docId}`;
   const payload: Record<string, unknown> = {
     updatedBy: uid,
@@ -648,6 +723,9 @@ export async function createWorkItem(
   uid: string,
   item: Omit<WorkItem, 'id' | 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt' | 'rev' | 'archived'>
 ): Promise<string> {
+  if (isTutorialSandboxActive()) {
+    return tutorialSandboxApi.createWorkItem(uid, item);
+  }
   const id = makeId('wrk');
   const path = `workspaces/${WORKSPACE_ID}/workItems/${id}`;
   try {
@@ -677,6 +755,10 @@ export async function updateWorkItem(
   itemId: string,
   updates: Partial<WorkItem>
 ): Promise<void> {
+  if (isTutorialSandboxActive()) {
+    tutorialSandboxApi.updateWorkItem(uid, itemId, updates);
+    return;
+  }
   const path = `workspaces/${WORKSPACE_ID}/workItems/${itemId}`;
   const payload: Record<string, unknown> = {
     updatedBy: uid,
@@ -713,6 +795,9 @@ export async function createNotebookPage(
   uid: string,
   item: Omit<NotebookPage, 'id' | 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt' | 'rev' | 'archived'>
 ): Promise<string> {
+  if (isTutorialSandboxActive()) {
+    return tutorialSandboxApi.createNotebookPage(uid, item);
+  }
   const id = makeId('nb');
   const path = `workspaces/${WORKSPACE_ID}/notebookPages/${id}`;
   try {
@@ -741,6 +826,10 @@ export async function updateNotebookPage(
   pageId: string,
   updates: Partial<NotebookPage>
 ): Promise<void> {
+  if (isTutorialSandboxActive()) {
+    tutorialSandboxApi.updateNotebookPage(uid, pageId, updates);
+    return;
+  }
   const path = `workspaces/${WORKSPACE_ID}/notebookPages/${pageId}`;
   const payload: Record<string, unknown> = {
     updatedBy: uid,

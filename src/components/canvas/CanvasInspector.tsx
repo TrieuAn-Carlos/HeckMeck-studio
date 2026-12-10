@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { resolveElementDisplay } from '../../lib/canvasGeometry';
 import { stringArraysEqual } from '../../lib/katexCache';
+import { StudioSelect, UML_RELATION_SELECT_OPTIONS, type StudioSelectOption } from './StudioSelect';
 import type {
   AnchorSide,
   ArchitectureNode,
@@ -45,15 +46,12 @@ interface CanvasInspectorProps {
 
 const STROKE_SWATCHES = ['', '#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6'];
 
-const RELATION_LABELS: { id: EdgeRelationType; label: string }[] = [
-  { id: 'association', label: 'Association (—>)' },
-  { id: 'inheritance', label: 'Inheritance (—▷)' },
-  { id: 'implementation', label: 'Implementation (- -▷)' },
-  { id: 'composition', label: 'Composition (◆—)' },
-  { id: 'aggregation', label: 'Aggregation (◇—)' },
-  { id: 'dependency', label: 'Dependency (- ->)' },
-  { id: 'sequence-msg', label: 'Sequence Message (—▶)' },
-  { id: 'flow', label: 'Control Flow (—▶)' },
+const ANCHOR_OPTIONS: StudioSelectOption<AnchorSide>[] = [
+  { value: 'auto', label: 'Auto (Smart)' },
+  { value: 'top', label: 'Top' },
+  { value: 'right', label: 'Right' },
+  { value: 'bottom', label: 'Bottom' },
+  { value: 'left', label: 'Left' },
 ];
 
 export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
@@ -154,7 +152,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
   return (
     <aside
       onPointerDown={(e) => e.stopPropagation()}
-      className="fixed top-14 right-3 bottom-16 w-[272px] z-30 flex flex-col border border-[#DFE1DC] dark:border-[#252A34] bg-white/96 dark:bg-[#13161B]/96 backdrop-blur-sm rounded-lg overflow-hidden"
+      className="studio-drawer-right-in fixed top-14 right-3 bottom-16 w-[272px] z-30 flex flex-col border border-[#DFE1DC] dark:border-[#252A34] bg-white/96 dark:bg-[#13161B]/96 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.18)] rounded-[12px] overflow-hidden"
     >
       <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[#DFE1DC] dark:border-[#252A34]">
         <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
@@ -264,34 +262,36 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
                   )}
                 </div>
 
-                <div className="flex gap-1.5">
-                  <select
-                    value={el.archEntityId}
-                    onChange={(e) => {
-                      const nextArchId = e.target.value;
-                      const found = archMap.get(nextArchId);
-                      onUpdateElement(el.id, {
-                        archEntityId: nextArchId,
-                        title: found ? found.name : el.title,
-                        kind: found
-                          ? found.kind === 'interface'
-                            ? 'uml-interface'
-                            : found.kind === 'enum'
-                            ? 'uml-enum'
-                            : 'uml-class'
-                          : el.kind,
-                        rev: el.rev + 1,
-                      });
-                    }}
-                    className="flex-1 px-2 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
-                  >
-                    <option value="">Unlinked local UML</option>
-                    {linkableArch.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name} ({a.kind})
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex gap-1.5" data-tour="inspector-arch-select">
+                  <div className="flex-1 min-w-0">
+                    <StudioSelect
+                      ariaLabel="Java Architecture Link"
+                      value={el.archEntityId}
+                      options={[
+                        { value: '', label: 'Unlinked local UML' },
+                        ...linkableArch.map((a) => ({
+                          value: a.id,
+                          label: a.name,
+                          badge: a.kind,
+                        })),
+                      ]}
+                      onChange={(nextArchId) => {
+                        const found = archMap.get(nextArchId);
+                        onUpdateElement(el.id, {
+                          archEntityId: nextArchId,
+                          title: found ? found.name : el.title,
+                          kind: found
+                            ? found.kind === 'interface'
+                              ? 'uml-interface'
+                              : found.kind === 'enum'
+                              ? 'uml-enum'
+                              : 'uml-class'
+                            : el.kind,
+                          rev: el.rev + 1,
+                        });
+                      }}
+                    />
+                  </div>
                   {el.archEntityId && (
                     <button
                       type="button"
@@ -515,22 +515,17 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
               <label className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1">
                 UML Relationship
               </label>
-              <select
+              <StudioSelect<EdgeRelationType>
+                ariaLabel="UML Relationship"
                 value={selectedEdge.relationType}
-                onChange={(e) =>
+                options={UML_RELATION_SELECT_OPTIONS}
+                onChange={(nextRel) =>
                   onUpdateEdge(selectedEdge.id, {
-                    relationType: e.target.value as EdgeRelationType,
+                    relationType: nextRel,
                     rev: selectedEdge.rev + 1,
                   })
                 }
-                className="w-full px-2.5 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
-              >
-                {RELATION_LABELS.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <div>
@@ -613,37 +608,33 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1">Start Port</label>
-                <select
+                <StudioSelect<AnchorSide>
+                  ariaLabel="Start Port"
+                  size="xs"
                   value={selectedEdge.sourceAnchor}
-                  onChange={(e) =>
+                  options={ANCHOR_OPTIONS}
+                  onChange={(nextAnchor) =>
                     onUpdateEdge(selectedEdge.id, {
-                      sourceAnchor: e.target.value as AnchorSide,
+                      sourceAnchor: nextAnchor,
                       rev: selectedEdge.rev + 1,
                     })
                   }
-                  className="w-full px-2 py-1 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
-                >
-                  {(['auto', 'top', 'right', 'bottom', 'left'] as AnchorSide[]).map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
+                />
               </div>
               <div>
                 <label className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1">End Port</label>
-                <select
+                <StudioSelect<AnchorSide>
+                  ariaLabel="End Port"
+                  size="xs"
                   value={selectedEdge.targetAnchor}
-                  onChange={(e) =>
+                  options={ANCHOR_OPTIONS}
+                  onChange={(nextAnchor) =>
                     onUpdateEdge(selectedEdge.id, {
-                      targetAnchor: e.target.value as AnchorSide,
+                      targetAnchor: nextAnchor,
                       rev: selectedEdge.rev + 1,
                     })
                   }
-                  className="w-full px-2 py-1 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
-                >
-                  {(['auto', 'top', 'right', 'bottom', 'left'] as AnchorSide[]).map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
+                />
               </div>
             </div>
 

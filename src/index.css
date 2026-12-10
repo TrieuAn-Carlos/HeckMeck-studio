@@ -30,6 +30,141 @@
   }
 }
 
+/* Crisp Apple-style micro-motion primitives (GPU-composited transform & opacity) */
+:root {
+  --studio-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes studio-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes studio-modal-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes studio-popover-down {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes studio-popover-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes studio-drawer-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes studio-drawer-right {
+  from {
+    opacity: 0;
+    transform: translate3d(12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes studio-room-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes studio-toast-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.studio-backdrop-in {
+  animation: studio-fade-in 150ms var(--studio-ease) both;
+}
+.studio-modal-in {
+  animation: studio-modal-enter 190ms var(--studio-ease) both;
+}
+.studio-popover-in {
+  animation: studio-popover-down 145ms var(--studio-ease) both;
+}
+.studio-popover-up-in {
+  animation: studio-popover-up 145ms var(--studio-ease) both;
+}
+.studio-drawer-left-in {
+  animation: studio-drawer-left 185ms var(--studio-ease) both;
+}
+.studio-drawer-right-in {
+  animation: studio-drawer-right 185ms var(--studio-ease) both;
+}
+.studio-room-in {
+  animation: studio-room-enter 165ms var(--studio-ease) both;
+}
+.studio-toast-in {
+  animation: studio-toast-enter 185ms var(--studio-ease) both;
+}
+.studio-press {
+  transition: transform 110ms var(--studio-ease), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.studio-press:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-backdrop-in,
+  .studio-modal-in,
+  .studio-popover-in,
+  .studio-popover-up-in,
+  .studio-drawer-left-in,
+  .studio-drawer-right-in,
+  .studio-room-in,
+  .studio-toast-in {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  .studio-press:active:not(:disabled) {
+    transform: none;
+  }
+}
+
 /* Subtle engineering studio scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

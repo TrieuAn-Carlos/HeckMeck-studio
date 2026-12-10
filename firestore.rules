@@ -69,6 +69,12 @@ service cloud.firestore {
         workspaceDoc(workspaceId).ownerUid == request.auth.uid;
     }
 
+    function isAuthorizedMcpOwner(workspaceId) {
+      return isWorkspaceOwner(workspaceId) &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'trieuan0505@gmail.com';
+    }
+
     // --- Validation Blueprints ---
 
     function isValidWorkspace(data) {
@@ -672,6 +678,97 @@ service cloud.firestore {
           isWorkspaceMember(workspaceId);
         allow update: if false;
         allow delete: if isValidId(workspaceId) && isValidId(snapshotId) && isWorkspaceMember(workspaceId);
+      }
+
+      // --- Owner-Only Private MCP Subcollections (Strictly trieuan0505@gmail.com + ownerUid) ---
+
+      // MCP grant & revocation records (NO raw tokens or secrets stored)
+      match /mcpGrants/{grantId} {
+        allow get, list: if isValidId(workspaceId) && isAuthorizedMcpOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(grantId) &&
+          isAuthorizedMcpOwner(workspaceId) &&
+          incoming().keys().hasAll(['ownerUid', 'label', 'kind', 'scopes', 'revoked', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerUid', 'label', 'kind', 'scopes', 'clientName', 'revoked', 'revokedAt', 'lastUsedAt', 'createdAt', 'updatedAt']) &&
+          incoming().ownerUid == request.auth.uid &&
+          isBoundedString(incoming().label, 1, 120) &&
+          incoming().kind in ['oauth', 'pat'] &&
+          isBoundedStringList(incoming().scopes, 10) &&
+          incoming().revoked is bool &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(grantId) &&
+          isAuthorizedMcpOwner(workspaceId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'revokedAt', 'lastUsedAt', 'label', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Staged MCP changeset proposals (AI proposes; ONLY interactive owner UI approves)
+      match /mcpProposals/{proposalId} {
+        allow get, list: if isValidId(workspaceId) && isAuthorizedMcpOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(proposalId) &&
+          isAuthorizedMcpOwner(workspaceId) &&
+          incoming().keys().hasAll(['ownerUid', 'title', 'summary', 'status', 'changesetHash', 'operationsJson', 'expectedRevisionsJson', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'ownerUid', 'title', 'summary', 'status', 'changesetHash', 'operationsJson',
+            'expectedRevisionsJson', 'approvedHash', 'approvedByUid', 'approvedAt',
+            'appliedAt', 'appliedAuditId', 'errorMessage', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().ownerUid == request.auth.uid &&
+          isBoundedString(incoming().title, 1, 160) &&
+          isBoundedString(incoming().summary, 0, 2000) &&
+          incoming().status in ['pending', 'approved', 'rejected', 'applied', 'stale'] &&
+          isBoundedString(incoming().changesetHash, 32, 128) &&
+          isBoundedString(incoming().operationsJson, 2, 200000) &&
+          isBoundedString(incoming().expectedRevisionsJson, 2, 50000) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(proposalId) &&
+          isAuthorizedMcpOwner(workspaceId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().status in ['pending', 'approved', 'rejected', 'applied', 'stale'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'approvedHash', 'approvedByUid', 'approvedAt',
+            'appliedAt', 'appliedAuditId', 'errorMessage', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      // Bounded MCP audit trail & recoverable patches (NO tokens or secrets stored)
+      match /mcpAuditLogs/{auditId} {
+        allow get, list: if isValidId(workspaceId) && isAuthorizedMcpOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(auditId) &&
+          isAuthorizedMcpOwner(workspaceId) &&
+          incoming().keys().hasAll([
+            'ownerUid', 'source', 'changesetId', 'changesetHash', 'title',
+            'result', 'entriesJson', 'affectedCount', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'ownerUid', 'source', 'changesetId', 'changesetHash', 'title',
+            'result', 'entriesJson', 'affectedCount', 'rolledBackAt', 'rollbackSummary',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().ownerUid == request.auth.uid &&
+          incoming().source in ['mcp', 'human'] &&
+          isBoundedString(incoming().changesetId, 1, 128) &&
+          isBoundedString(incoming().changesetHash, 32, 128) &&
+          isBoundedString(incoming().title, 1, 160) &&
+          incoming().result in ['applied', 'partial_rollback', 'rolled_back', 'failed'] &&
+          isBoundedString(incoming().entriesJson, 2, 200000) &&
+          incoming().affectedCount is number &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(auditId) &&
+          isAuthorizedMcpOwner(workspaceId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['result', 'rolledBackAt', 'rollbackSummary', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(auditId) && isAuthorizedMcpOwner(workspaceId);
       }
     }
   }

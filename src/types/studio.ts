@@ -1,8 +1,9 @@
 import type { Timestamp } from 'firebase/firestore';
 
 export const WORKSPACE_ID = 'heckmeck-main';
+export const AUTHORIZED_MCP_EMAIL = 'trieuan0505@gmail.com';
 
-export type StudioRoom = 'canvas' | 'architecture' | 'game-design' | 'work' | 'notebook';
+export type StudioRoom = 'overview' | 'canvas' | 'architecture' | 'game-design' | 'work' | 'notebook';
 
 export type CanvasElementKind =
   | 'uml-class'

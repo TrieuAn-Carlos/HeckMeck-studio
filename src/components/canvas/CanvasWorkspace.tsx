@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import {
   Archive,
+  ArrowLeftRight,
   Box,
   ChevronDown,
   Download,
@@ -25,7 +26,9 @@ import {
   Plus,
   Redo2,
   Sigma,
+  SlidersHorizontal,
   StickyNote,
+  Trash2,
   Type,
   Undo2,
 } from 'lucide-react';
@@ -36,6 +39,10 @@ import {
   setCachedCanvasEdges,
   setCachedCanvasElements,
 } from '../../lib/studioCache';
+import {
+  getTutorialSandboxState,
+  subscribeTutorialSandbox,
+} from '../../lib/tutorialSandboxStore';
 import {
   batchUpdateCanvasElements,
   createArchitectureNode,
@@ -52,13 +59,18 @@ import {
 } from '../../lib/workspaceService';
 import {
   buildEdgePath,
+  buildLiveConnectPreviewPath,
   buildStandaloneCanvasSvg,
+  computeParallelEdgeMap,
   computeSnapAndGuides,
   downloadPngFromSvg,
   downloadSvgFile,
+  findMagneticConnectTarget,
   getEdgeMarkerIds,
   pointsToSvgPath,
   resolveElementDisplay,
+  type MagneticTargetResult,
+  type ParallelEdgeSlot,
   type Point,
   type SnapGuide,
 } from '../../lib/canvasGeometry';
@@ -78,6 +90,13 @@ import {
 } from '../../types/studio';
 import { CanvasElementsLayer } from './CanvasElementsLayer';
 import { CanvasInspector } from './CanvasInspector';
+import {
+  StudioSelect,
+  UML_RELATION_META,
+  UML_RELATION_SELECT_OPTIONS,
+  UmlRelationGlyph,
+} from './StudioSelect';
+import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
 
 interface CanvasWorkspaceProps {
   uid: string;
@@ -88,6 +107,7 @@ interface CanvasWorkspaceProps {
   isDark: boolean;
   onOpenArchEntity: (archId: string) => void;
   onToggleStudioNav: () => void;
+  practiceMode?: boolean;
 }
 
 interface HistoryAction {
@@ -121,15 +141,33 @@ interface CanvasEdgeItemProps {
   edge: CanvasEdge;
   sourceEl: CanvasElement;
   targetEl: CanvasElement;
+  parallelSlot?: ParallelEdgeSlot;
+  obstacles: CanvasElement[];
   isSelected: boolean;
   edgeStroke: string;
   isDark: boolean;
   onSelectEdge: (edgeId: string) => void;
+  onStartReattach: (e: React.PointerEvent, edgeId: string, endpoint: 'source' | 'target') => void;
 }
 
 const CanvasEdgeItem = React.memo<CanvasEdgeItemProps>(
-  ({ edge, sourceEl, targetEl, isSelected, edgeStroke, isDark, onSelectEdge }) => {
-    const geom = buildEdgePath(edge, sourceEl, targetEl);
+  ({
+    edge,
+    sourceEl,
+    targetEl,
+    parallelSlot,
+    obstacles,
+    isSelected,
+    edgeStroke,
+    isDark,
+    onSelectEdge,
+    onStartReattach,
+  }) => {
+    const geom = buildEdgePath(edge, sourceEl, targetEl, {
+      parallelIndex: parallelSlot?.index,
+      parallelCount: parallelSlot?.count,
+      obstacles,
+    });
     const markers = getEdgeMarkerIds(edge.relationType);
 
     return (
@@ -145,15 +183,57 @@ const CanvasEdgeItem = React.memo<CanvasEdgeItemProps>(
             onSelectEdge(edge.id);
           }}
         />
+        {isSelected && (
+          <path
+            d={geom.d}
+            fill="none"
+            stroke="#3B82F6"
+            strokeOpacity={0.22}
+            strokeWidth={6}
+            strokeLinejoin="round"
+            pointerEvents="none"
+          />
+        )}
         <path
           d={geom.d}
           fill="none"
           stroke={isSelected ? '#3B82F6' : edgeStroke}
-          strokeWidth={isSelected ? 2.2 : 1.5}
+          strokeWidth={isSelected ? 2.1 : 1.55}
+          strokeLinejoin="round"
           strokeDasharray={markers.dashed ? '6 4' : undefined}
           markerStart={markers.markerStart}
           markerEnd={markers.markerEnd}
         />
+        {isSelected && (
+          <>
+            <circle
+              cx={geom.start.x}
+              cy={geom.start.y}
+              r={5}
+              fill={isDark ? '#0D0F12' : '#FFFFFF'}
+              stroke="#3B82F6"
+              strokeWidth={2}
+              className="cursor-grab active:cursor-grabbing"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onStartReattach(e, edge.id, 'source');
+              }}
+            />
+            <circle
+              cx={geom.end.x}
+              cy={geom.end.y}
+              r={5}
+              fill={isDark ? '#0D0F12' : '#FFFFFF'}
+              stroke="#3B82F6"
+              strokeWidth={2}
+              className="cursor-grab active:cursor-grabbing"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onStartReattach(e, edge.id, 'target');
+              }}
+            />
+          </>
+        )}
         {edge.label && (
           <g transform={`translate(${geom.mid.x}, ${geom.mid.y - 8})`}>
             <text
@@ -205,7 +285,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   isDark,
   onOpenArchEntity,
   onToggleStudioNav,
+  practiceMode = false,
 }) => {
+  const { toast } = useStudioFeedback();
   const activeCanvases = useMemo(() => canvases.filter((c) => !c.archived), [canvases]);
   const currentCanvas = activeCanvases.find((c) => c.id === activeCanvasId) || activeCanvases[0] || null;
   const effectiveCanvasId = currentCanvas?.id || null;
@@ -243,7 +325,15 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const [guides, setGuides] = useState<SnapGuide[]>([]);
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [drawingPts, setDrawingPts] = useState<Point[] | null>(null);
-  const [connecting, setConnecting] = useState<{ fromId: string; fromSide: Exclude<AnchorSide, 'auto'>; cursor: Point } | null>(null);
+  const [connecting, setConnecting] = useState<{
+    fromId: string;
+    fromSide: AnchorSide;
+    cursor: Point;
+    snappedTarget: MagneticTargetResult | null;
+    mode: 'create' | 'reattach-source' | 'reattach-target';
+    reattachEdgeId?: string;
+    stickyClick?: boolean;
+  } | null>(null);
   const [conflict, setConflict] = useState<ElementConflict | null>(null);
 
   // Local per-user Undo/Redo stacks
@@ -306,13 +396,24 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     return () => window.clearTimeout(timer);
   }, [effectiveCanvasId, viewport]);
 
-  // Subscribe ONLY to active canvas's per-object subcollections (warm-cached for 0ms canvas switches)
+  // Subscribe ONLY to active canvas's per-object subcollections (or isolated client practice store)
   useEffect(() => {
     if (!effectiveCanvasId) {
       setElements([]);
       setEdges([]);
       return;
     }
+
+    if (practiceMode) {
+      const syncFromPractice = () => {
+        const sb = getTutorialSandboxState();
+        setElements(sb?.elementsByCanvas[effectiveCanvasId] || []);
+        setEdges(sb?.edgesByCanvas[effectiveCanvasId] || []);
+      };
+      syncFromPractice();
+      return subscribeTutorialSandbox(syncFromPractice);
+    }
+
     // Synchronously show cached elements/edges on frame 0 while live snapshot reconciles
     const warm = getCachedCanvasData(effectiveCanvasId);
     if (warm) {
@@ -363,7 +464,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       unsubEl();
       unsubEd();
     };
-  }, [effectiveCanvasId, uid]);
+  }, [effectiveCanvasId, uid, practiceMode]);
 
   // Merge live Firestore elements with local 60fps drag/resize drafts
   const renderedElements = useMemo(() => {
@@ -374,6 +475,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   }, [elements, draftBoxes]);
 
   const elementMap = useMemo(() => new Map(renderedElements.map((e) => [e.id, e])), [renderedElements]);
+  const parallelEdgeMap = useMemo(() => computeParallelEdgeMap(edges), [edges]);
+  const edgesRef = useRef(edges);
+  edgesRef.current = edges;
 
   const selectedElements = useMemo(
     () => renderedElements.filter((e) => selectedIds.has(e.id)),
@@ -383,6 +487,18 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     () => edges.find((e) => e.id === selectedEdgeId) || null,
     [edges, selectedEdgeId]
   );
+  const selectedEdgeGeom = useMemo(() => {
+    if (!selectedEdge) return null;
+    const s = elementMap.get(selectedEdge.sourceId);
+    const t = elementMap.get(selectedEdge.targetId);
+    if (!s || !t) return null;
+    const slot = parallelEdgeMap.get(selectedEdge.id);
+    return buildEdgePath(selectedEdge, s, t, {
+      parallelIndex: slot?.index,
+      parallelCount: slot?.count,
+      obstacles: renderedElements,
+    });
+  }, [selectedEdge, elementMap, parallelEdgeMap, renderedElements]);
 
   // Auto-hide inspector when nothing is selected
   useEffect(() => {
@@ -396,14 +512,23 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     setRedoStack([]);
   }, []);
 
-  const runSave = useCallback(async (fn: () => Promise<void>) => {
-    setSyncState('saving');
-    try {
-      await fn();
-    } finally {
-      setSyncState('saved');
-    }
-  }, []);
+  const runSave = useCallback(
+    async (fn: () => Promise<void>) => {
+      setSyncState('saving');
+      try {
+        await fn();
+      } catch (err) {
+        toast({
+          message: 'Canvas change could not be saved',
+          description: getErrorMessage(err),
+          tone: 'error',
+        });
+      } finally {
+        setSyncState('saved');
+      }
+    },
+    [toast]
+  );
 
   const screenToCanvas = useCallback((clientX: number, clientY: number): Point => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -493,18 +618,31 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     [effectiveCanvasId, elements, pushHistory, runSave, uid]
   );
 
+  const handleDeleteEdgeById = useCallback(
+    async (edgeId: string) => {
+      if (!effectiveCanvasId) return;
+      const targetEdge = edges.find((e) => e.id === edgeId);
+      setSelectedEdgeId((prev) => (prev === edgeId ? null : prev));
+      await runSave(() => deleteCanvasEdge(effectiveCanvasId, edgeId));
+      if (targetEdge) {
+        const restore = () => runSave(() => createCanvasEdge(uid, effectiveCanvasId, targetEdge));
+        pushHistory({
+          undo: restore,
+          redo: () => runSave(() => deleteCanvasEdge(effectiveCanvasId, targetEdge.id)),
+        });
+        toast({
+          message: 'Removed UML connector',
+          action: { label: 'Undo', onClick: restore },
+        });
+      }
+    },
+    [edges, effectiveCanvasId, pushHistory, runSave, toast, uid]
+  );
+
   const handleDeleteSelected = useCallback(async () => {
     if (!effectiveCanvasId) return;
     if (selectedEdgeId) {
-      const targetEdge = edges.find((e) => e.id === selectedEdgeId);
-      setSelectedEdgeId(null);
-      await runSave(() => deleteCanvasEdge(effectiveCanvasId, selectedEdgeId));
-      if (targetEdge) {
-        pushHistory({
-          undo: () => runSave(() => createCanvasEdge(uid, effectiveCanvasId, targetEdge)),
-          redo: () => runSave(() => deleteCanvasEdge(effectiveCanvasId, targetEdge.id)),
-        });
-      }
+      await handleDeleteEdgeById(selectedEdgeId);
       return;
     }
     if (selectedIds.size === 0) return;
@@ -514,20 +652,28 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     const edgeIds = connectedEdges.map((e) => e.id);
     setSelectedIds(new Set());
     await runSave(() => deleteCanvasElementsAndEdges(effectiveCanvasId, ids, edgeIds));
+    const restoreAll = async () => {
+      await runSave(async () => {
+        for (const el of removedEls) {
+          await createCanvasElement(uid, effectiveCanvasId, el);
+        }
+        for (const ed of connectedEdges) {
+          await createCanvasEdge(uid, effectiveCanvasId, ed);
+        }
+      });
+    };
     pushHistory({
-      undo: async () => {
-        await runSave(async () => {
-          for (const el of removedEls) {
-            await createCanvasElement(uid, effectiveCanvasId, el);
-          }
-          for (const ed of connectedEdges) {
-            await createCanvasEdge(uid, effectiveCanvasId, ed);
-          }
-        });
-      },
+      undo: restoreAll,
       redo: () => runSave(() => deleteCanvasElementsAndEdges(effectiveCanvasId, ids, edgeIds)),
     });
-  }, [edges, effectiveCanvasId, elements, pushHistory, runSave, selectedEdgeId, selectedIds, uid]);
+    toast({
+      message:
+        ids.length === 1
+          ? `Deleted "${removedEls[0]?.title || removedEls[0]?.kind || 'item'}"`
+          : `Deleted ${ids.length} canvas items`,
+      action: { label: 'Undo', onClick: restoreAll },
+    });
+  }, [edges, effectiveCanvasId, elements, handleDeleteEdgeById, pushHistory, runSave, selectedEdgeId, selectedIds, toast, uid]);
 
   const handleDuplicateSelected = useCallback(async () => {
     if (!effectiveCanvasId || selectedIds.size === 0) return;
@@ -1057,39 +1203,59 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     [pushHistory, runSave, screenToCanvas, uid]
   );
 
-  // Dragging connector from port to target element (rAF-coalesced)
-  const handleStartConnect = useCallback(
-    (e: React.PointerEvent, fromId: string, side: Exclude<AnchorSide, 'auto'>) => {
-      const pt = screenToCanvas(e.clientX, e.clientY);
-      setConnecting({ fromId, fromSide: side, cursor: pt });
-      let rafId: number | null = null;
-      let latestPt = pt;
-      const onMove = (mv: PointerEvent) => {
-        latestPt = screenToCanvas(mv.clientX, mv.clientY);
-        if (rafId === null) {
-          rafId = window.requestAnimationFrame(() => {
-            rafId = null;
-            setConnecting((prev) => (prev ? { ...prev, cursor: latestPt } : null));
-          });
-        }
-      };
-      const onUp = () => {
-        if (rafId !== null) window.cancelAnimationFrame(rafId);
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        setTimeout(() => setConnecting(null), 50);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-    },
-    [screenToCanvas]
-  );
+  // Keep sticky click-click live magnetic preview moving with cursor
+  useEffect(() => {
+    if (!connecting?.stickyClick) return;
+    let rafId: number | null = null;
+    let latestPt = connecting.cursor;
+    const fromId = connecting.fromId;
+    const onMove = (mv: PointerEvent) => {
+      latestPt = screenToCanvas(mv.clientX, mv.clientY);
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          const hit = findMagneticConnectTarget(latestPt, elementsRef.current, fromId);
+          setConnecting((prev) =>
+            prev && prev.stickyClick ? { ...prev, cursor: latestPt, snappedTarget: hit } : prev
+          );
+        });
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('pointermove', onMove);
+    };
+  }, [connecting?.stickyClick, connecting?.fromId, screenToCanvas]);
 
   const handleFinishConnect = useCallback(
-    async (targetId: string, targetSide: Exclude<AnchorSide, 'auto'>) => {
+    async (targetId: string, targetSide: AnchorSide, keepConnect = false) => {
       const canvasId = effectiveCanvasIdRef.current;
       const curConnecting = connectingRef.current;
       if (!canvasId || !curConnecting || curConnecting.fromId === targetId) return;
+
+      setConnecting(null);
+
+      // Handle endpoint reattachment on an existing edge
+      if (curConnecting.reattachEdgeId && curConnecting.mode !== 'create') {
+        const existing = edgesRef.current.find((e) => e.id === curConnecting.reattachEdgeId);
+        if (!existing) return;
+        const updates: Partial<CanvasEdge> =
+          curConnecting.mode === 'reattach-target'
+            ? { targetId, targetAnchor: targetSide, rev: existing.rev + 1 }
+            : { sourceId: targetId, sourceAnchor: targetSide, rev: existing.rev + 1 };
+        const revert: Partial<CanvasEdge> =
+          curConnecting.mode === 'reattach-target'
+            ? { targetId: existing.targetId, targetAnchor: existing.targetAnchor, rev: existing.rev + 2 }
+            : { sourceId: existing.sourceId, sourceAnchor: existing.sourceAnchor, rev: existing.rev + 2 };
+        await runSave(() => updateCanvasEdge(uid, canvasId, existing.id, updates));
+        pushHistory({
+          undo: () => runSave(() => updateCanvasEdge(uid, canvasId, existing.id, revert)),
+          redo: () => runSave(() => updateCanvasEdge(uid, canvasId, existing.id, { ...updates, rev: existing.rev + 3 })),
+        });
+        return;
+      }
+
       const edgeId = makeId('edge');
       const newEdge: Omit<CanvasEdge, 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'> = {
         id: edgeId,
@@ -1104,17 +1270,152 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         targetMultiplicity: '',
         rev: 1,
       };
-      setConnecting(null);
       await runSave(() => createCanvasEdge(uid, canvasId, newEdge));
       setSelectedEdgeId(edgeId);
       setSelectedIds(new Set());
-      setInspectorOpen(true);
+      // Auto-revert to Select cursor after connecting (hold Shift to keep connecting continuously)
+      if (!keepConnect) {
+        setTool('select');
+      }
       pushHistory({
         undo: () => runSave(() => deleteCanvasEdge(canvasId, edgeId)),
         redo: () => runSave(() => createCanvasEdge(uid, canvasId, newEdge)),
       });
     },
     [pushHistory, runSave, uid]
+  );
+
+  const handleFinishConnectRef = useRef(handleFinishConnect);
+  handleFinishConnectRef.current = handleFinishConnect;
+
+  // StarUML-style magnetic full-body connector drag (with click-click fallback & Shift multi-connect)
+  const handleStartConnect = useCallback(
+    (e: React.PointerEvent, fromId: string, side: AnchorSide) => {
+      // Clicking the same node again while stickyClick is active cancels connect & selects the node
+      const existingSticky = connectingRef.current;
+      if (existingSticky?.stickyClick && existingSticky.fromId === fromId) {
+        setConnecting(null);
+        setTool('select');
+        setSelectedEdgeId(null);
+        setSelectedIds(new Set([fromId]));
+        return;
+      }
+
+      const startPt = screenToCanvas(e.clientX, e.clientY);
+      const startClientX = e.clientX;
+      const startClientY = e.clientY;
+      setConnecting({
+        fromId,
+        fromSide: side,
+        cursor: startPt,
+        snappedTarget: null,
+        mode: 'create',
+        stickyClick: false,
+      });
+
+      let rafId: number | null = null;
+      let latestPt = startPt;
+      let dragged = false;
+
+      const onMove = (mv: PointerEvent) => {
+        if (!dragged && Math.hypot(mv.clientX - startClientX, mv.clientY - startClientY) > 6) {
+          dragged = true;
+        }
+        latestPt = screenToCanvas(mv.clientX, mv.clientY);
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            const hit = findMagneticConnectTarget(latestPt, elementsRef.current, fromId);
+            setConnecting((prev) =>
+              prev ? { ...prev, cursor: latestPt, snappedTarget: hit } : null
+            );
+          });
+        }
+      };
+
+      const onUp = (up: PointerEvent) => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+
+        // If a port's onPointerUp already finished connecting, connectingRef is already null
+        if (!connectingRef.current) return;
+
+        if (!dragged) {
+          // Single click without drag: enable click-click connect mode with live magnetic preview
+          setConnecting((prev) => (prev ? { ...prev, stickyClick: true } : null));
+          return;
+        }
+
+        const upPt = screenToCanvas(up.clientX, up.clientY);
+        const hit = findMagneticConnectTarget(upPt, elementsRef.current, fromId);
+        if (hit && hit.element.id !== fromId) {
+          // Body drop uses 'auto' target anchor so moving classes later keeps smart StarUML routing
+          handleFinishConnectRef.current(hit.element.id, 'auto', up.shiftKey);
+        } else {
+          setConnecting(null);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [screenToCanvas]
+  );
+
+  // Dragging either tip of a selected edge to reattach it to another UML box
+  const handleStartReattach = useCallback(
+    (e: React.PointerEvent, edgeId: string, endpoint: 'source' | 'target') => {
+      const edge = edgesRef.current.find((ed) => ed.id === edgeId);
+      if (!edge) return;
+      const fixedId = endpoint === 'target' ? edge.sourceId : edge.targetId;
+      const fixedSide = endpoint === 'target' ? edge.sourceAnchor : edge.targetAnchor;
+      const startPt = screenToCanvas(e.clientX, e.clientY);
+
+      setConnecting({
+        fromId: fixedId,
+        fromSide: fixedSide,
+        cursor: startPt,
+        snappedTarget: null,
+        mode: endpoint === 'target' ? 'reattach-target' : 'reattach-source',
+        reattachEdgeId: edgeId,
+        stickyClick: false,
+      });
+
+      let rafId: number | null = null;
+      let latestPt = startPt;
+
+      const onMove = (mv: PointerEvent) => {
+        latestPt = screenToCanvas(mv.clientX, mv.clientY);
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            const hit = findMagneticConnectTarget(latestPt, elementsRef.current, fixedId);
+            setConnecting((prev) =>
+              prev ? { ...prev, cursor: latestPt, snappedTarget: hit } : null
+            );
+          });
+        }
+      };
+
+      const onUp = (up: PointerEvent) => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        if (!connectingRef.current) return;
+        const upPt = screenToCanvas(up.clientX, up.clientY);
+        const hit = findMagneticConnectTarget(upPt, elementsRef.current, fixedId);
+        if (hit && hit.element.id !== fixedId) {
+          handleFinishConnectRef.current(hit.element.id, 'auto', false);
+        } else {
+          setConnecting(null);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [screenToCanvas]
   );
 
   const handleUpdateElementRef = useRef(handleUpdateElement);
@@ -1198,7 +1499,6 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const stableSelectEdge = useCallback((edgeId: string) => {
     setSelectedEdgeId(edgeId);
     setSelectedIds(new Set());
-    setInspectorOpen(true);
   }, []);
 
   const handlePromoteToArch = async (el: CanvasElement) => {
@@ -1222,14 +1522,28 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       sortOrder: archNodes.length + 1,
     });
     await handleUpdateElement(el.id, { archEntityId: newArchId, rev: el.rev + 1 });
+    toast({
+      message: `Promoted "${el.title || 'NewClass'}" to Java Architecture`,
+      tone: 'success',
+    });
   };
 
   const handleCreateNewCanvas = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCanvasName.trim()) return;
-    const id = await createCanvas(uid, newCanvasName.trim(), newCanvasFolder);
-    setNewCanvasName('');
-    onSelectCanvas(id);
+    const trimmed = newCanvasName.trim();
+    if (!trimmed) return;
+    try {
+      const id = await createCanvas(uid, trimmed, newCanvasFolder);
+      setNewCanvasName('');
+      onSelectCanvas(id);
+      toast({ message: `Created canvas "${trimmed}"`, tone: 'success' });
+    } catch (err) {
+      toast({
+        message: 'Could not create canvas',
+        description: getErrorMessage(err),
+        tone: 'error',
+      });
+    }
   };
 
   const handleDropArchOnCanvas = async (e: React.DragEvent) => {
@@ -1282,12 +1596,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   return (
     <div
       ref={stageRef}
+      data-tour="canvas-stage"
+      data-canvas-tool={tool}
       onWheel={handleWheel}
       onPointerDown={handleStagePointerDown}
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDropArchOnCanvas}
       className={`relative w-full h-full overflow-hidden select-none bg-[#F6F6F4] dark:bg-[#0D0F12] ${
-        tool === 'pan' || spaceHeld ? 'cursor-grab active:cursor-grabbing' : tool === 'path' ? 'cursor-crosshair' : ''
+        tool === 'pan' || spaceHeld ? 'cursor-grab active:cursor-grabbing' : tool === 'path' || tool === 'connect' ? 'cursor-crosshair' : ''
       }`}
     >
       {/* Subtle architectural dot/grid background scaled with local camera */}
@@ -1347,6 +1663,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               <marker id="uml-open-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
                 <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke={edgeStroke} strokeWidth="1.4" />
               </marker>
+              <marker id="uml-open-arrow-preview" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#3B82F6" strokeWidth="1.6" />
+              </marker>
               <marker id="uml-filled-diamond" viewBox="0 0 14 10" refX="1" refY="5" markerWidth="12" markerHeight="9" orient="auto-start-reverse">
                 <path d="M 1 5 L 7 1 L 13 5 L 7 9 Z" fill={edgeStroke} stroke={edgeStroke} strokeWidth="1" />
               </marker>
@@ -1355,8 +1674,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               </marker>
             </defs>
 
-            {/* Edges (memoized per edge so dragging A only updates edges attached to A) */}
+            {/* Edges (memoized per edge, with parallel lane spreading & obstacle-aware routing) */}
             {edges.map((edge) => {
+              if (connecting?.reattachEdgeId === edge.id) return null;
               const s = elementMap.get(edge.sourceId);
               const t = elementMap.get(edge.targetId);
               if (!s || !t) return null;
@@ -1366,30 +1686,54 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                   edge={edge}
                   sourceEl={s}
                   targetEl={t}
+                  parallelSlot={parallelEdgeMap.get(edge.id)}
+                  obstacles={renderedElements}
                   isSelected={selectedEdgeId === edge.id}
                   edgeStroke={edgeStroke}
                   isDark={isDark}
                   onSelectEdge={stableSelectEdge}
+                  onStartReattach={handleStartReattach}
                 />
               );
             })}
 
-            {/* Live connector rubber-band preview */}
+            {/* Live StarUML-style orthogonal connector rubber-band preview */}
             {connecting && (() => {
               const s = elementMap.get(connecting.fromId);
               if (!s) return null;
-              const sx = s.x + s.width / 2;
-              const sy = s.y + s.height / 2;
+              const preview = buildLiveConnectPreviewPath(
+                s,
+                connecting.fromSide,
+                connecting.cursor,
+                connecting.snappedTarget,
+                renderedElements,
+                connecting.fromId
+              );
+              const locked = Boolean(connecting.snappedTarget);
               return (
-                <line
-                  x1={sx}
-                  y1={sy}
-                  x2={connecting.cursor.x}
-                  y2={connecting.cursor.y}
-                  stroke="#3B82F6"
-                  strokeWidth={1.6}
-                  strokeDasharray="4 4"
-                />
+                <g pointerEvents="none">
+                  <path
+                    d={preview.d}
+                    fill="none"
+                    stroke="#3B82F6"
+                    strokeWidth={locked ? 2.1 : 1.6}
+                    strokeLinejoin="round"
+                    strokeDasharray={locked ? undefined : '5 4'}
+                    markerEnd="url(#uml-open-arrow-preview)"
+                  />
+                  <circle cx={preview.start.x} cy={preview.start.y} r={3.5} fill="#3B82F6" />
+                  {locked && (
+                    <circle
+                      cx={preview.end.x}
+                      cy={preview.end.y}
+                      r={5}
+                      fill="#3B82F6"
+                      fillOpacity={0.25}
+                      stroke="#3B82F6"
+                      strokeWidth={1.8}
+                    />
+                  )}
+                </g>
               );
             })()}
 
@@ -1435,6 +1779,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             tool={tool}
             editingId={editingId}
             connectingFromId={connecting?.fromId || null}
+            magneticTargetId={connecting?.snappedTarget?.element.id || null}
             onSelectElement={stableSelectElement}
             onStartDrag={handleStartDrag}
             onStartResize={handleStartResize}
@@ -1451,11 +1796,101 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         </div>
       )}
 
+      {/* Floating Edge Quick-Relation Bar (1-click UML relation switch right above selected arrow) */}
+      {!distractionFree && selectedEdge && selectedEdgeGeom && !connecting && !marquee && !drawingPts && (() => {
+        const screenX = selectedEdgeGeom.mid.x * viewport.zoom + viewport.panX;
+        const screenY = selectedEdgeGeom.mid.y * viewport.zoom + viewport.panY;
+        const stageW = stageRef.current?.clientWidth || 1200;
+        const stageH = stageRef.current?.clientHeight || 800;
+        const barW = 316;
+        const left = Math.max(12, Math.min(stageW - barW - 12, screenX - barW / 2));
+        const top = Math.max(practiceMode ? 52 : 16, Math.min(stageH - 96, screenY - 48));
+        const quickTypes = UML_RELATION_META.slice(0, 6);
+
+        return (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{ left, top }}
+            className="studio-popover-in absolute z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-[10px] border border-black/10 dark:border-white/10 bg-white/94 dark:bg-[#161A22]/94 backdrop-blur-xl shadow-[0_10px_28px_rgba(0,0,0,0.22)] select-none"
+          >
+            {quickTypes.map((rel) => {
+              const active = selectedEdge.relationType === rel.id;
+              return (
+                <button
+                  key={rel.id}
+                  type="button"
+                  title={rel.label}
+                  onClick={() => {
+                    if (!effectiveCanvasId) return;
+                    setDefaultEdgeType(rel.id);
+                    runSave(() =>
+                      updateCanvasEdge(uid, effectiveCanvasId, selectedEdge.id, {
+                        relationType: rel.id,
+                        rev: selectedEdge.rev + 1,
+                      })
+                    );
+                  }}
+                  className={`inline-flex items-center justify-center px-1.5 py-1.5 rounded-[7px] transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-blue-600 text-white'
+                      : 'text-[#4B5563] dark:text-[#A4AEBF] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-[#14171C] dark:hover:text-white'
+                  }`}
+                >
+                  <UmlRelationGlyph type={rel.id} className="w-5 h-3" />
+                </button>
+              );
+            })}
+            <div className="w-px h-4 bg-black/10 dark:bg-white/10 mx-0.5" />
+            <button
+              type="button"
+              title="Đảo chiều mũi tên"
+              onClick={() => {
+                if (!effectiveCanvasId) return;
+                runSave(() =>
+                  updateCanvasEdge(uid, effectiveCanvasId, selectedEdge.id, {
+                    sourceId: selectedEdge.targetId,
+                    targetId: selectedEdge.sourceId,
+                    sourceAnchor: selectedEdge.targetAnchor,
+                    targetAnchor: selectedEdge.sourceAnchor,
+                    sourceMultiplicity: selectedEdge.targetMultiplicity,
+                    targetMultiplicity: selectedEdge.sourceMultiplicity,
+                    rev: selectedEdge.rev + 1,
+                  })
+                );
+              }}
+              className="p-1.5 rounded-[7px] text-[#5B6370] dark:text-[#9AA4B5] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-[#14171C] dark:hover:text-white transition-colors cursor-pointer"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Mở bảng thuộc tính chi tiết"
+              onClick={() => setInspectorOpen((v) => !v)}
+              className={`p-1.5 rounded-[7px] transition-colors cursor-pointer ${
+                inspectorOpen
+                  ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
+                  : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-[#14171C] dark:hover:text-white'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Xóa đường nối"
+              onClick={() => handleDeleteEdgeById(selectedEdge.id)}
+              className="p-1.5 rounded-[7px] text-[#5B6370] dark:text-[#9AA4B5] hover:bg-red-500/10 hover:text-red-500 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Element-level Concurrent Conflict Banner (only if 2 teammates edit the exact same element) */}
       {conflict && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2 rounded-md border border-amber-500/40 bg-white dark:bg-[#161A22] text-xs shadow-sm"
+          className="studio-popover-in fixed top-14 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2 rounded-lg border border-amber-500/40 bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl text-xs shadow-lg"
         >
           <span>
             Teammate updated <strong className="font-mono">{conflict.elementTitle}</strong> while you were editing it.
@@ -1499,10 +1934,13 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       {!distractionFree && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed top-3 left-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/94 dark:bg-[#13161B]/94 backdrop-blur-sm"
+          className={`fixed left-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/94 dark:bg-[#13161B]/94 backdrop-blur-sm ${
+            practiceMode ? 'top-12' : 'top-3'
+          }`}
         >
           <button
             type="button"
+            data-tour="canvas-menu-btn"
             onClick={onToggleStudioNav}
             title="Switch studio room"
             className="px-2 py-1 text-xs font-semibold tracking-tight text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] rounded cursor-pointer whitespace-nowrap"
@@ -1535,7 +1973,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       {!distractionFree && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed top-3 right-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/94 dark:bg-[#13161B]/94 backdrop-blur-sm"
+          className={`fixed right-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/94 dark:bg-[#13161B]/94 backdrop-blur-sm ${
+            practiceMode ? 'top-12' : 'top-3'
+          }`}
         >
           <button
             type="button"
@@ -1567,26 +2007,30 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               <span className="hidden sm:inline">Export</span>
             </button>
             {exportMenuOpen && currentCanvas && (
-              <div className="absolute right-0 mt-1.5 w-40 py-1 rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] shadow-md z-40">
+              <div className="studio-popover-in absolute right-0 mt-1.5 w-44 py-1 rounded-[10px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.22)] z-40">
                 <button
                   type="button"
                   onClick={() => {
+                    const filename = `${currentCanvas.name.toLowerCase().replace(/\s+/g, '-')}.svg`;
                     const svg = buildStandaloneCanvasSvg(elements, edges, archMap, isDark);
-                    downloadSvgFile(svg, `${currentCanvas.name.toLowerCase().replace(/\s+/g, '-')}.svg`);
+                    downloadSvgFile(svg, filename);
                     setExportMenuOpen(false);
+                    toast({ message: `Exported ${filename}`, tone: 'success' });
                   }}
-                  className="w-full text-left px-3 py-1.5 text-xs hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                  className="w-full text-left px-3 py-1.5 text-xs hover:bg-black/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
                 >
                   Export SVG (Vector)
                 </button>
                 <button
                   type="button"
                   onClick={async () => {
+                    const filename = `${currentCanvas.name.toLowerCase().replace(/\s+/g, '-')}.png`;
                     const svg = buildStandaloneCanvasSvg(elements, edges, archMap, isDark);
-                    await downloadPngFromSvg(svg, `${currentCanvas.name.toLowerCase().replace(/\s+/g, '-')}.png`);
+                    await downloadPngFromSvg(svg, filename);
                     setExportMenuOpen(false);
+                    toast({ message: `Exported ${filename}`, tone: 'success' });
                   }}
-                  className="w-full text-left px-3 py-1.5 text-xs hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                  className="w-full text-left px-3 py-1.5 text-xs hover:bg-black/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
                 >
                   Export PNG (2x)
                 </button>
@@ -1609,7 +2053,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       {!distractionFree && explorerOpen && (
         <aside
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed top-14 left-3 bottom-16 w-[264px] z-30 flex flex-col border border-[#DFE1DC] dark:border-[#252A34] bg-white/96 dark:bg-[#13161B]/96 backdrop-blur-sm rounded-lg overflow-hidden"
+          className={`studio-drawer-left-in fixed ${practiceMode ? 'top-[92px]' : 'top-14'} left-3 bottom-16 w-[264px] z-30 flex flex-col border border-[#DFE1DC] dark:border-[#252A34] bg-white/96 dark:bg-[#13161B]/96 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.18)] rounded-[12px] overflow-hidden`}
         >
           <div className="flex items-center border-b border-[#DFE1DC] dark:border-[#252A34] px-2 pt-2 gap-1">
             <button
@@ -1658,7 +2102,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                             <div
                               key={c.id}
                               onMouseEnter={() => {
-                                if (c.id !== effectiveCanvasId) {
+                                if (!practiceMode && c.id !== effectiveCanvasId) {
                                   prefetchCanvasData(c.id);
                                 }
                               }}
@@ -1677,11 +2121,30 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                                 <button
                                   type="button"
                                   title="Archive canvas to Trash"
-                                  onClick={(ev) => {
+                                  onClick={async (ev) => {
                                     ev.stopPropagation();
-                                    updateCanvasMeta(uid, c.id, { archived: true });
+                                    try {
+                                      await updateCanvasMeta(uid, c.id, { archived: true });
+                                      toast({
+                                        message: `Archived "${c.name}"`,
+                                        description: 'Moved to Workspace Trash',
+                                        action: {
+                                          label: 'Undo',
+                                          onClick: async () => {
+                                            await updateCanvasMeta(uid, c.id, { archived: false });
+                                            onSelectCanvas(c.id);
+                                          },
+                                        },
+                                      });
+                                    } catch (err) {
+                                      toast({
+                                        message: 'Could not archive canvas',
+                                        description: getErrorMessage(err),
+                                        tone: 'error',
+                                      });
+                                    }
                                   }}
-                                  className="opacity-0 group-hover:opacity-100 p-0.5 text-[#5B6370] hover:text-red-500 cursor-pointer"
+                                  className="opacity-0 group-hover:opacity-100 p-0.5 text-[#5B6370] hover:text-red-500 transition-colors cursor-pointer"
                                 >
                                   <Archive className="w-3 h-3" />
                                 </button>
@@ -1708,19 +2171,20 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                   className="w-full px-2.5 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
                 />
                 <div className="flex gap-1.5">
-                  <select
-                    value={newCanvasFolder}
-                    onChange={(e) => setNewCanvasFolder(e.target.value)}
-                    className="flex-1 px-2 py-1 text-[11px] rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
-                  >
-                    {DEFAULT_CANVAS_FOLDERS.map((f) => (
-                      <option key={f} value={f}>{f}</option>
-                    ))}
-                  </select>
+                  <div className="flex-1 min-w-0">
+                    <StudioSelect
+                      ariaLabel="Canvas folder"
+                      size="xs"
+                      placement="top"
+                      value={newCanvasFolder}
+                      options={DEFAULT_CANVAS_FOLDERS.map((f) => ({ value: f, label: f }))}
+                      onChange={(val) => setNewCanvasFolder(val)}
+                    />
+                  </div>
                   <button
                     type="submit"
                     disabled={!newCanvasName.trim()}
-                    className="px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+                    className="px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer shrink-0"
                   >
                     Add
                   </button>
@@ -1794,11 +2258,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               ? runSave(() => updateCanvasEdge(uid, effectiveCanvasId, id, updates))
               : undefined
           }
-          onDeleteEdge={(id) => {
-            if (!effectiveCanvasId) return;
-            setSelectedEdgeId(null);
-            runSave(() => deleteCanvasEdge(effectiveCanvasId, id));
-          }}
+          onDeleteEdge={handleDeleteEdgeById}
           onAlignSelected={handleAlignSelected}
           onGroupSelected={handleGroupSelected}
           onUngroupSelected={handleUngroupSelected}
@@ -1812,7 +2272,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           onPointerDown={(e) => e.stopPropagation()}
           className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/95 dark:bg-[#13161B]/95 backdrop-blur-sm"
         >
-          <ToolBtn active={tool === 'select'} onClick={() => setTool('select')} title="Select (V)">
+          <ToolBtn active={tool === 'select'} onClick={() => setTool('select')} title="Select (V)" dataTour="canvas-select-btn">
             <MousePointer2 className="w-3.5 h-3.5" />
           </ToolBtn>
           <ToolBtn active={tool === 'pan'} onClick={() => setTool('pan')} title="Pan (H or Space)">
@@ -1822,9 +2282,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           <div className="w-px h-4 bg-[#DFE1DC] dark:bg-[#252A34] mx-1" />
 
           {/* UML Types Popover */}
-          <div className="relative">
+          <div className="relative" data-tour="canvas-uml-group">
             <button
               type="button"
+              data-tour="canvas-uml-btn"
               onClick={() => {
                 setUmlMenuOpen((v) => !v);
                 setDiagramMenuOpen(false);
@@ -1841,7 +2302,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               <ChevronDown className="w-3 h-3 opacity-70" />
             </button>
             {umlMenuOpen && (
-              <div className="absolute bottom-full mb-2 left-0 w-40 py-1 rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] shadow-md">
+              <div
+                data-tour="canvas-uml-menu"
+                className="studio-popover-up-in absolute bottom-full mb-2 left-0 w-42 py-1 rounded-[10px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.22)]"
+              >
                 {(
                   [
                     { id: 'uml-class', label: 'UML Class' },
@@ -1852,11 +2316,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                   <button
                     key={item.id}
                     type="button"
+                    data-tour={item.id === 'uml-class' ? 'canvas-uml-class-item' : undefined}
                     onClick={() => {
                       setTool(item.id);
                       setUmlMenuOpen(false);
                     }}
-                    className="w-full text-left px-3 py-1.5 text-xs hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                    className="w-full text-left px-3 py-1.5 text-xs hover:bg-black/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
                   >
                     {item.label}
                   </button>
@@ -1885,7 +2350,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               <ChevronDown className="w-3 h-3 opacity-70" />
             </button>
             {diagramMenuOpen && (
-              <div className="absolute bottom-full mb-2 left-0 w-44 py-1 rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] shadow-md">
+              <div className="studio-popover-up-in absolute bottom-full mb-2 left-0 w-44 py-1 rounded-[10px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.22)]">
                 {(
                   [
                     { id: 'sequence-lifeline', label: 'Sequence Lifeline' },
@@ -1915,6 +2380,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             active={tool === 'connect'}
             onClick={() => setTool('connect')}
             title="UML Connector (L)"
+            dataTour="canvas-connect-btn"
           >
             <GitBranch className="w-3.5 h-3.5" />
           </ToolBtn>
@@ -1941,21 +2407,17 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           </ToolBtn>
 
           {tool === 'connect' && (
-            <select
-              value={defaultEdgeType}
-              onChange={(e) => setDefaultEdgeType(e.target.value as EdgeRelationType)}
-              className="ml-1 px-1.5 py-1 text-[11px] rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
-              title="Default UML connector type"
-            >
-              <option value="association">Association</option>
-              <option value="inheritance">Inheritance</option>
-              <option value="implementation">Implementation</option>
-              <option value="composition">Composition</option>
-              <option value="aggregation">Aggregation</option>
-              <option value="dependency">Dependency</option>
-              <option value="sequence-msg">Sequence Msg</option>
-              <option value="flow">Flow</option>
-            </select>
+            <div className="ml-1 w-[144px]" title="Loại quan hệ UML mặc định (giữ Shift khi thả để nối liên tiếp)">
+              <StudioSelect<EdgeRelationType>
+                ariaLabel="Default UML connector type"
+                placement="top"
+                size="xs"
+                menuMinWidth={196}
+                value={defaultEdgeType}
+                options={UML_RELATION_SELECT_OPTIONS}
+                onChange={(val) => setDefaultEdgeType(val)}
+              />
+            </div>
           )}
         </div>
       )}
@@ -1967,7 +2429,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           className="fixed bottom-3 right-3 z-30 flex flex-col items-end gap-2"
         >
           {minimapOpen && (
-            <div className="w-48 h-32 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/95 dark:bg-[#13161B]/95 p-1.5 overflow-hidden">
+            <div className="studio-popover-up-in w-48 h-32 rounded-[10px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl shadow-lg p-1.5 overflow-hidden">
               <svg
                 viewBox={`${minimapBounds.minX} ${minimapBounds.minY} ${minimapBounds.width} ${minimapBounds.height}`}
                 className="w-full h-full cursor-pointer"
@@ -2079,10 +2541,12 @@ const ToolBtn: React.FC<{
   active: boolean;
   onClick: () => void;
   title: string;
+  dataTour?: string;
   children: React.ReactNode;
-}> = ({ active, onClick, title, children }) => (
+}> = ({ active, onClick, title, dataTour, children }) => (
   <button
     type="button"
+    data-tour={dataTour}
     onClick={onClick}
     title={title}
     className={`p-1.5 rounded transition-colors cursor-pointer ${

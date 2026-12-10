@@ -2,6 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { getCachedCanvasData, prefetchCanvasData } from '../lib/studioCache';
 import {
+  getTutorialSandboxState,
+  isTutorialSandboxActive,
+  subscribeTutorialSandbox,
+} from '../lib/tutorialSandboxStore';
+import {
+  buildEdgePath,
+  computeParallelEdgeMap,
+  getEdgeMarkerIds,
+} from '../lib/canvasGeometry';
+import {
   type ArchitectureNode,
   type CanvasEdge,
   type CanvasElement,
@@ -24,12 +34,26 @@ export const CanvasPreviewEmbed: React.FC<CanvasPreviewEmbedProps> = ({
   onOpenCanvas,
   onRemove,
 }) => {
-  const initialWarm = getCachedCanvasData(canvas.id);
-  const [elements, setElements] = useState<CanvasElement[]>(() => initialWarm?.elements || []);
-  const [edges, setEdges] = useState<CanvasEdge[]>(() => initialWarm?.edges || []);
-  const [loading, setLoading] = useState(() => !initialWarm);
+  const initialSandbox = isTutorialSandboxActive() ? getTutorialSandboxState() : null;
+  const initialWarm = initialSandbox ? null : getCachedCanvasData(canvas.id);
+  const [elements, setElements] = useState<CanvasElement[]>(() =>
+    initialSandbox ? initialSandbox.elementsByCanvas[canvas.id] || [] : initialWarm?.elements || []
+  );
+  const [edges, setEdges] = useState<CanvasEdge[]>(() =>
+    initialSandbox ? initialSandbox.edgesByCanvas[canvas.id] || [] : initialWarm?.edges || []
+  );
+  const [loading, setLoading] = useState(() => !initialSandbox && !initialWarm);
 
   useEffect(() => {
+    if (isTutorialSandboxActive()) {
+      const sync = (sb: ReturnType<typeof getTutorialSandboxState>) => {
+        setElements(sb?.elementsByCanvas[canvas.id] || []);
+        setEdges(sb?.edgesByCanvas[canvas.id] || []);
+        setLoading(false);
+      };
+      sync(getTutorialSandboxState());
+      return subscribeTutorialSandbox(sync);
+    }
     const warm = getCachedCanvasData(canvas.id);
     if (warm) {
       setElements(warm.elements);
@@ -113,29 +137,38 @@ export const CanvasPreviewEmbed: React.FC<CanvasPreviewEmbedProps> = ({
             className="w-full h-full"
             preserveAspectRatio="xMidYMid meet"
           >
-            {edges.map((ed) => {
-              const s = elMap.get(ed.sourceId);
-              const t = elMap.get(ed.targetId);
-              if (!s || !t) return null;
-              const x1 = s.x + s.width / 2;
-              const y1 = s.y + s.height / 2;
-              const x2 = t.x + t.width / 2;
-              const y2 = t.y + t.height / 2;
-              const dashed = ed.relationType === 'dependency' || ed.relationType === 'implementation';
-              return (
-                <line
-                  key={ed.id}
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
-                  stroke="currentColor"
-                  strokeOpacity={0.45}
-                  strokeWidth={1.5}
-                  strokeDasharray={dashed ? '5 4' : undefined}
-                />
-              );
-            })}
+            <defs>
+              <marker id={`embed-arrow-${canvas.id}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+              </marker>
+            </defs>
+            {(() => {
+              const parallelMap = computeParallelEdgeMap(edges);
+              return edges.map((ed) => {
+                const s = elMap.get(ed.sourceId);
+                const t = elMap.get(ed.targetId);
+                if (!s || !t) return null;
+                const slot = parallelMap.get(ed.id);
+                const geom = buildEdgePath(ed, s, t, {
+                  parallelIndex: slot?.index,
+                  parallelCount: slot?.count,
+                  obstacles: elements,
+                });
+                const markers = getEdgeMarkerIds(ed.relationType);
+                return (
+                  <path
+                    key={ed.id}
+                    d={geom.d}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeOpacity={0.5}
+                    strokeWidth={1.5}
+                    strokeDasharray={markers.dashed ? '5 4' : undefined}
+                    markerEnd={`url(#embed-arrow-${canvas.id})`}
+                  />
+                );
+              });
+            })()}
             {elements.map((el) => {
               const linked = el.archEntityId ? archMap.get(el.archEntityId) : undefined;
               const label = linked?.name || el.title || el.kind;

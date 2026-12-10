@@ -16,6 +16,7 @@ import {
 import { db } from '../../lib/firebase';
 import { stringArraysEqual } from '../../lib/katexCache';
 import { getCachedCanvasData } from '../../lib/studioCache';
+import { getTutorialSandboxState } from '../../lib/tutorialSandboxStore';
 import { createArchitectureNode, updateArchitectureNode } from '../../lib/workspaceService';
 import {
   WORKSPACE_ID,
@@ -25,6 +26,8 @@ import {
   type CanvasMeta,
   type WorkspaceMember,
 } from '../../types/studio';
+import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
+import { StudioSelect } from '../ui/StudioSelect';
 
 interface ArchitectureRoomProps {
   uid: string;
@@ -34,6 +37,7 @@ interface ArchitectureRoomProps {
   selectedNodeId: string | null;
   onSelectNode: (id: string | null) => void;
   onOpenCanvas: (canvasId: string) => void;
+  practiceMode?: boolean;
 }
 
 const KIND_LABELS: Record<ArchNodeKind, string> = {
@@ -73,7 +77,9 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
   selectedNodeId,
   onSelectNode,
   onOpenCanvas,
+  practiceMode = false,
 }) => {
+  const { toast } = useStudioFeedback();
   const activeNodes = useMemo(() => nodes.filter((n) => !n.archived), [nodes]);
   const nodeMap = useMemo(() => new Map(activeNodes.map((n) => [n.id, n])), [activeNodes]);
   const selected = (selectedNodeId ? nodeMap.get(selectedNodeId) : null) || activeNodes[0] || null;
@@ -128,6 +134,13 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
 
   const fetchLinkedCanvases = useCallback(
     async (entityId: string, forceRefresh = false): Promise<CanvasMeta[]> => {
+      if (practiceMode) {
+        const sb = getTutorialSandboxState();
+        if (!sb) return [];
+        return nonArchivedCanvases.filter((c) =>
+          (sb.elementsByCanvas[c.id] || []).some((el) => el.archEntityId === entityId)
+        );
+      }
       if (!forceRefresh) {
         const cached = linkedCacheRef.current.get(entityId);
         if (cached) return cached;
@@ -163,7 +176,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
       linkedCacheRef.current.set(entityId, found);
       return found;
     },
-    [nonArchivedCanvases]
+    [nonArchivedCanvases, practiceMode]
   );
 
   // Discover linked canvases with parallel session caching (0 redundant reads on repeated clicks)
@@ -197,12 +210,37 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
     return false;
   };
 
-  const commitUpdate = async (node: ArchitectureNode, patch: Partial<ArchitectureNode>) => {
+  const commitUpdate = async (node: ArchitectureNode, patch: Partial<ArchitectureNode>): Promise<boolean> => {
     setSaving(true);
     try {
       await updateArchitectureNode(uid, node.id, { ...patch, rev: node.rev + 1 });
+      return true;
+    } catch (err) {
+      toast({
+        message: 'Could not save architecture change',
+        description: getErrorMessage(err),
+        tone: 'error',
+      });
+      return false;
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleArchiveSelected = async (node: ArchitectureNode) => {
+    const ok = await commitUpdate(node, { archived: true });
+    if (ok) {
+      toast({
+        message: `Archived "${node.name}"`,
+        description: 'Moved to Workspace Trash',
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            await commitUpdate({ ...node, rev: node.rev + 1 }, { archived: false });
+            onSelectNode(node.id);
+          },
+        },
+      });
     }
   };
 
@@ -218,25 +256,35 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
 
   const handleCreateNode = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) return;
+    const trimmed = newName.trim();
+    if (!trimmed) return;
     const parentId = addingUnder === '__root__' ? '' : addingUnder || '';
-    const id = await createArchitectureNode(uid, {
-      parentId,
-      kind: newKind,
-      name: newName.trim(),
-      purpose: '',
-      responsibilities: [],
-      fields: [],
-      methods: [],
-      dependencyIds: [],
-      designNotes: '',
-      ownerUid: '',
-      status: 'draft',
-      sortOrder: activeNodes.length + 1,
-    });
-    setNewName('');
-    setAddingUnder(null);
-    onSelectNode(id);
+    try {
+      const id = await createArchitectureNode(uid, {
+        parentId,
+        kind: newKind,
+        name: trimmed,
+        purpose: '',
+        responsibilities: [],
+        fields: [],
+        methods: [],
+        dependencyIds: [],
+        designNotes: '',
+        ownerUid: '',
+        status: 'draft',
+        sortOrder: activeNodes.length + 1,
+      });
+      setNewName('');
+      setAddingUnder(null);
+      onSelectNode(id);
+      toast({ message: `Created ${KIND_LABELS[newKind]} "${trimmed}"`, tone: 'success' });
+    } catch (err) {
+      toast({
+        message: 'Could not create architecture entity',
+        description: getErrorMessage(err),
+        tone: 'error',
+      });
+    }
   };
 
   // Build parent -> children map
@@ -354,7 +402,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
     <div className="flex h-full w-full bg-[#F6F6F4] dark:bg-[#0D0F12] overflow-hidden">
       {/* Collapsible Hierarchical Java Tree */}
       {treeOpen && (
-        <aside className="w-[272px] shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
+        <aside className="studio-drawer-left-in w-[272px] shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
           <div className="px-3 py-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
               Java Architecture
@@ -366,7 +414,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 setNewKind('layer');
               }}
               title="Add top-level layer or module"
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+              className="studio-press inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
             >
               <Plus className="w-3 h-3" /> Layer
             </button>
@@ -404,26 +452,30 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 maxLength={120}
                 className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
               />
-              <div className="flex gap-1.5">
-                <select
-                  value={newKind}
-                  onChange={(e) => setNewKind(e.target.value as ArchNodeKind)}
-                  className="flex-1 px-2 py-1 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B]"
-                >
-                  {(Object.keys(KIND_LABELS) as ArchNodeKind[]).map((k) => (
-                    <option key={k} value={k}>{KIND_LABELS[k]}</option>
-                  ))}
-                </select>
+              <div className="flex items-center gap-1.5">
+                <div className="flex-1 min-w-0">
+                  <StudioSelect<ArchNodeKind>
+                    value={newKind}
+                    onChange={(val) => setNewKind(val)}
+                    size="xs"
+                    ariaLabel="New entity kind"
+                    options={(Object.keys(KIND_LABELS) as ArchNodeKind[]).map((k) => ({
+                      value: k,
+                      label: KIND_LABELS[k],
+                      badge: KIND_MONO_TAG[k],
+                    }))}
+                  />
+                </div>
                 <button
                   type="submit"
-                  className="px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 cursor-pointer"
+                  className="studio-press px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 transition-colors cursor-pointer"
                 >
                   Create
                 </button>
                 <button
                   type="button"
                   onClick={() => setAddingUnder(null)}
-                  className="px-2 py-1 text-xs text-[#5B6370] cursor-pointer"
+                  className="px-2 py-1 text-xs text-[#5B6370] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -592,6 +644,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 <div className="flex items-center justify-between gap-4">
                   <input
                     type="text"
+                    data-tour="arch-name-input"
                     value={nameDraft}
                     onChange={(e) => setNameDraft(e.target.value)}
                     onBlur={() => {
@@ -604,56 +657,65 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                   />
                   <button
                     type="button"
-                    onClick={() => commitUpdate(selected, { archived: true })}
+                    onClick={() => handleArchiveSelected(selected)}
                     title="Archive to Trash"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-[#5B6370] hover:text-red-500 rounded cursor-pointer"
+                    className="studio-press inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-[#5B6370] hover:text-red-500 rounded transition-colors cursor-pointer"
                   >
                     <Archive className="w-3.5 h-3.5" />
                     Archive
                   </button>
                 </div>
 
-                {/* Metadata row — clean unboxed typography & inline selects */}
+                {/* Metadata row — clean unboxed typography & unified StudioSelect controls */}
                 <div className="flex flex-wrap items-center gap-4 text-xs">
-                  <label className="flex items-center gap-1.5 text-[#5B6370] dark:text-[#8E98A8]">
+                  <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
                     <span>Kind</span>
-                    <select
-                      value={selected.kind}
-                      onChange={(e) => commitUpdate(selected, { kind: e.target.value as ArchNodeKind })}
-                      className="px-2 py-1 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] text-[#14171C] dark:text-[#ECEFF4]"
-                    >
-                      {(Object.keys(KIND_LABELS) as ArchNodeKind[]).map((k) => (
-                        <option key={k} value={k}>{KIND_LABELS[k]}</option>
-                      ))}
-                    </select>
-                  </label>
+                    <div className="w-[126px]">
+                      <StudioSelect<ArchNodeKind>
+                        value={selected.kind}
+                        onChange={(val) => commitUpdate(selected, { kind: val })}
+                        size="xs"
+                        ariaLabel="Entity kind"
+                        options={(Object.keys(KIND_LABELS) as ArchNodeKind[]).map((k) => ({
+                          value: k,
+                          label: KIND_LABELS[k],
+                          badge: KIND_MONO_TAG[k],
+                        }))}
+                      />
+                    </div>
+                  </div>
 
-                  <label className="flex items-center gap-1.5 text-[#5B6370] dark:text-[#8E98A8]">
+                  <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
                     <span>Status</span>
-                    <select
-                      value={selected.status}
-                      onChange={(e) => commitUpdate(selected, { status: e.target.value as ArchStatus })}
-                      className="px-2 py-1 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] text-[#14171C] dark:text-[#ECEFF4]"
-                    >
-                      {STATUS_OPTIONS.map((s) => (
-                        <option key={s.id} value={s.id}>{s.label}</option>
-                      ))}
-                    </select>
-                  </label>
+                    <div className="w-[132px]">
+                      <StudioSelect<ArchStatus>
+                        value={selected.status}
+                        onChange={(val) => commitUpdate(selected, { status: val })}
+                        size="xs"
+                        ariaLabel="Entity status"
+                        options={STATUS_OPTIONS.map((s) => ({
+                          value: s.id,
+                          label: s.label,
+                        }))}
+                      />
+                    </div>
+                  </div>
 
-                  <label className="flex items-center gap-1.5 text-[#5B6370] dark:text-[#8E98A8]">
+                  <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
                     <span>Owner</span>
-                    <select
-                      value={selected.ownerUid}
-                      onChange={(e) => commitUpdate(selected, { ownerUid: e.target.value })}
-                      className="px-2 py-1 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] text-[#14171C] dark:text-[#ECEFF4]"
-                    >
-                      <option value="">Unassigned</option>
-                      {members.map((m) => (
-                        <option key={m.uid} value={m.uid}>{m.displayName}</option>
-                      ))}
-                    </select>
-                  </label>
+                    <div className="w-[152px]">
+                      <StudioSelect
+                        value={selected.ownerUid}
+                        onChange={(val) => commitUpdate(selected, { ownerUid: val })}
+                        size="xs"
+                        ariaLabel="Entity owner"
+                        options={[
+                          { value: '', label: 'Unassigned' },
+                          ...members.map((m) => ({ value: m.uid, label: m.displayName })),
+                        ]}
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -723,6 +785,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                   </label>
                   <textarea
                     rows={6}
+                    data-tour="arch-methods-input"
                     value={methodsText}
                     onChange={(e) => setMethodsText(e.target.value)}
                     onBlur={() => {
@@ -774,25 +837,27 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                     );
                   })}
                 </div>
-                <select
-                  value=""
-                  onChange={(e) => {
-                    if (!e.target.value || selected.dependencyIds.includes(e.target.value)) return;
-                    commitUpdate(selected, {
-                      dependencyIds: [...selected.dependencyIds, e.target.value],
-                    });
-                  }}
-                  className="px-2.5 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B]"
-                >
-                  <option value="">+ Add dependency…</option>
-                  {activeNodes
-                    .filter((n) => n.id !== selected.id && !selected.dependencyIds.includes(n.id))
-                    .map((n) => (
-                      <option key={n.id} value={n.id}>
-                        {n.name} ({KIND_LABELS[n.kind]})
-                      </option>
-                    ))}
-                </select>
+                <div className="max-w-[260px]">
+                  <StudioSelect
+                    value=""
+                    placeholder="+ Add dependency…"
+                    size="xs"
+                    ariaLabel="Add architecture dependency"
+                    onChange={(val) => {
+                      if (!val || selected.dependencyIds.includes(val)) return;
+                      commitUpdate(selected, {
+                        dependencyIds: [...selected.dependencyIds, val],
+                      });
+                    }}
+                    options={activeNodes
+                      .filter((n) => n.id !== selected.id && !selected.dependencyIds.includes(n.id))
+                      .map((n) => ({
+                        value: n.id,
+                        label: n.name,
+                        badge: KIND_LABELS[n.kind],
+                      }))}
+                  />
+                </div>
               </div>
 
               {/* Linked UML Canvases */}

@@ -1,0 +1,415 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  BookOpen,
+  Boxes,
+  Compass,
+  CornerDownLeft,
+  FolderKanban,
+  GraduationCap,
+  Home,
+  Moon,
+  PenTool,
+  Search,
+  Settings,
+  Sun,
+  Terminal,
+} from 'lucide-react';
+import {
+  getCachedGameDocs,
+  getCachedNotebookPages,
+  getCachedWorkItems,
+} from '../../lib/studioCache';
+import type { TutorialSandboxState } from '../../lib/tutorialSandboxStore';
+import type {
+  ArchitectureNode,
+  CanvasMeta,
+  StudioRoom,
+} from '../../types/studio';
+
+interface CommandPaletteProps {
+  open: boolean;
+  onClose: () => void;
+  canvases: CanvasMeta[];
+  archNodes: ArchitectureNode[];
+  practiceState: TutorialSandboxState | null;
+  isDark: boolean;
+  isMcpOwner: boolean;
+  practiceMode: boolean;
+  onOpenRoom: (room: StudioRoom) => void;
+  onOpenCanvas: (canvasId: string) => void;
+  onOpenArchEntity: (archId: string) => void;
+  onOpenWorkItem: (itemId: string) => void;
+  onOpenGameDoc: (docId: string) => void;
+  onOpenNotebookPage: (pageId: string) => void;
+  onToggleTheme: () => void;
+  onStartTutorial: () => void;
+  onOpenSettings: () => void;
+  onOpenMcpConsole?: () => void;
+}
+
+interface PaletteItem {
+  id: string;
+  section: string;
+  title: string;
+  subtitle?: string;
+  shortcut?: string;
+  keywords: string;
+  icon: React.ReactNode;
+  run: () => void;
+}
+
+export const CommandPalette: React.FC<CommandPaletteProps> = ({
+  open,
+  onClose,
+  canvases,
+  archNodes,
+  practiceState,
+  isDark,
+  isMcpOwner,
+  practiceMode,
+  onOpenRoom,
+  onOpenCanvas,
+  onOpenArchEntity,
+  onOpenWorkItem,
+  onOpenGameDoc,
+  onOpenNotebookPage,
+  onToggleTheme,
+  onStartTutorial,
+  onOpenSettings,
+  onOpenMcpConsole,
+}) => {
+  const [query, setQuery] = useState('');
+  const [activeIdx, setActiveIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (open) {
+      setQuery('');
+      setActiveIdx(0);
+      window.setTimeout(() => inputRef.current?.focus(), 10);
+    }
+  }, [open]);
+
+  const allItems = useMemo<PaletteItem[]>(() => {
+    if (!open) return [];
+    const items: PaletteItem[] = [];
+
+    // 1. Rooms & quick navigation
+    const rooms: Array<{ id: StudioRoom; label: string; shortcut: string; icon: React.ReactNode }> = [
+      { id: 'overview', label: 'Overview Dashboard', shortcut: 'Alt+0', icon: <Home className="w-3.5 h-3.5" /> },
+      { id: 'canvas', label: 'Design Canvas', shortcut: 'Alt+1', icon: <PenTool className="w-3.5 h-3.5" /> },
+      { id: 'architecture', label: 'Java Architecture', shortcut: 'Alt+2', icon: <Boxes className="w-3.5 h-3.5" /> },
+      { id: 'game-design', label: 'Game Design Docs', shortcut: 'Alt+3', icon: <Compass className="w-3.5 h-3.5" /> },
+      { id: 'work', label: 'Work Division', shortcut: 'Alt+4', icon: <FolderKanban className="w-3.5 h-3.5" /> },
+      { id: 'notebook', label: 'Engineering Notebook', shortcut: 'Alt+5', icon: <BookOpen className="w-3.5 h-3.5" /> },
+    ];
+    rooms.forEach((r) => {
+      if (practiceMode && r.id === 'overview') return;
+      items.push({
+        id: `room-${r.id}`,
+        section: 'Rooms',
+        title: r.label,
+        shortcut: r.shortcut,
+        keywords: `room open navigate ${r.label} ${r.id}`,
+        icon: r.icon,
+        run: () => onOpenRoom(r.id),
+      });
+    });
+
+    // 2. Canvases
+    canvases
+      .filter((c) => !c.archived)
+      .forEach((c) => {
+        items.push({
+          id: `canvas-${c.id}`,
+          section: 'Design Canvases',
+          title: c.name,
+          subtitle: c.folder,
+          keywords: `canvas uml diagram ${c.name} ${c.folder}`,
+          icon: <PenTool className="w-3.5 h-3.5 text-blue-500" />,
+          run: () => onOpenCanvas(c.id),
+        });
+      });
+
+    // 3. Java Architecture entities
+    archNodes
+      .filter((a) => !a.archived)
+      .forEach((a) => {
+        items.push({
+          id: `arch-${a.id}`,
+          section: 'Java Architecture',
+          title: a.name,
+          subtitle: a.kind,
+          keywords: `java class interface enum package ${a.name} ${a.kind} ${a.purpose || ''}`,
+          icon: <Boxes className="w-3.5 h-3.5 text-emerald-500" />,
+          run: () => onOpenArchEntity(a.id),
+        });
+      });
+
+    // 4. Work Division items (zero extra Firestore reads: live practice store or warm cache)
+    const workItems = practiceState ? practiceState.workItems : getCachedWorkItems();
+    workItems
+      .filter((w) => !w.archived)
+      .forEach((w) => {
+        items.push({
+          id: `work-${w.id}`,
+          section: 'Work Division',
+          title: w.title,
+          subtitle: w.status.replace('-', ' '),
+          keywords: `task work division issue ${w.title} ${w.status} ${w.description || ''}`,
+          icon: <FolderKanban className="w-3.5 h-3.5 text-amber-500" />,
+          run: () => onOpenWorkItem(w.id),
+        });
+      });
+
+    // 5. Notebook pages (warm cache / practice store)
+    const notes = practiceState ? practiceState.notebookPages : getCachedNotebookPages();
+    notes
+      .filter((n) => !n.archived)
+      .forEach((n) => {
+        items.push({
+          id: `note-${n.id}`,
+          section: 'Notebook',
+          title: n.title,
+          subtitle: `${n.folder} · ${n.kind}`,
+          keywords: `note notebook markdown math ${n.title} ${n.folder} ${n.kind}`,
+          icon: <BookOpen className="w-3.5 h-3.5 text-violet-500" />,
+          run: () => onOpenNotebookPage(n.id),
+        });
+      });
+
+    // 6. Game Design docs (warm cache / practice store)
+    const gddDocs = practiceState ? practiceState.gameDocs : getCachedGameDocs();
+    gddDocs
+      .filter((d) => !d.archived)
+      .forEach((d) => {
+        items.push({
+          id: `gdd-${d.id}`,
+          section: 'Game Design',
+          title: d.title,
+          subtitle: d.category,
+          keywords: `game design rules gdd ${d.title} ${d.category}`,
+          icon: <Compass className="w-3.5 h-3.5 text-sky-500" />,
+          run: () => onOpenGameDoc(d.id),
+        });
+      });
+
+    // 7. Quick Actions
+    items.push({
+      id: 'action-theme',
+      section: 'Actions',
+      title: isDark ? 'Switch to Light Architectural Paper' : 'Switch to Dark Drafting Studio',
+      keywords: 'theme dark light paper appearance mode',
+      icon: isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />,
+      run: onToggleTheme,
+    });
+    if (!practiceMode) {
+      items.push({
+        id: 'action-tutorial',
+        section: 'Actions',
+        title: 'Hướng dẫn thực hành trực tiếp (Tiếng Việt)',
+        subtitle: 'Chế độ test an toàn trên máy bạn',
+        keywords: 'tutorial practice sandbox vietnamese huong dan',
+        icon: <GraduationCap className="w-3.5 h-3.5 text-blue-500" />,
+        run: onStartTutorial,
+      });
+      items.push({
+        id: 'action-settings',
+        section: 'Actions',
+        title: 'Workspace Settings, Invites & Backup',
+        keywords: 'settings invite member trash archive export backup',
+        icon: <Settings className="w-3.5 h-3.5" />,
+        run: onOpenSettings,
+      });
+      // Strictly owner-only MCP action — never shown to teammates
+      if (isMcpOwner && onOpenMcpConsole) {
+        items.push({
+          id: 'action-mcp',
+          section: 'Actions',
+          title: 'Owner MCP Console',
+          subtitle: 'Private AI connector & proposals',
+          keywords: 'mcp ai connector proposals audit',
+          icon: <Terminal className="w-3.5 h-3.5 text-blue-500" />,
+          run: onOpenMcpConsole,
+        });
+      }
+    }
+
+    return items;
+  }, [
+    open,
+    canvases,
+    archNodes,
+    practiceState,
+    isDark,
+    isMcpOwner,
+    practiceMode,
+    onOpenRoom,
+    onOpenCanvas,
+    onOpenArchEntity,
+    onOpenWorkItem,
+    onOpenGameDoc,
+    onOpenNotebookPage,
+    onToggleTheme,
+    onStartTutorial,
+    onOpenSettings,
+    onOpenMcpConsole,
+  ]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return allItems.slice(0, 28);
+    const terms = q.split(/\s+/).filter(Boolean);
+    return allItems
+      .filter((item) => {
+        const hay = `${item.title} ${item.subtitle || ''} ${item.section} ${item.keywords}`.toLowerCase();
+        return terms.every((t) => hay.includes(t));
+      })
+      .slice(0, 28);
+  }, [allItems, query]);
+
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [query]);
+
+  // Keep active row scrolled into view
+  useEffect(() => {
+    const row = listRef.current?.querySelector(`[data-palette-idx="${activeIdx}"]`);
+    if (row) {
+      row.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeIdx]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setActiveIdx((i) => (filtered.length ? (i + 1) % filtered.length : 0));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActiveIdx((i) => (filtered.length ? (i - 1 + filtered.length) % filtered.length : 0));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const chosen = filtered[activeIdx];
+        if (chosen) {
+          onClose();
+          chosen.run();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, filtered, activeIdx, onClose]);
+
+  if (!open || typeof document === 'undefined') return null;
+
+  // Group filtered items while preserving global flat index for arrow keys
+  const sections: Array<{ name: string; rows: Array<{ item: PaletteItem; flatIdx: number }> }> = [];
+  const sectionMap = new Map<string, Array<{ item: PaletteItem; flatIdx: number }>>();
+  filtered.forEach((item, flatIdx) => {
+    let arr = sectionMap.get(item.section);
+    if (!arr) {
+      arr = [];
+      sectionMap.set(item.section, arr);
+      sections.push({ name: item.section, rows: arr });
+    }
+    arr.push({ item, flatIdx });
+  });
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Quick Jump and Commands"
+      onClick={onClose}
+      className="studio-backdrop-in fixed inset-0 z-[96] bg-black/45 backdrop-blur-[3px] flex items-start justify-center pt-[13vh] px-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="studio-modal-in w-full max-w-[540px] rounded-[16px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#151922]/96 backdrop-blur-xl shadow-[0_24px_68px_rgba(0,0,0,0.38)] overflow-hidden text-[#14171C] dark:text-[#F2F4F8]"
+      >
+        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-black/8 dark:border-white/8">
+          <Search className="w-4 h-4 text-[#7C8594] shrink-0" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Jump to canvas, Java class, task, note, or action…"
+            className="flex-1 bg-transparent text-[13.5px] placeholder:text-[#8E96A4] focus:outline-none"
+          />
+          <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-black/10 dark:border-white/10 text-[10px] font-mono text-[#7C8594]">
+            ESC
+          </kbd>
+        </div>
+
+        <div ref={listRef} className="max-h-[54vh] overflow-y-auto p-1.5 space-y-2">
+          {filtered.length === 0 ? (
+            <div className="px-4 py-8 text-center text-xs text-[#7C8594] dark:text-[#8E98A8]">
+              No matching canvases, classes, notes, or actions.
+            </div>
+          ) : (
+            sections.map((sec) => (
+              <div key={sec.name}>
+                <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#7C8594] dark:text-[#7E8899]">
+                  {sec.name}
+                </div>
+                <div className="space-y-0.5">
+                  {sec.rows.map(({ item, flatIdx }) => {
+                    const active = flatIdx === activeIdx;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-palette-idx={flatIdx}
+                        onMouseEnter={() => setActiveIdx(flatIdx)}
+                        onClick={() => {
+                          onClose();
+                          item.run();
+                        }}
+                        className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-[9px] text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-blue-600/12 text-blue-600 dark:text-blue-400'
+                            : 'text-[#1F242D] dark:text-[#E1E6EE] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <span className="shrink-0 opacity-85">{item.icon}</span>
+                          <span className="truncate text-[12.5px] font-medium">{item.title}</span>
+                          {item.subtitle && (
+                            <span className="text-[11px] font-mono text-[#7C8594] dark:text-[#7E8899] truncate">
+                              {item.subtitle}
+                            </span>
+                          )}
+                        </span>
+                        {item.shortcut ? (
+                          <kbd className="text-[10px] font-mono text-[#7C8594] dark:text-[#7E8899] shrink-0">
+                            {item.shortcut}
+                          </kbd>
+                        ) : active ? (
+                          <CornerDownLeft className="w-3 h-3 opacity-60 shrink-0" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="px-3.5 py-2 border-t border-black/8 dark:border-white/8 flex items-center justify-between text-[10.5px] text-[#7C8594] dark:text-[#7E8899]">
+          <span>↑↓ Navigate · Enter Open</span>
+          <span className="font-mono">⌘K / Ctrl+K</span>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+};

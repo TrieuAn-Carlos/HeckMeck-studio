@@ -42,6 +42,7 @@ import {
   type WorkspaceMember,
   type WorkspaceSnapshot,
 } from '../types/studio';
+import { getErrorMessage, useStudioFeedback } from './ui/StudioFeedback';
 
 interface WorkspaceSettingsModalProps {
   open: boolean;
@@ -66,6 +67,7 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   archNodes,
   onSeedStarter,
 }) => {
+  const { toast, confirm } = useStudioFeedback();
   const [tab, setTab] = useState<Tab>('team');
   const [newEmail, setNewEmail] = useState('');
   const [copied, setCopied] = useState(false);
@@ -133,9 +135,10 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     try {
       await navigator.clipboard.writeText(workspace.inviteCode);
       setCopied(true);
+      toast({ message: 'Invite code copied', tone: 'success', durationMs: 2200 });
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      setStatusMsg('Copy failed — select code manually.');
+      toast({ message: 'Copy failed — select code manually', tone: 'warning' });
     }
   };
 
@@ -151,6 +154,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
       });
       setNewEmail('');
       setStatusMsg(`Added ${cleaned} to allowlist.`);
+      toast({ message: `Added ${cleaned} to allowlist`, tone: 'success' });
+    } catch (err) {
+      toast({ message: 'Could not invite teammate', description: getErrorMessage(err), tone: 'error' });
     } finally {
       setBusy(false);
     }
@@ -162,6 +168,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
       await updateWorkspaceSettings({
         allowedEmails: workspace.allowedEmails.filter((e) => e !== email),
       });
+      toast({ message: `Removed ${email} from allowlist`, tone: 'neutral' });
+    } catch (err) {
+      toast({ message: 'Could not remove email', description: getErrorMessage(err), tone: 'error' });
     } finally {
       setBusy(false);
     }
@@ -172,6 +181,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
     try {
       await updateWorkspaceSettings({}, { oldCode: workspace.inviteCode, ownerUid: uid });
       setStatusMsg('Invite code rotated.');
+      toast({ message: 'Invite code rotated', tone: 'success' });
+    } catch (err) {
+      toast({ message: 'Could not rotate invite code', description: getErrorMessage(err), tone: 'error' });
     } finally {
       setBusy(false);
     }
@@ -188,6 +200,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
         photoURL: me?.photoURL || '',
       });
       setStatusMsg('Profile updated.');
+      toast({ message: 'Profile saved', tone: 'success' });
+    } catch (err) {
+      toast({ message: 'Could not save profile', description: getErrorMessage(err), tone: 'error' });
     } finally {
       setBusy(false);
     }
@@ -206,6 +221,9 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
       a.click();
       URL.revokeObjectURL(url);
       setStatusMsg('Full workspace JSON backup downloaded.');
+      toast({ message: 'Full workspace backup downloaded', tone: 'success' });
+    } catch (err) {
+      toast({ message: 'Backup export failed', description: getErrorMessage(err), tone: 'error' });
     } finally {
       setBusy(false);
     }
@@ -222,8 +240,11 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
       const restored = await importWorkspaceBackup(uid, json);
       await loadAuxData();
       setStatusMsg(`Restored ${restored} workspace items from backup.`);
+      toast({ message: `Restored ${restored} workspace items`, tone: 'success' });
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to import backup file.');
+      const msg = getErrorMessage(err, 'Failed to import backup file.');
+      setStatusMsg(msg);
+      toast({ message: 'Backup restore failed', description: msg, tone: 'error' });
     } finally {
       setBusy(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -246,18 +267,48 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
       setSnapNotes('');
       await loadAuxData();
       setStatusMsg('Checkpoint logged.');
+      toast({ message: 'Milestone checkpoint logged', tone: 'success' });
+    } catch (err) {
+      toast({ message: 'Could not log checkpoint', description: getErrorMessage(err), tone: 'error' });
     } finally {
       setBusy(false);
     }
   };
 
+  const handlePermanentDelete = async (label: string, fn: () => Promise<void>, refreshAux = false) => {
+    const accepted = await confirm({
+      title: 'Delete permanently?',
+      description: `"${label}" will be permanently removed from Heckmeck Studio and cannot be recovered.`,
+      confirmLabel: 'Delete Permanently',
+      destructive: true,
+    });
+    if (!accepted) return;
+    try {
+      await fn();
+      if (refreshAux) await loadAuxData();
+      toast({ message: `Permanently deleted "${label}"`, tone: 'neutral' });
+    } catch (err) {
+      toast({ message: 'Could not delete item', description: getErrorMessage(err), tone: 'error' });
+    }
+  };
+
+  const handleRestoreItem = async (label: string, fn: () => Promise<void>, refreshAux = false) => {
+    try {
+      await fn();
+      if (refreshAux) await loadAuxData();
+      toast({ message: `Restored "${label}"`, tone: 'success' });
+    } catch (err) {
+      toast({ message: 'Could not restore item', description: getErrorMessage(err), tone: 'error' });
+    }
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="studio-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl max-h-[82vh] flex flex-col border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] rounded-lg overflow-hidden"
+        className="studio-modal-in w-full max-w-xl max-h-[82vh] flex flex-col border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] rounded-[14px] shadow-[0_24px_64px_rgba(0,0,0,0.34)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#DFE1DC] dark:border-[#252A34]">
@@ -571,17 +622,17 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                   {archivedCanvases.map((c) => (
                     <div key={c.id} className="flex items-center justify-between px-3.5 py-2 text-xs">
                       <span>Canvas · {c.name}</span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={() => updateCanvasMeta(uid, c.id, { archived: false })}
+                          onClick={() => handleRestoreItem(c.name, () => updateCanvasMeta(uid, c.id, { archived: false }))}
                           className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                         >
                           <RotateCcw className="w-3 h-3" /> Restore
                         </button>
                         <button
                           type="button"
-                          onClick={() => deleteCanvasPermanent(c.id)}
+                          onClick={() => handlePermanentDelete(c.name, () => deleteCanvasPermanent(c.id))}
                           className="inline-flex items-center gap-1 text-red-500 hover:underline cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" /> Delete
@@ -592,17 +643,21 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                   {archivedArch.map((a) => (
                     <div key={a.id} className="flex items-center justify-between px-3.5 py-2 text-xs">
                       <span>Architecture · {a.name}</span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={() => updateArchitectureNode(uid, a.id, { archived: false, rev: a.rev + 1 })}
+                          onClick={() =>
+                            handleRestoreItem(a.name, () =>
+                              updateArchitectureNode(uid, a.id, { archived: false, rev: a.rev + 1 })
+                            )
+                          }
                           className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                         >
                           <RotateCcw className="w-3 h-3" /> Restore
                         </button>
                         <button
                           type="button"
-                          onClick={() => deleteArchitectureNode(a.id)}
+                          onClick={() => handlePermanentDelete(a.name, () => deleteArchitectureNode(a.id))}
                           className="inline-flex items-center gap-1 text-red-500 hover:underline cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" /> Delete
@@ -613,23 +668,23 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                   {archivedGdd.map((g) => (
                     <div key={g.id} className="flex items-center justify-between px-3.5 py-2 text-xs">
                       <span>Game Spec · {g.title}</span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={async () => {
-                            await updateGameDesignDoc(uid, g.id, { archived: false, rev: g.rev + 1 });
-                            loadAuxData();
-                          }}
+                          onClick={() =>
+                            handleRestoreItem(
+                              g.title,
+                              () => updateGameDesignDoc(uid, g.id, { archived: false, rev: g.rev + 1 }),
+                              true
+                            )
+                          }
                           className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                         >
                           <RotateCcw className="w-3 h-3" /> Restore
                         </button>
                         <button
                           type="button"
-                          onClick={async () => {
-                            await deleteGameDesignDoc(g.id);
-                            loadAuxData();
-                          }}
+                          onClick={() => handlePermanentDelete(g.title, () => deleteGameDesignDoc(g.id), true)}
                           className="inline-flex items-center gap-1 text-red-500 hover:underline cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" /> Delete
@@ -640,23 +695,23 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                   {archivedWork.map((w) => (
                     <div key={w.id} className="flex items-center justify-between px-3.5 py-2 text-xs">
                       <span>Work · {w.title}</span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={async () => {
-                            await updateWorkItem(uid, w.id, { archived: false, rev: w.rev + 1 });
-                            loadAuxData();
-                          }}
+                          onClick={() =>
+                            handleRestoreItem(
+                              w.title,
+                              () => updateWorkItem(uid, w.id, { archived: false, rev: w.rev + 1 }),
+                              true
+                            )
+                          }
                           className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                         >
                           <RotateCcw className="w-3 h-3" /> Restore
                         </button>
                         <button
                           type="button"
-                          onClick={async () => {
-                            await deleteWorkItem(w.id);
-                            loadAuxData();
-                          }}
+                          onClick={() => handlePermanentDelete(w.title, () => deleteWorkItem(w.id), true)}
                           className="inline-flex items-center gap-1 text-red-500 hover:underline cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" /> Delete
@@ -667,23 +722,23 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                   {archivedNb.map((n) => (
                     <div key={n.id} className="flex items-center justify-between px-3.5 py-2 text-xs">
                       <span>Notebook · {n.title}</span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={async () => {
-                            await updateNotebookPage(uid, n.id, { archived: false, rev: n.rev + 1 });
-                            loadAuxData();
-                          }}
+                          onClick={() =>
+                            handleRestoreItem(
+                              n.title,
+                              () => updateNotebookPage(uid, n.id, { archived: false, rev: n.rev + 1 }),
+                              true
+                            )
+                          }
                           className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                         >
                           <RotateCcw className="w-3 h-3" /> Restore
                         </button>
                         <button
                           type="button"
-                          onClick={async () => {
-                            await deleteNotebookPage(n.id);
-                            loadAuxData();
-                          }}
+                          onClick={() => handlePermanentDelete(n.title, () => deleteNotebookPage(n.id), true)}
                           className="inline-flex items-center gap-1 text-red-500 hover:underline cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" /> Delete

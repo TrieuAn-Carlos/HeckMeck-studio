@@ -3,6 +3,7 @@ import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import { Archive, ArrowRight, ArrowUpRight, Plus, X } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { getCachedWorkItems, setCachedWorkItems } from '../../lib/studioCache';
+import { getTutorialSandboxState, subscribeTutorialSandbox } from '../../lib/tutorialSandboxStore';
 import { createWorkItem, updateWorkItem } from '../../lib/workspaceService';
 import {
   WORKSPACE_ID,
@@ -12,6 +13,8 @@ import {
   type WorkItemStatus,
   type WorkspaceMember,
 } from '../../types/studio';
+import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
+import { StudioSelect } from '../ui/StudioSelect';
 
 interface WorkDivisionRoomProps {
   uid: string;
@@ -20,6 +23,9 @@ interface WorkDivisionRoomProps {
   canvases: CanvasMeta[];
   onOpenArchEntity: (archId: string) => void;
   onOpenCanvas: (canvasId: string) => void;
+  initialSelectedId?: string | null;
+  onSelectedIdChange?: (id: string | null) => void;
+  practiceMode?: boolean;
 }
 
 const COLUMNS: { id: WorkItemStatus; label: string }[] = [
@@ -37,11 +43,24 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
   canvases,
   onOpenArchEntity,
   onOpenCanvas,
+  initialSelectedId = null,
+  onSelectedIdChange,
+  practiceMode = false,
 }) => {
-  const [items, setItems] = useState<WorkItem[]>(() => getCachedWorkItems());
+  const { toast } = useStudioFeedback();
+  const [items, setItems] = useState<WorkItem[]>(() =>
+    practiceMode ? getTutorialSandboxState()?.workItems || [] : getCachedWorkItems()
+  );
+  const [saving, setSaving] = useState(false);
 
-  // Lazy room-scoped Firestore subscription: only active while Work Division is open
+  // Lazy room-scoped Firestore subscription: bypassed completely in Practice Mode
   useEffect(() => {
+    if (practiceMode) {
+      setItems(getTutorialSandboxState()?.workItems || []);
+      return subscribeTutorialSandbox((sb) => {
+        setItems(sb?.workItems || []);
+      });
+    }
     const path = `workspaces/${WORKSPACE_ID}/workItems`;
     const unsub = onSnapshot(
       query(collection(db, 'workspaces', WORKSPACE_ID, 'workItems'), limit(100)),
@@ -53,7 +72,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
       (err) => handleFirestoreError(err, OperationType.LIST, path)
     );
     return unsub;
-  }, []);
+  }, [practiceMode]);
 
   const activeItems = useMemo(() => items.filter((i) => !i.archived), [items]);
   const memberMap = useMemo(() => new Map(members.map((m) => [m.uid, m])), [members]);
@@ -62,8 +81,16 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
   const itemMap = useMemo(() => new Map(activeItems.map((i) => [i.id, i])), [activeItems]);
 
   const [view, setView] = useState<'board' | 'members' | 'deps'>('board');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const selected = selectedId ? itemMap.get(selectedId) || null : null;
+
+  useEffect(() => {
+    if (initialSelectedId) setSelectedId(initialSelectedId);
+  }, [initialSelectedId]);
+
+  useEffect(() => {
+    onSelectedIdChange?.(selectedId);
+  }, [selectedId, onSelectedIdChange]);
 
   const [adding, setAdding] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -80,26 +107,67 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
     }
   }, [selected?.id, selected?.rev]);
 
-  const commit = async (item: WorkItem, patch: Partial<WorkItem>) => {
-    await updateWorkItem(uid, item.id, { ...patch, rev: item.rev + 1 });
+  const commit = async (item: WorkItem, patch: Partial<WorkItem>): Promise<boolean> => {
+    setSaving(true);
+    try {
+      await updateWorkItem(uid, item.id, { ...patch, rev: item.rev + 1 });
+      return true;
+    } catch (err) {
+      toast({
+        message: 'Could not update work item',
+        description: getErrorMessage(err),
+        tone: 'error',
+      });
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleArchiveSelected = async (item: WorkItem) => {
+    setSelectedId(null);
+    const ok = await commit(item, { archived: true });
+    if (ok) {
+      toast({
+        message: `Archived "${item.title}"`,
+        description: 'Moved to Workspace Trash',
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            await commit({ ...item, rev: item.rev + 1 }, { archived: false });
+            setSelectedId(item.id);
+          },
+        },
+      });
+    }
   };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim()) return;
-    const id = await createWorkItem(uid, {
-      title: newTitle.trim(),
-      description: '',
-      ownerUid: newOwner,
-      status: newOwner ? 'planned' : 'unassigned',
-      dependencyItemIds: [],
-      linkedArchIds: [],
-      linkedCanvasIds: [],
-    });
-    setNewTitle('');
-    setNewOwner('');
-    setAdding(false);
-    setSelectedId(id);
+    const trimmed = newTitle.trim();
+    if (!trimmed) return;
+    try {
+      const id = await createWorkItem(uid, {
+        title: trimmed,
+        description: '',
+        ownerUid: newOwner,
+        status: newOwner ? 'planned' : 'unassigned',
+        dependencyItemIds: [],
+        linkedArchIds: [],
+        linkedCanvasIds: [],
+      });
+      setNewTitle('');
+      setNewOwner('');
+      setAdding(false);
+      setSelectedId(id);
+      toast({ message: `Assigned "${trimmed}"`, tone: 'success' });
+    } catch (err) {
+      toast({
+        message: 'Could not create work item',
+        description: getErrorMessage(err),
+        tone: 'error',
+      });
+    }
   };
 
   // Cross-teammate dependency edges
@@ -133,11 +201,12 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
       <button
         key={item.id}
         type="button"
+        data-tour={item.ownerUid === uid ? 'work-task-mine' : undefined}
         onClick={() => setSelectedId(item.id)}
-        className={`w-full text-left p-3 rounded-md border bg-white dark:bg-[#13161B] transition-colors cursor-pointer ${
+        className={`w-full text-left p-3 rounded-md border bg-white dark:bg-[#13161B] transition-[border-color,box-shadow,transform] duration-150 cursor-pointer ${
           selected?.id === item.id
-            ? 'border-blue-500'
-            : 'border-[#DFE1DC] dark:border-[#252A34] hover:border-[#B5B9B0] dark:hover:border-[#394150]'
+            ? 'border-blue-500 shadow-[0_0_0_1px_rgba(37,99,235,0.22)]'
+            : 'border-[#DFE1DC] dark:border-[#252A34] hover:border-[#B5B9B0] dark:hover:border-[#394150] hover:shadow-sm'
         }`}
       >
         <div className="text-xs font-medium text-[#14171C] dark:text-[#ECEFF4] leading-snug">
@@ -196,21 +265,26 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setAdding(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-500 cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          Assign Work
-        </button>
+        <div className="flex items-center gap-3">
+          {saving && (
+            <span className="text-xs text-[#5B6370] dark:text-[#8E98A8]">Saving…</span>
+          )}
+          <button
+            type="button"
+            onClick={() => setAdding(true)}
+            className="studio-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-500 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Assign Work
+          </button>
+        </div>
       </header>
 
       {/* Inline Creation Bar */}
       {adding && (
         <form
           onSubmit={handleCreate}
-          className="px-5 py-3 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-wrap items-center gap-2"
+          className="studio-popover-in px-5 py-3 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-wrap items-center gap-2"
         >
           <input
             autoFocus
@@ -221,27 +295,29 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
             maxLength={140}
             className="flex-1 min-w-[220px] px-3 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
           />
-          <select
-            value={newOwner}
-            onChange={(e) => setNewOwner(e.target.value)}
-            className="px-2.5 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
-          >
-            <option value="">Unassigned</option>
-            {members.map((m) => (
-              <option key={m.uid} value={m.uid}>{m.displayName}</option>
-            ))}
-          </select>
+          <div className="w-[164px]">
+            <StudioSelect
+              value={newOwner}
+              onChange={(val) => setNewOwner(val)}
+              size="sm"
+              ariaLabel="Assign owner"
+              options={[
+                { value: '', label: 'Unassigned' },
+                ...members.map((m) => ({ value: m.uid, label: m.displayName })),
+              ]}
+            />
+          </div>
           <button
             type="submit"
             disabled={!newTitle.trim()}
-            className="px-3 py-1.5 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+            className="studio-press px-3 py-1.5 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 transition-colors cursor-pointer"
           >
             Create
           </button>
           <button
             type="button"
             onClick={() => setAdding(false)}
-            className="px-2.5 py-1.5 text-xs text-[#5B6370] cursor-pointer"
+            className="px-2.5 py-1.5 text-xs text-[#5B6370] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
           >
             Cancel
           </button>
@@ -376,25 +452,22 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
 
       {/* Progressive-Disclosure Slide-Over Detail Drawer (only when a work item is clicked) */}
       {selected && (
-        <aside className="fixed top-12 right-0 bottom-0 w-full max-w-[380px] z-30 border-l border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col shadow-lg">
+        <aside className={`studio-drawer-right-in fixed ${practiceMode ? 'top-[84px]' : 'top-12'} right-0 bottom-0 w-full max-w-[380px] z-30 border-l border-[#DFE1DC] dark:border-[#252A34] bg-white/98 dark:bg-[#13161B]/98 backdrop-blur-xl flex flex-col shadow-xl`}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-[#DFE1DC] dark:border-[#252A34]">
             <span className="text-xs font-semibold">Work Item</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  commit(selected, { archived: true });
-                  setSelectedId(null);
-                }}
+                onClick={() => handleArchiveSelected(selected)}
                 title="Archive to Trash"
-                className="p-1 text-[#5B6370] hover:text-red-500 cursor-pointer"
+                className="p-1 text-[#5B6370] hover:text-red-500 transition-colors cursor-pointer"
               >
                 <Archive className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedId(null)}
-                className="p-1 text-[#5B6370] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
+                className="p-1 text-[#5B6370] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -421,28 +494,27 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1">Owner</label>
-                <select
+                <StudioSelect
                   value={selected.ownerUid}
-                  onChange={(e) => commit(selected, { ownerUid: e.target.value })}
-                  className="w-full px-2 py-1.5 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
-                >
-                  <option value="">Unassigned</option>
-                  {members.map((m) => (
-                    <option key={m.uid} value={m.uid}>{m.displayName}</option>
-                  ))}
-                </select>
+                  onChange={(val) => commit(selected, { ownerUid: val })}
+                  size="sm"
+                  ariaLabel="Work item owner"
+                  options={[
+                    { value: '', label: 'Unassigned' },
+                    ...members.map((m) => ({ value: m.uid, label: m.displayName })),
+                  ]}
+                />
               </div>
               <div>
                 <label className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1">Status</label>
-                <select
+                <StudioSelect<WorkItemStatus>
+                  dataTour="work-status-select"
                   value={selected.status}
-                  onChange={(e) => commit(selected, { status: e.target.value as WorkItemStatus })}
-                  className="w-full px-2 py-1.5 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
-                >
-                  {COLUMNS.map((c) => (
-                    <option key={c.id} value={c.id}>{c.label}</option>
-                  ))}
-                </select>
+                  onChange={(val) => commit(selected, { status: val })}
+                  size="sm"
+                  ariaLabel="Work item status"
+                  options={COLUMNS.map((c) => ({ value: c.id, label: c.label }))}
+                />
               </div>
             </div>
 
@@ -493,23 +565,21 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                   );
                 })}
               </div>
-              <select
+              <StudioSelect
                 value=""
-                onChange={(e) => {
-                  if (!e.target.value || selected.dependencyItemIds.includes(e.target.value)) return;
+                placeholder="+ Add dependency…"
+                size="sm"
+                ariaLabel="Add work item dependency"
+                onChange={(val) => {
+                  if (!val || selected.dependencyItemIds.includes(val)) return;
                   commit(selected, {
-                    dependencyItemIds: [...selected.dependencyItemIds, e.target.value],
+                    dependencyItemIds: [...selected.dependencyItemIds, val],
                   });
                 }}
-                className="w-full px-2 py-1.5 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
-              >
-                <option value="">+ Add dependency…</option>
-                {activeItems
+                options={activeItems
                   .filter((i) => i.id !== selected.id && !selected.dependencyItemIds.includes(i.id))
-                  .map((i) => (
-                    <option key={i.id} value={i.id}>{i.title}</option>
-                  ))}
-              </select>
+                  .map((i) => ({ value: i.id, label: i.title, badge: i.status }))}
+              />
             </div>
 
             {/* Related Java Architecture Elements */}
@@ -546,23 +616,21 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                   );
                 })}
               </div>
-              <select
+              <StudioSelect
                 value=""
-                onChange={(e) => {
-                  if (!e.target.value || selected.linkedArchIds.includes(e.target.value)) return;
+                placeholder="+ Link Java class / package / layer…"
+                size="sm"
+                ariaLabel="Link Java architecture element"
+                onChange={(val) => {
+                  if (!val || selected.linkedArchIds.includes(val)) return;
                   commit(selected, {
-                    linkedArchIds: [...selected.linkedArchIds, e.target.value],
+                    linkedArchIds: [...selected.linkedArchIds, val],
                   });
                 }}
-                className="w-full px-2 py-1.5 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
-              >
-                <option value="">+ Link Java class / package / layer…</option>
-                {archNodes
+                options={archNodes
                   .filter((a) => !a.archived && !selected.linkedArchIds.includes(a.id))
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>{a.name} ({a.kind})</option>
-                  ))}
-              </select>
+                  .map((a) => ({ value: a.id, label: a.name, badge: a.kind }))}
+              />
             </div>
 
             {/* Related Canvases */}
@@ -599,23 +667,21 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                   );
                 })}
               </div>
-              <select
+              <StudioSelect
                 value=""
-                onChange={(e) => {
-                  if (!e.target.value || selected.linkedCanvasIds.includes(e.target.value)) return;
+                placeholder="+ Link canvas…"
+                size="sm"
+                ariaLabel="Link design canvas"
+                onChange={(val) => {
+                  if (!val || selected.linkedCanvasIds.includes(val)) return;
                   commit(selected, {
-                    linkedCanvasIds: [...selected.linkedCanvasIds, e.target.value],
+                    linkedCanvasIds: [...selected.linkedCanvasIds, val],
                   });
                 }}
-                className="w-full px-2 py-1.5 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12]"
-              >
-                <option value="">+ Link canvas…</option>
-                {canvases
+                options={canvases
                   .filter((c) => !c.archived && !selected.linkedCanvasIds.includes(c.id))
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
-              </select>
+                  .map((c) => ({ value: c.id, label: c.name, badge: c.folder }))}
+              />
             </div>
           </div>
         </aside>

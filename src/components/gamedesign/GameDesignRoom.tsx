@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { getCachedGameDocs, setCachedGameDocs } from '../../lib/studioCache';
+import { getTutorialSandboxState, subscribeTutorialSandbox } from '../../lib/tutorialSandboxStore';
 import { renderStudioMarkdown, type WikiLinkTarget } from '../../lib/markdownMath';
 import { createGameDesignDoc, updateGameDesignDoc } from '../../lib/workspaceService';
 import {
@@ -21,6 +22,8 @@ import {
   type GameDesignDoc,
 } from '../../types/studio';
 import { CanvasPreviewEmbed } from '../CanvasPreviewEmbed';
+import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
+import { StudioSelect } from '../ui/StudioSelect';
 
 interface GameDesignRoomProps {
   uid: string;
@@ -28,6 +31,9 @@ interface GameDesignRoomProps {
   archNodes: ArchitectureNode[];
   onOpenCanvas: (canvasId: string) => void;
   onOpenArchEntity: (archId: string) => void;
+  initialSelectedId?: string | null;
+  onSelectedIdChange?: (id: string | null) => void;
+  practiceMode?: boolean;
 }
 
 const DECISION_OPTIONS: { id: DecisionStatus; label: string; tone: string }[] = [
@@ -42,11 +48,23 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
   archNodes,
   onOpenCanvas,
   onOpenArchEntity,
+  initialSelectedId = null,
+  onSelectedIdChange,
+  practiceMode = false,
 }) => {
-  const [docs, setDocs] = useState<GameDesignDoc[]>(() => getCachedGameDocs());
+  const { toast } = useStudioFeedback();
+  const [docs, setDocs] = useState<GameDesignDoc[]>(() =>
+    practiceMode ? getTutorialSandboxState()?.gameDocs || [] : getCachedGameDocs()
+  );
 
-  // Lazy room-scoped Firestore subscription: only active while Game Design Room is open
+  // Lazy room-scoped Firestore subscription: bypassed completely in Practice Mode
   useEffect(() => {
+    if (practiceMode) {
+      setDocs(getTutorialSandboxState()?.gameDocs || []);
+      return subscribeTutorialSandbox((sb) => {
+        setDocs(sb?.gameDocs || []);
+      });
+    }
     const path = `workspaces/${WORKSPACE_ID}/gameDesignDocs`;
     const unsub = onSnapshot(
       query(collection(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs'), limit(100)),
@@ -58,11 +76,19 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
       (err) => handleFirestoreError(err, OperationType.LIST, path)
     );
     return unsub;
-  }, []);
+  }, [practiceMode]);
 
   const activeDocs = useMemo(() => docs.filter((d) => !d.archived), [docs]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const selected = activeDocs.find((d) => d.id === selectedId) || activeDocs[0] || null;
+
+  useEffect(() => {
+    if (initialSelectedId) setSelectedId(initialSelectedId);
+  }, [initialSelectedId]);
+
+  useEffect(() => {
+    if (selected?.id) onSelectedIdChange?.(selected.id);
+  }, [selected?.id, onSelectedIdChange]);
 
   const [outlineOpen, setOutlineOpen] = useState(true);
   const [mode, setMode] = useState<'read' | 'write'>('read');
@@ -91,31 +117,66 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
     }
   }, [selected?.id, selected?.rev]);
 
-  const commit = async (docItem: GameDesignDoc, patch: Partial<GameDesignDoc>) => {
+  const commit = async (docItem: GameDesignDoc, patch: Partial<GameDesignDoc>): Promise<boolean> => {
     setSaving(true);
     try {
       await updateGameDesignDoc(uid, docItem.id, { ...patch, rev: docItem.rev + 1 });
+      return true;
+    } catch (err) {
+      toast({
+        message: 'Could not save design specification',
+        description: getErrorMessage(err),
+        tone: 'error',
+      });
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  const handleArchiveSelected = async (docItem: GameDesignDoc) => {
+    const ok = await commit(docItem, { archived: true });
+    if (ok) {
+      toast({
+        message: `Archived "${docItem.title}"`,
+        description: 'Moved to Workspace Trash',
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            await commit({ ...docItem, rev: docItem.rev + 1 }, { archived: false });
+            setSelectedId(docItem.id);
+          },
+        },
+      });
+    }
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!addingCat || !newDocTitle.trim()) return;
-    const id = await createGameDesignDoc(uid, {
-      category: addingCat,
-      title: newDocTitle.trim(),
-      decisionStatus: 'unverified-draft',
-      content: `> **Unverified Draft** — Edit freely and mark as Confirmed once all three teammates agree.\n\n`,
-      referenceImages: [],
-      embeddedCanvasIds: [],
-      linkedArchIds: [],
-    });
-    setNewDocTitle('');
-    setAddingCat(null);
-    setSelectedId(id);
-    setMode('write');
+    const trimmed = newDocTitle.trim();
+    if (!addingCat || !trimmed) return;
+    try {
+      const id = await createGameDesignDoc(uid, {
+        category: addingCat,
+        title: trimmed,
+        decisionStatus: 'unverified-draft',
+        content: `> **Unverified Draft** — Edit freely and mark as Confirmed once all three teammates agree.\n\n`,
+        referenceImages: [],
+        embeddedCanvasIds: [],
+        linkedArchIds: [],
+      });
+      setNewDocTitle('');
+      setAddingCat(null);
+      setSelectedId(id);
+      setMode('write');
+      toast({ message: `Created "${trimmed}"`, tone: 'success' });
+    } catch (err) {
+      toast({
+        message: 'Could not create specification',
+        description: getErrorMessage(err),
+        tone: 'error',
+      });
+    }
   };
 
   const renderedHtml = useMemo(
@@ -136,7 +197,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
     <div className="flex h-full w-full bg-[#F6F6F4] dark:bg-[#0D0F12] overflow-hidden">
       {/* Collapsible Section Outline */}
       {outlineOpen && (
-        <aside className="w-[252px] shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
+        <aside className="studio-drawer-left-in w-[252px] shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
           <div className="px-3.5 py-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-center justify-between">
             <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
               Game Design Room
@@ -258,8 +319,8 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
             {selected && (
               <button
                 type="button"
-                onClick={() => commit(selected, { archived: true })}
-                className="inline-flex items-center gap-1 hover:text-red-500 cursor-pointer"
+                onClick={() => handleArchiveSelected(selected)}
+                className="inline-flex items-center gap-1 hover:text-red-500 transition-colors cursor-pointer"
                 title="Archive document to Trash"
               >
                 <Archive className="w-3.5 h-3.5" />
@@ -347,23 +408,23 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                   <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
                     Embedded Canvases
                   </h3>
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      if (!e.target.value || selected.embeddedCanvasIds.includes(e.target.value)) return;
-                      commit(selected, {
-                        embeddedCanvasIds: [...selected.embeddedCanvasIds, e.target.value],
-                      });
-                    }}
-                    className="px-2 py-1 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B]"
-                  >
-                    <option value="">+ Embed canvas…</option>
-                    {canvases
-                      .filter((c) => !c.archived && !selected.embeddedCanvasIds.includes(c.id))
-                      .map((c) => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
-                      ))}
-                  </select>
+                  <div className="w-[196px]">
+                    <StudioSelect
+                      value=""
+                      placeholder="+ Embed canvas…"
+                      size="xs"
+                      ariaLabel="Embed design canvas"
+                      onChange={(val) => {
+                        if (!val || selected.embeddedCanvasIds.includes(val)) return;
+                        commit(selected, {
+                          embeddedCanvasIds: [...selected.embeddedCanvasIds, val],
+                        });
+                      }}
+                      options={canvases
+                        .filter((c) => !c.archived && !selected.embeddedCanvasIds.includes(c.id))
+                        .map((c) => ({ value: c.id, label: c.name, badge: c.folder }))}
+                    />
+                  </div>
                 </div>
 
                 {selected.embeddedCanvasIds.map((cid) => {
@@ -391,23 +452,23 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                   <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
                     Linked Architecture Entities
                   </h3>
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      if (!e.target.value || selected.linkedArchIds.includes(e.target.value)) return;
-                      commit(selected, {
-                        linkedArchIds: [...selected.linkedArchIds, e.target.value],
-                      });
-                    }}
-                    className="px-2 py-1 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B]"
-                  >
-                    <option value="">+ Link entity…</option>
-                    {archNodes
-                      .filter((a) => !a.archived && !selected.linkedArchIds.includes(a.id))
-                      .map((a) => (
-                        <option key={a.id} value={a.id}>{a.name} ({a.kind})</option>
-                      ))}
-                  </select>
+                  <div className="w-[196px]">
+                    <StudioSelect
+                      value=""
+                      placeholder="+ Link entity…"
+                      size="xs"
+                      ariaLabel="Link architecture entity"
+                      onChange={(val) => {
+                        if (!val || selected.linkedArchIds.includes(val)) return;
+                        commit(selected, {
+                          linkedArchIds: [...selected.linkedArchIds, val],
+                        });
+                      }}
+                      options={archNodes
+                        .filter((a) => !a.archived && !selected.linkedArchIds.includes(a.id))
+                        .map((a) => ({ value: a.id, label: a.name, badge: a.kind }))}
+                    />
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-3 text-xs">

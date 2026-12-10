@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { getCachedNotebookPages, setCachedNotebookPages } from '../../lib/studioCache';
+import { getTutorialSandboxState, subscribeTutorialSandbox } from '../../lib/tutorialSandboxStore';
 import { renderStudioMarkdown, type WikiLinkTarget } from '../../lib/markdownMath';
 import { createNotebookPage, updateNotebookPage } from '../../lib/workspaceService';
 import {
@@ -22,6 +23,8 @@ import {
   type NotebookPageKind,
 } from '../../types/studio';
 import { CanvasPreviewEmbed } from '../CanvasPreviewEmbed';
+import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
+import { StudioSelect } from '../ui/StudioSelect';
 import { EngineeringCalculatorDrawer } from './EngineeringCalculatorDrawer';
 
 interface NotebookRoomProps {
@@ -30,6 +33,9 @@ interface NotebookRoomProps {
   archNodes: ArchitectureNode[];
   onOpenCanvas: (canvasId: string) => void;
   onOpenArchEntity: (archId: string) => void;
+  initialSelectedId?: string | null;
+  onSelectedIdChange?: (id: string | null) => void;
+  practiceMode?: boolean;
 }
 
 const KIND_LABELS: Record<NotebookPageKind, string> = {
@@ -45,11 +51,23 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
   archNodes,
   onOpenCanvas,
   onOpenArchEntity,
+  initialSelectedId = null,
+  onSelectedIdChange,
+  practiceMode = false,
 }) => {
-  const [pages, setPages] = useState<NotebookPage[]>(() => getCachedNotebookPages());
+  const { toast } = useStudioFeedback();
+  const [pages, setPages] = useState<NotebookPage[]>(() =>
+    practiceMode ? getTutorialSandboxState()?.notebookPages || [] : getCachedNotebookPages()
+  );
 
-  // Lazy room-scoped Firestore subscription: only active while Notebook is open
+  // Lazy room-scoped Firestore subscription: bypassed completely in Practice Mode
   useEffect(() => {
+    if (practiceMode) {
+      setPages(getTutorialSandboxState()?.notebookPages || []);
+      return subscribeTutorialSandbox((sb) => {
+        setPages(sb?.notebookPages || []);
+      });
+    }
     const path = `workspaces/${WORKSPACE_ID}/notebookPages`;
     const unsub = onSnapshot(
       query(collection(db, 'workspaces', WORKSPACE_ID, 'notebookPages'), limit(100)),
@@ -61,11 +79,19 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
       (err) => handleFirestoreError(err, OperationType.LIST, path)
     );
     return unsub;
-  }, []);
+  }, [practiceMode]);
 
   const activePages = useMemo(() => pages.filter((p) => !p.archived), [pages]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const selected = activePages.find((p) => p.id === selectedId) || activePages[0] || null;
+
+  useEffect(() => {
+    if (initialSelectedId) setSelectedId(initialSelectedId);
+  }, [initialSelectedId]);
+
+  useEffect(() => {
+    if (selected?.id) onSelectedIdChange?.(selected.id);
+  }, [selected?.id, onSelectedIdChange]);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [calcOpen, setCalcOpen] = useState(false); // Hidden by default — progressive disclosure!
@@ -111,30 +137,65 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const commit = async (page: NotebookPage, patch: Partial<NotebookPage>) => {
+  const commit = async (page: NotebookPage, patch: Partial<NotebookPage>): Promise<boolean> => {
     setSaving(true);
     try {
       await updateNotebookPage(uid, page.id, { ...patch, rev: page.rev + 1 });
+      return true;
+    } catch (err) {
+      toast({
+        message: 'Could not save notebook page',
+        description: getErrorMessage(err),
+        tone: 'error',
+      });
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  const handleArchiveSelected = async (page: NotebookPage) => {
+    const ok = await commit(page, { archived: true });
+    if (ok) {
+      toast({
+        message: `Archived "${page.title}"`,
+        description: 'Moved to Workspace Trash',
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            await commit({ ...page, rev: page.rev + 1 }, { archived: false });
+            setSelectedId(page.id);
+          },
+        },
+      });
+    }
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim()) return;
-    const id = await createNotebookPage(uid, {
-      folder: newFolder.trim() || 'Design Discussions',
-      title: newTitle.trim(),
-      kind: newKind,
-      content: '',
-      embeddedCanvasIds: [],
-      linkedArchIds: [],
-    });
-    setNewTitle('');
-    setCreating(false);
-    setSelectedId(id);
-    setMode('write');
+    const trimmed = newTitle.trim();
+    if (!trimmed) return;
+    try {
+      const id = await createNotebookPage(uid, {
+        folder: newFolder.trim() || 'Design Discussions',
+        title: trimmed,
+        kind: newKind,
+        content: '',
+        embeddedCanvasIds: [],
+        linkedArchIds: [],
+      });
+      setNewTitle('');
+      setCreating(false);
+      setSelectedId(id);
+      setMode('write');
+      toast({ message: `Created "${trimmed}"`, tone: 'success' });
+    } catch (err) {
+      toast({
+        message: 'Could not create notebook page',
+        description: getErrorMessage(err),
+        tone: 'error',
+      });
+    }
   };
 
   const pagesByFolder = useMemo(() => {
@@ -162,27 +223,31 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
     if (type === 'canvas' && id) onOpenCanvas(id);
   };
 
-  const handleInsertFromCalc = (snippet: string) => {
+  const handleInsertFromCalc = async (snippet: string) => {
     if (!selected) return;
     const next = `${contentDraft}${snippet}`;
     setContentDraft(next);
-    commit(selected, { content: next });
+    const ok = await commit(selected, { content: next });
+    if (ok) {
+      toast({ message: `Inserted formula into "${selected.title}"`, tone: 'success' });
+    }
   };
 
   return (
     <div className="flex h-full w-full bg-[#F6F6F4] dark:bg-[#0D0F12] overflow-hidden">
       {/* Collapsible Notebook Folder Tree */}
       {sidebarOpen && (
-        <aside className="w-[252px] shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
+        <aside className="studio-drawer-left-in w-[252px] shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
           <div className="px-3.5 py-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-center justify-between">
             <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
               Engineering Notebook
             </span>
             <button
               type="button"
+              data-tour="notebook-add-btn"
               onClick={() => setCreating((v) => !v)}
               title="New notebook page"
-              className="p-1 text-[#5B6370] hover:text-blue-500 cursor-pointer"
+              className="studio-press p-1 text-[#5B6370] hover:text-blue-500 transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
@@ -190,8 +255,9 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
 
           {creating && (
             <form
+              data-tour="notebook-create-form"
               onSubmit={handleCreate}
-              className="p-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] space-y-1.5"
+              className="studio-popover-in p-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] space-y-1.5"
             >
               <input
                 autoFocus
@@ -202,28 +268,29 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                 maxLength={140}
                 className="w-full px-2.5 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
               />
-              <select
+              <StudioSelect
                 value={newFolder}
-                onChange={(e) => setNewFolder(e.target.value)}
-                className="w-full px-2 py-1 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B]"
-              >
-                {DEFAULT_NOTEBOOK_FOLDERS.map((f) => (
-                  <option key={f} value={f}>{f}</option>
-                ))}
-              </select>
-              <div className="flex gap-1.5">
-                <select
-                  value={newKind}
-                  onChange={(e) => setNewKind(e.target.value as NotebookPageKind)}
-                  className="flex-1 px-2 py-1 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B]"
-                >
-                  {(Object.keys(KIND_LABELS) as NotebookPageKind[]).map((k) => (
-                    <option key={k} value={k}>{KIND_LABELS[k]}</option>
-                  ))}
-                </select>
+                onChange={(val) => setNewFolder(val)}
+                size="xs"
+                ariaLabel="Notebook folder"
+                options={DEFAULT_NOTEBOOK_FOLDERS.map((f) => ({ value: f, label: f }))}
+              />
+              <div className="flex items-center gap-1.5">
+                <div className="flex-1 min-w-0">
+                  <StudioSelect<NotebookPageKind>
+                    value={newKind}
+                    onChange={(val) => setNewKind(val)}
+                    size="xs"
+                    ariaLabel="Notebook page kind"
+                    options={(Object.keys(KIND_LABELS) as NotebookPageKind[]).map((k) => ({
+                      value: k,
+                      label: KIND_LABELS[k],
+                    }))}
+                  />
+                </div>
                 <button
                   type="submit"
-                  className="px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white cursor-pointer"
+                  className="studio-press px-2.5 py-1 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-500 transition-colors cursor-pointer"
                 >
                   Add
                 </button>
@@ -328,8 +395,8 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
             {selected && (
               <button
                 type="button"
-                onClick={() => commit(selected, { archived: true })}
-                className="p-1.5 text-[#5B6370] hover:text-red-500 cursor-pointer"
+                onClick={() => handleArchiveSelected(selected)}
+                className="p-1.5 text-[#5B6370] hover:text-red-500 transition-colors cursor-pointer"
                 title="Archive page to Trash"
               >
                 <Archive className="w-3.5 h-3.5" />
@@ -361,17 +428,18 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                 <div className="flex flex-wrap items-center gap-2 text-xs text-[#5B6370] dark:text-[#8E98A8]">
                   <span>{selected.folder}</span>
                   <span>·</span>
-                  <select
-                    value={selected.kind}
-                    onChange={(e) => commit(selected, { kind: e.target.value as NotebookPageKind })}
-                    className="bg-transparent text-[#14171C] dark:text-[#ECEFF4] focus:outline-none cursor-pointer"
-                  >
-                    {(Object.keys(KIND_LABELS) as NotebookPageKind[]).map((k) => (
-                      <option key={k} value={k} className="bg-white dark:bg-[#13161B]">
-                        {KIND_LABELS[k]}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="w-[172px]">
+                    <StudioSelect<NotebookPageKind>
+                      value={selected.kind}
+                      onChange={(val) => commit(selected, { kind: val })}
+                      size="xs"
+                      ariaLabel="Page kind"
+                      options={(Object.keys(KIND_LABELS) as NotebookPageKind[]).map((k) => ({
+                        value: k,
+                        label: KIND_LABELS[k],
+                      }))}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -407,23 +475,23 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                   <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
                     Embedded Diagrams
                   </h3>
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      if (!e.target.value || selected.embeddedCanvasIds.includes(e.target.value)) return;
-                      commit(selected, {
-                        embeddedCanvasIds: [...selected.embeddedCanvasIds, e.target.value],
-                      });
-                    }}
-                    className="px-2 py-1 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B]"
-                  >
-                    <option value="">+ Embed canvas…</option>
-                    {canvases
-                      .filter((c) => !c.archived && !selected.embeddedCanvasIds.includes(c.id))
-                      .map((c) => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
-                      ))}
-                  </select>
+                  <div className="w-[196px]">
+                    <StudioSelect
+                      value=""
+                      placeholder="+ Embed canvas…"
+                      size="xs"
+                      ariaLabel="Embed design canvas"
+                      onChange={(val) => {
+                        if (!val || selected.embeddedCanvasIds.includes(val)) return;
+                        commit(selected, {
+                          embeddedCanvasIds: [...selected.embeddedCanvasIds, val],
+                        });
+                      }}
+                      options={canvases
+                        .filter((c) => !c.archived && !selected.embeddedCanvasIds.includes(c.id))
+                        .map((c) => ({ value: c.id, label: c.name, badge: c.folder }))}
+                    />
+                  </div>
                 </div>
 
                 {selected.embeddedCanvasIds.map((cid) => {
@@ -451,23 +519,23 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                   <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
                     Linked Architecture Entities
                   </h3>
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      if (!e.target.value || selected.linkedArchIds.includes(e.target.value)) return;
-                      commit(selected, {
-                        linkedArchIds: [...selected.linkedArchIds, e.target.value],
-                      });
-                    }}
-                    className="px-2 py-1 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B]"
-                  >
-                    <option value="">+ Link entity…</option>
-                    {archNodes
-                      .filter((a) => !a.archived && !selected.linkedArchIds.includes(a.id))
-                      .map((a) => (
-                        <option key={a.id} value={a.id}>{a.name} ({a.kind})</option>
-                      ))}
-                  </select>
+                  <div className="w-[196px]">
+                    <StudioSelect
+                      value=""
+                      placeholder="+ Link entity…"
+                      size="xs"
+                      ariaLabel="Link architecture entity"
+                      onChange={(val) => {
+                        if (!val || selected.linkedArchIds.includes(val)) return;
+                        commit(selected, {
+                          linkedArchIds: [...selected.linkedArchIds, val],
+                        });
+                      }}
+                      options={archNodes
+                        .filter((a) => !a.archived && !selected.linkedArchIds.includes(a.id))
+                        .map((a) => ({ value: a.id, label: a.name, badge: a.kind }))}
+                    />
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-3 text-xs">

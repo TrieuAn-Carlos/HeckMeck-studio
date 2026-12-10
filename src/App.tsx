@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { collection, doc, limit, onSnapshot, query } from 'firebase/firestore';
 import {
@@ -6,16 +6,52 @@ import {
   Boxes,
   Compass,
   FolderKanban,
+  GraduationCap,
+  Home,
   LogOut,
   Moon,
   PenTool,
+  Search,
   Settings,
   Sun,
+  Terminal,
+  WifiOff,
 } from 'lucide-react';
-import { auth, db, handleFirestoreError, OperationType, signOutUser, testConnection } from './lib/firebase';
+import {
+  auth,
+  db,
+  flushPendingWritesSafe,
+  handleFirestoreError,
+  OperationType,
+  safeSignOutAndCleanupCache,
+  testConnection,
+} from './lib/firebase';
 import { clearStudioCache } from './lib/studioCache';
+import {
+  broadcastAuthSync,
+  clearUserLocalSessionData,
+  getLastSignedInUid,
+  hasCompletedTutorial,
+  hasVisitedWorkspace,
+  loadUserResumeState,
+  markTutorialCompleted,
+  markWorkspaceVisited,
+  saveUserResumeState,
+  setLastSignedInUid,
+  subscribeAuthSync,
+  type UserResumeState,
+} from './lib/userSessionPrefs';
+import {
+  TUTORIAL_CANVAS_ID,
+  resetTutorialSandbox,
+  startTutorialSandbox,
+  stopTutorialSandbox,
+  subscribeTutorialSandbox,
+  type TutorialSandboxState,
+} from './lib/tutorialSandboxStore';
 import { fetchWorkspace, seedHeckmeckDraftStarter } from './lib/workspaceService';
 import {
+  AUTHORIZED_MCP_EMAIL,
   WORKSPACE_ID,
   type ArchitectureNode,
   type CanvasMeta,
@@ -26,6 +62,9 @@ import {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthGate } from './components/AuthGate';
 import { CanvasWorkspace } from './components/canvas/CanvasWorkspace';
+import { OverviewDashboard } from './components/OverviewDashboard';
+import { StudioFeedbackProvider, useStudioFeedback } from './components/ui/StudioFeedback';
+import { CommandPalette } from './components/ui/CommandPalette';
 
 const loadArchitectureRoom = () =>
   import('./components/architecture/ArchitectureRoom').then((m) => ({ default: m.ArchitectureRoom }));
@@ -37,6 +76,12 @@ const loadNotebookRoom = () =>
   import('./components/notebook/NotebookRoom').then((m) => ({ default: m.NotebookRoom }));
 const loadSettingsModal = () =>
   import('./components/WorkspaceSettingsModal').then((m) => ({ default: m.WorkspaceSettingsModal }));
+const loadGameTutorialOverlay = () =>
+  import('./components/tutorial/GameTutorialOverlay').then((m) => ({
+    default: m.GameTutorialOverlay,
+  }));
+const loadOwnerMcpPanel = () =>
+  import('./components/mcp/OwnerMcpPanel').then((m) => ({ default: m.OwnerMcpPanel }));
 
 function preloadRoomChunk(room: StudioRoom) {
   if (room === 'architecture') loadArchitectureRoom();
@@ -45,25 +90,32 @@ function preloadRoomChunk(room: StudioRoom) {
   else if (room === 'notebook') loadNotebookRoom();
 }
 
-// Code-split secondary rooms & settings modal so initial startup only loads the Design Canvas
+// Code-split secondary rooms, modals, in-app tutorial HUD, and owner-only MCP console
 const ArchitectureRoom = lazy(loadArchitectureRoom);
 const GameDesignRoom = lazy(loadGameDesignRoom);
 const WorkDivisionRoom = lazy(loadWorkDivisionRoom);
 const NotebookRoom = lazy(loadNotebookRoom);
 const WorkspaceSettingsModal = lazy(loadSettingsModal);
+const GameTutorialOverlay = lazy(loadGameTutorialOverlay);
+const OwnerMcpPanel = lazy(loadOwnerMcpPanel);
 
-const ROOMS: { id: StudioRoom; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'canvas', label: 'Design Canvas', icon: PenTool },
-  { id: 'architecture', label: 'Java Architecture', icon: Boxes },
-  { id: 'game-design', label: 'Game Design', icon: Compass },
-  { id: 'work', label: 'Work Division', icon: FolderKanban },
-  { id: 'notebook', label: 'Notebook', icon: BookOpen },
+const ROOMS: { id: StudioRoom; label: string; shortcut?: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'overview', label: 'Overview', shortcut: 'Alt+0', icon: Home },
+  { id: 'canvas', label: 'Design Canvas', shortcut: 'Alt+1', icon: PenTool },
+  { id: 'architecture', label: 'Java Architecture', shortcut: 'Alt+2', icon: Boxes },
+  { id: 'game-design', label: 'Game Design', shortcut: 'Alt+3', icon: Compass },
+  { id: 'work', label: 'Work Division', shortcut: 'Alt+4', icon: FolderKanban },
+  { id: 'notebook', label: 'Notebook', shortcut: 'Alt+5', icon: BookOpen },
 ];
 
 function RoomLoadingFallback() {
   return (
-    <div className="flex h-full w-full items-center justify-center bg-[#F6F6F4] dark:bg-[#0D0F12] text-xs text-[#5B6370] dark:text-[#8E98A8]">
-      Loading room…
+    <div className="studio-room-in flex h-full w-full flex-col gap-4 p-6 bg-[#F6F6F4] dark:bg-[#0D0F12]">
+      <div className="h-5 w-44 rounded-md bg-black/[0.06] dark:bg-white/[0.06] animate-pulse" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 flex-1 max-h-[340px]">
+        <div className="rounded-lg bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
+        <div className="rounded-lg bg-black/[0.04] dark:bg-white/[0.04] animate-pulse md:col-span-2" />
+      </div>
     </div>
   );
 }
@@ -82,15 +134,43 @@ function StudioApp() {
   const [canvases, setCanvases] = useState<CanvasMeta[]>([]);
   const [archNodes, setArchNodes] = useState<ArchitectureNode[]>([]);
 
-  // Strictly local per-user navigation & visual preferences
-  const [activeRoom, setActiveRoom] = useState<StudioRoom>('canvas');
+  // Strictly local per-user navigation & resume state
+  const [activeRoom, setActiveRoom] = useState<StudioRoom>('overview');
   const [activeCanvasId, setActiveCanvasId] = useState<string | null>(null);
   const [selectedArchId, setSelectedArchId] = useState<string | null>(null);
+  const [selectedGameDocId, setSelectedGameDocId] = useState<string | null>(null);
+  const [selectedWorkItemId, setSelectedWorkItemId] = useState<string | null>(null);
+  const [selectedNotebookId, setSelectedNotebookId] = useState<string | null>(null);
+  const [savedResume, setSavedResume] = useState<UserResumeState | null>(null);
+  const [practiceState, setPracticeState] = useState<TutorialSandboxState | null>(null);
+  const [tutorialDone, setTutorialDone] = useState(false);
+  const [mcpConsoleOpen, setMcpConsoleOpen] = useState(false);
+  const [unsyncedSignOutPrompt, setUnsyncedSignOutPrompt] = useState(false);
+
+  const { toast, setToastOffsetBottom } = useStudioFeedback();
+  const [commandOpen, setCommandOpen] = useState(false);
   const [canvasMenuOpen, setCanvasMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isDark, setIsDark] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true
   );
+  const initializedForUidRef = useRef<string | null>(null);
+  const prePracticeSnapshotRef = useRef<{
+    room: StudioRoom;
+    canvasId: string | null;
+    archId: string | null;
+    gameDocId: string | null;
+    workItemId: string | null;
+    notebookId: string | null;
+  } | null>(null);
+
+  const practiceMode = Boolean(practiceState?.active);
+
+  useEffect(() => {
+    return subscribeTutorialSandbox((next) => {
+      setPracticeState(next);
+    });
+  }, []);
 
   const toggleTheme = useCallback(() => {
     setIsDark((prev) => {
@@ -106,27 +186,98 @@ function StudioApp() {
     });
   }, []);
 
+  // Multi-tab auth sync: flush pending writes and clear memory caches cleanly on sibling sign-out
+  useEffect(() => {
+    return subscribeAuthSync((msg) => {
+      if (msg.type === 'sign-out' || msg.type === 'account-switch') {
+        flushPendingWritesSafe(2000).finally(() => {
+          clearStudioCache();
+        });
+      }
+    });
+  }, []);
+
+  // Raise floating toast stack above bottom-right Canvas viewport bar when on Design Canvas
+  useEffect(() => {
+    setToastOffsetBottom(activeRoom === 'canvas' ? 56 : 18);
+  }, [activeRoom, setToastOffsetBottom]);
+
+  // Global Cmd+K / Ctrl+K Quick-Jump Palette shortcut
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, []);
+
+  // Live browser online/offline recovery listener with calm reconnect sync toast
+  useEffect(() => {
+    const onOffline = () => {
+      setOffline(true);
+      toast({
+        message: 'You are offline',
+        description: 'Changes stay queued locally until connection returns.',
+        tone: 'warning',
+        durationMs: 4200,
+      });
+    };
+    const onOnline = () => {
+      setOffline(false);
+      flushPendingWritesSafe(3000).finally(() => {
+        toast({
+          message: 'Back online — workspace synced',
+          tone: 'success',
+          durationMs: 2800,
+        });
+      });
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [toast]);
+
   // Startup connection validation & Auth subscription
   useEffect(() => {
-    testConnection().then((res) => setOffline(res.offline));
+    testConnection().then((res) => setOffline(res.offline || (typeof navigator !== 'undefined' && !navigator.onLine)));
     const unsub = onAuthStateChanged(auth, (nextUser) => {
+      const prevUid = getLastSignedInUid();
+      if (nextUser?.uid && prevUid && prevUid !== nextUser.uid) {
+        // Account switch detected on same browser: isolate in-memory caches immediately
+        clearStudioCache();
+        broadcastAuthSync({ type: 'account-switch', nextUid: nextUser.uid, ts: Date.now() });
+      }
+      if (nextUser?.uid) {
+        setLastSignedInUid(nextUser.uid);
+      }
       setUser(nextUser);
       setAuthReady(true);
     });
     return unsub;
   }, []);
 
-  // Check workspace existence & membership on sign-in
+  // Check workspace existence & membership on sign-in (with UID-verified cache isolation)
   useEffect(() => {
     if (!authReady) return;
     if (!user) {
       setWorkspace(null);
+      setMembers([]);
+      setCanvases([]);
+      setArchNodes([]);
+      setMcpConsoleOpen(false);
+      initializedForUidRef.current = null;
       setWorkspaceChecked(true);
       return;
     }
     let alive = true;
     setWorkspaceChecked(false);
-    fetchWorkspace()
+    fetchWorkspace({ uid: user.uid, email: user.email })
       .then((ws) => {
         if (!alive) return;
         setWorkspace(ws);
@@ -139,12 +290,80 @@ function StudioApp() {
     return () => {
       alive = false;
     };
-  }, [authReady, user?.uid, accessEpoch]);
+  }, [authReady, user?.uid, user?.email, accessEpoch]);
 
   const isMember = useMemo(
     () => Boolean(user && workspace && workspace.memberUids.includes(user.uid)),
     [user, workspace]
   );
+
+  // Strict single-account owner check (UI gate only — real security is enforced on server + Firestore rules)
+  const isMcpOwner = useMemo(
+    () =>
+      Boolean(
+        user &&
+          workspace &&
+          user.emailVerified &&
+          (user.email || '').trim().toLowerCase() === AUTHORIZED_MCP_EMAIL &&
+          workspace.ownerUid === user.uid
+      ),
+    [user, workspace]
+  );
+
+  // Restore exact last active workspace room & document for returning users; show Overview on first visit
+  useEffect(() => {
+    if (!user || !isMember) return;
+    if (initializedForUidRef.current === user.uid) return;
+    initializedForUidRef.current = user.uid;
+
+    const visited = hasVisitedWorkspace(user.uid);
+    const prevResume = loadUserResumeState(user.uid);
+    setSavedResume(prevResume);
+    setTutorialDone(hasCompletedTutorial(user.uid));
+
+    if (!visited) {
+      markWorkspaceVisited(user.uid);
+      setActiveRoom('overview');
+    } else if (prevResume) {
+      setActiveRoom(prevResume.room);
+      if (prevResume.canvasId) setActiveCanvasId(prevResume.canvasId);
+      if (prevResume.archId) setSelectedArchId(prevResume.archId);
+      if (prevResume.gameDocId) setSelectedGameDocId(prevResume.gameDocId);
+      if (prevResume.workItemId) setSelectedWorkItemId(prevResume.workItemId);
+      if (prevResume.notebookPageId) setSelectedNotebookId(prevResume.notebookPageId);
+    } else {
+      setActiveRoom('canvas');
+    }
+  }, [user, isMember]);
+
+  // Continuously persist per-user resume pointer so returning users resume right where they left off
+  // (Never overwrite real resume state while inside client-only Practice Mode!)
+  useEffect(() => {
+    if (!user || !isMember || practiceMode || initializedForUidRef.current !== user.uid) return;
+    const nextState: UserResumeState = {
+      room: activeRoom,
+      canvasId: activeCanvasId,
+      archId: selectedArchId,
+      gameDocId: selectedGameDocId,
+      workItemId: selectedWorkItemId,
+      notebookPageId: selectedNotebookId,
+      updatedAt: Date.now(),
+    };
+    saveUserResumeState(user.uid, nextState);
+    if (activeRoom !== 'overview') {
+      setSavedResume(nextState);
+    }
+  }, [
+    user,
+    isMember,
+    practiceMode,
+    activeRoom,
+    activeCanvasId,
+    selectedArchId,
+    selectedGameDocId,
+    selectedWorkItemId,
+    selectedNotebookId,
+  ]);
 
   // Attach ONLY the 4 essential core Firestore listeners (secondary rooms subscribe lazily when opened)
   useEffect(() => {
@@ -184,7 +403,7 @@ function StudioApp() {
     };
   }, [authReady, user?.uid, isMember]);
 
-  // Silently warm lazy room JS bundles during browser idle time so switching rooms is instant
+  // Silently warm lazy room JS bundles during browser idle time (NEVER preloads MCP bundle for teammates)
   useEffect(() => {
     if (!isMember) return;
     const warm = () => {
@@ -201,12 +420,13 @@ function StudioApp() {
     return () => globalThis.clearTimeout(timer);
   }, [isMember]);
 
-  // Quick keyboard room switching Alt+1..5
+  // Quick keyboard room switching Alt+0..5
   useEffect(() => {
     if (!isMember) return;
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey) return;
       const map: Record<string, StudioRoom> = {
+        '0': practiceMode ? 'canvas' : 'overview',
         '1': 'canvas',
         '2': 'architecture',
         '3': 'game-design',
@@ -221,7 +441,7 @@ function StudioApp() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isMember]);
+  }, [isMember, practiceMode]);
 
   const handleOpenCanvas = useCallback((canvasId: string) => {
     setActiveCanvasId(canvasId);
@@ -235,9 +455,133 @@ function StudioApp() {
     setCanvasMenuOpen(false);
   }, []);
 
+  const handleOpenWorkItem = useCallback((itemId: string) => {
+    setSelectedWorkItemId(itemId);
+    setActiveRoom('work');
+    setCanvasMenuOpen(false);
+  }, []);
+
+  const handleOpenGameDoc = useCallback((docId: string) => {
+    setSelectedGameDocId(docId);
+    setActiveRoom('game-design');
+    setCanvasMenuOpen(false);
+  }, []);
+
+  const handleOpenNotebookPage = useCallback((pageId: string) => {
+    setSelectedNotebookId(pageId);
+    setActiveRoom('notebook');
+    setCanvasMenuOpen(false);
+  }, []);
+
+  const handleResumeLast = useCallback(() => {
+    if (!savedResume || savedResume.room === 'overview') {
+      setActiveRoom('canvas');
+      return;
+    }
+    setActiveRoom(savedResume.room);
+    if (savedResume.canvasId) setActiveCanvasId(savedResume.canvasId);
+    if (savedResume.archId) setSelectedArchId(savedResume.archId);
+    if (savedResume.gameDocId) setSelectedGameDocId(savedResume.gameDocId);
+    if (savedResume.workItemId) setSelectedWorkItemId(savedResume.workItemId);
+    if (savedResume.notebookPageId) setSelectedNotebookId(savedResume.notebookPageId);
+  }, [savedResume]);
+
   const handleToggleCanvasMenu = useCallback(() => {
     setCanvasMenuOpen((v) => !v);
   }, []);
+
+  const handleStartPractice = useCallback(() => {
+    if (!user) return;
+    if (!practiceMode) {
+      prePracticeSnapshotRef.current = {
+        room: activeRoom,
+        canvasId: activeCanvasId,
+        archId: selectedArchId,
+        gameDocId: selectedGameDocId,
+        workItemId: selectedWorkItemId,
+        notebookId: selectedNotebookId,
+      };
+    }
+    const selfMember = members.find((m) => m.uid === user.uid);
+    const displayName = selfMember?.displayName || user.displayName || 'Bạn';
+    startTutorialSandbox(user.uid, displayName);
+    setCanvasMenuOpen(false);
+    setMcpConsoleOpen(false);
+    setSettingsOpen(false);
+    setActiveCanvasId(TUTORIAL_CANVAS_ID);
+    setSelectedArchId(null);
+    setSelectedGameDocId(null);
+    setSelectedWorkItemId(null);
+    setSelectedNotebookId(null);
+    setActiveRoom('canvas');
+  }, [
+    user,
+    practiceMode,
+    activeRoom,
+    activeCanvasId,
+    selectedArchId,
+    selectedGameDocId,
+    selectedWorkItemId,
+    selectedNotebookId,
+    members,
+  ]);
+
+  const handleResetPractice = useCallback(() => {
+    if (!user) return;
+    const selfMember = members.find((m) => m.uid === user.uid);
+    resetTutorialSandbox(user.uid, selfMember?.displayName || user.displayName || 'Bạn');
+    setActiveCanvasId(TUTORIAL_CANVAS_ID);
+    setSelectedArchId(null);
+    setSelectedGameDocId(null);
+    setSelectedWorkItemId(null);
+    setSelectedNotebookId(null);
+    setActiveRoom('canvas');
+  }, [user, members]);
+
+  const handleExitPractice = useCallback(
+    (markComplete = false) => {
+      stopTutorialSandbox();
+      setCanvasMenuOpen(false);
+      if (markComplete && user) {
+        markTutorialCompleted(user.uid);
+        setTutorialDone(true);
+      }
+      const prev = prePracticeSnapshotRef.current;
+      prePracticeSnapshotRef.current = null;
+      if (prev) {
+        setActiveRoom(prev.room);
+        setActiveCanvasId(prev.canvasId);
+        setSelectedArchId(prev.archId);
+        setSelectedGameDocId(prev.gameDocId);
+        setSelectedWorkItemId(prev.workItemId);
+        setSelectedNotebookId(prev.notebookId);
+      } else {
+        setActiveRoom('overview');
+        setActiveCanvasId(null);
+      }
+    },
+    [user]
+  );
+
+  const handleSafeSignOut = useCallback(
+    async (force = false) => {
+      stopTutorialSandbox();
+      setUnsyncedSignOutPrompt(false);
+      const uid = user?.uid;
+      const result = await safeSignOutAndCleanupCache({
+        force,
+        beforeSignOut: () => {
+          clearStudioCache();
+          clearUserLocalSessionData(uid);
+          broadcastAuthSync({ type: 'sign-out', uid, ts: Date.now() });
+        },
+      });
+      if (!result.signedOut && result.hadUnsyncedWrites) {
+        setUnsyncedSignOutPrompt(true);
+      }
+    },
+    [user?.uid]
+  );
 
   if (!authReady || !user || !isMember || !workspace) {
     return (
@@ -255,23 +599,42 @@ function StudioApp() {
   const handleSeedStarter = async () => {
     const firstCanvasId = await seedHeckmeckDraftStarter(user.uid);
     setActiveCanvasId(firstCanvasId);
+    setActiveRoom('canvas');
   };
 
   const isEmptyFreshWorkspace =
+    !practiceMode &&
     !workspace.seededStarter &&
     canvases.filter((c) => !c.archived).length === 0 &&
     archNodes.filter((a) => !a.archived).length === 0;
 
+  const effectiveMembers = practiceState ? practiceState.members : members;
+  const effectiveCanvases = practiceState ? practiceState.canvases : canvases;
+  const effectiveArchNodes = practiceState ? practiceState.archNodes : archNodes;
+  const visibleRooms = practiceMode ? ROOMS.filter((r) => r.id !== 'overview') : ROOMS;
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#F6F6F4] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4]">
-      {/* Compact 48px Studio Rail ONLY on non-canvas rooms so Canvas gets 95-100% of screen space */}
+    <div
+      className={`flex h-screen w-screen overflow-hidden bg-[#F6F6F4] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4] ${
+        practiceMode ? 'pt-9' : ''
+      }`}
+    >
+      {/* Compact 48px Studio Rail ONLY on non-canvas rooms so Canvas keeps 95-100% of screen space */}
       {activeRoom !== 'canvas' && (
         <nav
           aria-label="Studio navigation"
           className="w-12 shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col items-center py-2.5 justify-between z-20"
         >
           <div className="flex flex-col items-center gap-1">
-            {ROOMS.map((room) => {
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              title="Quick Jump & Commands (⌘K / Ctrl+K)"
+              className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer mb-1"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+            {visibleRooms.map((room) => {
               const Icon = room.icon;
               const active = activeRoom === room.id;
               return (
@@ -281,8 +644,8 @@ function StudioApp() {
                   onMouseEnter={() => preloadRoomChunk(room.id)}
                   onFocus={() => preloadRoomChunk(room.id)}
                   onClick={() => setActiveRoom(room.id)}
-                  title={room.label}
-                  className={`w-9 h-9 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                  title={room.shortcut ? `${room.label} (${room.shortcut})` : room.label}
+                  className={`studio-press w-9 h-9 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
                     active
                       ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
                       : 'text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
@@ -295,98 +658,195 @@ function StudioApp() {
           </div>
 
           <div className="flex flex-col items-center gap-1">
+            {!practiceMode && (
+              <button
+                type="button"
+                onMouseEnter={() => loadGameTutorialOverlay()}
+                onClick={handleStartPractice}
+                title="Hướng dẫn thực hành trực tiếp (Tiếng Việt)"
+                className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+              >
+                <GraduationCap className="w-4 h-4" />
+              </button>
+            )}
+
+            {/* Owner-Only MCP Entry — NEVER rendered for other accounts or inside Practice Mode */}
+            {!practiceMode && isMcpOwner && (
+              <button
+                type="button"
+                onMouseEnter={() => loadOwnerMcpPanel()}
+                onClick={() => setMcpConsoleOpen(true)}
+                title="Owner MCP Console"
+                className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-blue-600 dark:text-blue-400 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+              >
+                <Terminal className="w-4 h-4" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={toggleTheme}
               title={isDark ? 'Switch to light architectural paper' : 'Switch to dark drafting studio'}
-              className="w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+              className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
             >
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-            <button
-              type="button"
-              onMouseEnter={() => loadSettingsModal()}
-              onClick={() => setSettingsOpen(true)}
-              title="Workspace access, backup & trash"
-              className="w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                clearStudioCache();
-                signOutUser();
-              }}
-              title="Sign out"
-              className="w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:text-red-500 cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+            {!practiceMode && (
+              <button
+                type="button"
+                onMouseEnter={() => loadSettingsModal()}
+                onClick={() => setSettingsOpen(true)}
+                title="Workspace access, backup & trash"
+                className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            )}
+            {!practiceMode && (
+              <button
+                type="button"
+                onClick={() => handleSafeSignOut(false)}
+                title="Sign out"
+                className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:text-red-500 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </nav>
       )}
 
       {/* Primary Room Viewport */}
       <div className="relative flex-1 min-w-0 h-full overflow-hidden">
+        {/* Quiet Offline Connectivity Pill */}
+        {offline && !practiceMode && (
+          <div className="studio-popover-in fixed top-3 left-1/2 -translate-x-1/2 z-[60] inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-amber-500/35 bg-amber-50/95 dark:bg-[#231D12]/95 text-amber-800 dark:text-amber-300 backdrop-blur-md text-[11.5px] font-medium shadow-sm">
+            <WifiOff className="w-3.5 h-3.5" />
+            Offline — changes queued locally
+          </div>
+        )}
+
+        {activeRoom === 'overview' && !practiceMode && (
+          <div key="room-overview" className="studio-room-in h-full w-full">
+            <OverviewDashboard
+              uid={user.uid}
+              workspace={workspace}
+              members={members}
+              canvases={canvases}
+              archNodes={archNodes}
+              resumeState={savedResume}
+              tutorialDone={tutorialDone}
+              isMcpOwner={isMcpOwner}
+              onResumeLast={handleResumeLast}
+              onOpenRoom={setActiveRoom}
+              onOpenCanvas={handleOpenCanvas}
+              onOpenArchEntity={handleOpenArchEntity}
+              onOpenWorkItem={handleOpenWorkItem}
+              onStartTutorial={handleStartPractice}
+              onOpenMcpConsole={isMcpOwner ? () => setMcpConsoleOpen(true) : undefined}
+            />
+          </div>
+        )}
+
         {activeRoom === 'canvas' && (
           <CanvasWorkspace
             uid={user.uid}
-            canvases={canvases}
+            canvases={effectiveCanvases}
             activeCanvasId={activeCanvasId}
             onSelectCanvas={setActiveCanvasId}
-            archNodes={archNodes}
+            archNodes={effectiveArchNodes}
             isDark={isDark}
             onOpenArchEntity={handleOpenArchEntity}
             onToggleStudioNav={handleToggleCanvasMenu}
+            practiceMode={practiceMode}
           />
         )}
 
-        {activeRoom !== 'canvas' && (
+        {activeRoom !== 'canvas' && activeRoom !== 'overview' && (
           <Suspense fallback={<RoomLoadingFallback />}>
-            {activeRoom === 'architecture' && (
-              <ArchitectureRoom
-                uid={user.uid}
-                nodes={archNodes}
-                canvases={canvases}
-                members={members}
-                selectedNodeId={selectedArchId}
-                onSelectNode={setSelectedArchId}
-                onOpenCanvas={handleOpenCanvas}
-              />
-            )}
+            <div key={`room-${activeRoom}`} className="studio-room-in h-full w-full">
+              {activeRoom === 'architecture' && (
+                <ArchitectureRoom
+                  uid={user.uid}
+                  nodes={effectiveArchNodes}
+                  canvases={effectiveCanvases}
+                  members={effectiveMembers}
+                  selectedNodeId={selectedArchId}
+                  onSelectNode={setSelectedArchId}
+                  onOpenCanvas={handleOpenCanvas}
+                  practiceMode={practiceMode}
+                />
+              )}
 
-            {activeRoom === 'game-design' && (
-              <GameDesignRoom
-                uid={user.uid}
-                canvases={canvases}
-                archNodes={archNodes}
-                onOpenCanvas={handleOpenCanvas}
-                onOpenArchEntity={handleOpenArchEntity}
-              />
-            )}
+              {activeRoom === 'game-design' && (
+                <GameDesignRoom
+                  uid={user.uid}
+                  canvases={effectiveCanvases}
+                  archNodes={effectiveArchNodes}
+                  onOpenCanvas={handleOpenCanvas}
+                  onOpenArchEntity={handleOpenArchEntity}
+                  initialSelectedId={selectedGameDocId}
+                  onSelectedIdChange={setSelectedGameDocId}
+                  practiceMode={practiceMode}
+                />
+              )}
 
-            {activeRoom === 'work' && (
-              <WorkDivisionRoom
-                uid={user.uid}
-                members={members}
-                archNodes={archNodes}
-                canvases={canvases}
-                onOpenArchEntity={handleOpenArchEntity}
-                onOpenCanvas={handleOpenCanvas}
-              />
-            )}
+              {activeRoom === 'work' && (
+                <WorkDivisionRoom
+                  uid={user.uid}
+                  members={effectiveMembers}
+                  archNodes={effectiveArchNodes}
+                  canvases={effectiveCanvases}
+                  onOpenArchEntity={handleOpenArchEntity}
+                  onOpenCanvas={handleOpenCanvas}
+                  initialSelectedId={selectedWorkItemId}
+                  onSelectedIdChange={setSelectedWorkItemId}
+                  practiceMode={practiceMode}
+                />
+              )}
 
-            {activeRoom === 'notebook' && (
-              <NotebookRoom
-                uid={user.uid}
-                canvases={canvases}
-                archNodes={archNodes}
-                onOpenCanvas={handleOpenCanvas}
-                onOpenArchEntity={handleOpenArchEntity}
-              />
-            )}
+              {activeRoom === 'notebook' && (
+                <NotebookRoom
+                  uid={user.uid}
+                  canvases={effectiveCanvases}
+                  archNodes={effectiveArchNodes}
+                  onOpenCanvas={handleOpenCanvas}
+                  onOpenArchEntity={handleOpenArchEntity}
+                  initialSelectedId={selectedNotebookId}
+                  onSelectedIdChange={setSelectedNotebookId}
+                  practiceMode={practiceMode}
+                />
+              )}
+            </div>
           </Suspense>
+        )}
+
+        {/* Unsynchronized Offline Writes Guard on Sign-Out (Never silently discards changes) */}
+        {unsyncedSignOutPrompt && (
+          <div className="fixed bottom-4 right-4 z-50 max-w-sm rounded-lg border border-amber-500/50 bg-white dark:bg-[#13161B] p-4 shadow-xl text-xs space-y-2.5">
+            <p className="font-semibold text-amber-700 dark:text-amber-300">
+              Pending local edits have not finished syncing
+            </p>
+            <p className="text-[#5B6370] dark:text-[#8E98A8]">
+              Signing out right now could discard unsynchronized offline changes. Reconnect to finish syncing, or force sign-out anyway.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setUnsyncedSignOutPrompt(false)}
+                className="rounded border border-[#D4D7D0] dark:border-[#2A303B] px-2.5 py-1 cursor-pointer"
+              >
+                Stay Signed In
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSafeSignOut(true)}
+                className="rounded bg-red-600 px-2.5 py-1 text-white font-medium hover:bg-red-500 cursor-pointer"
+              >
+                Force Sign Out
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Explicit one-time draft starter bar shown ONLY when workspace is completely empty */}
@@ -412,12 +872,30 @@ function StudioApp() {
               className="fixed inset-0 z-30"
               onClick={() => setCanvasMenuOpen(false)}
             />
-            <div className="fixed top-14 left-3 z-40 w-56 py-1.5 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] shadow-lg text-xs">
+            <div
+              className={`studio-popover-in fixed ${
+                practiceMode ? 'top-[92px]' : 'top-14'
+              } left-3 z-40 w-64 py-1.5 rounded-[12px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#151922]/96 backdrop-blur-xl shadow-[0_16px_42px_rgba(0,0,0,0.28)] text-xs`}
+            >
               <div className="px-3 py-1.5 text-[11px] font-medium text-[#5B6370] dark:text-[#8E98A8]">
-                {workspace.title} · {members.length}/3 members
+                {practiceMode ? 'Chế độ Thực hành (Bản test)' : `${workspace.title} · ${members.length}/3 members`}
               </div>
-              <div className="my-1 border-t border-[#DFE1DC] dark:border-[#252A34]" />
-              {ROOMS.map((room, idx) => {
+              <button
+                type="button"
+                onClick={() => {
+                  setCanvasMenuOpen(false);
+                  setCommandOpen(true);
+                }}
+                className="w-full flex items-center justify-between px-3 py-2 text-[#14171C] dark:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Search className="w-3.5 h-3.5 text-blue-500" />
+                  Quick Jump…
+                </span>
+                <kbd className="font-mono text-[10px] text-[#7C8594]">⌘K</kbd>
+              </button>
+              <div className="my-1 border-t border-black/8 dark:border-white/8" />
+              {visibleRooms.map((room) => {
                 const Icon = room.icon;
                 return (
                   <button
@@ -436,13 +914,43 @@ function StudioApp() {
                       <Icon className="w-3.5 h-3.5" />
                       {room.label}
                     </span>
-                    <span className="font-mono text-[10px] text-[#5B6370] dark:text-[#8E98A8]">
-                      Alt+{idx + 1}
-                    </span>
+                    {room.shortcut && (
+                      <span className="font-mono text-[10px] text-[#5B6370] dark:text-[#8E98A8]">
+                        {room.shortcut}
+                      </span>
+                    )}
                   </button>
                 );
               })}
               <div className="my-1 border-t border-[#DFE1DC] dark:border-[#252A34]" />
+              {!practiceMode && (
+                <button
+                  type="button"
+                  onMouseEnter={() => loadGameTutorialOverlay()}
+                  onClick={handleStartPractice}
+                  className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                >
+                  <GraduationCap className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  Hướng dẫn thực hành (VI)
+                </button>
+              )}
+
+              {/* Owner-Only MCP Entry — NEVER rendered for teammates or in Practice Mode */}
+              {!practiceMode && isMcpOwner && (
+                <button
+                  type="button"
+                  onMouseEnter={() => loadOwnerMcpPanel()}
+                  onClick={() => {
+                    setMcpConsoleOpen(true);
+                    setCanvasMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-blue-600 dark:text-blue-400 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                >
+                  <Terminal className="w-3.5 h-3.5" />
+                  Owner MCP Console
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -454,36 +962,70 @@ function StudioApp() {
                 {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 {isDark ? 'Light Architectural Paper' : 'Dark Drafting Studio'}
               </button>
-              <button
-                type="button"
-                onMouseEnter={() => loadSettingsModal()}
-                onClick={() => {
-                  setSettingsOpen(true);
-                  setCanvasMenuOpen(false);
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
-              >
-                <Settings className="w-3.5 h-3.5" />
-                Workspace, Invites & Backup
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  clearStudioCache();
-                  signOutUser();
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-red-600 dark:text-red-400 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Sign Out
-              </button>
+              {!practiceMode && (
+                <>
+                  <button
+                    type="button"
+                    onMouseEnter={() => loadSettingsModal()}
+                    onClick={() => {
+                      setSettingsOpen(true);
+                      setCanvasMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                    Workspace, Invites &amp; Backup
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSafeSignOut(false)}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-red-600 dark:text-red-400 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out
+                  </button>
+                </>
+              )}
             </div>
           </>
         )}
       </div>
 
+      {/* Live In-App Game-Style Spotlight Vietnamese Tutorial HUD (Zero Firestore writes) */}
+      {practiceState && (
+        <Suspense fallback={null}>
+          <GameTutorialOverlay
+            sandbox={practiceState}
+            activeRoom={activeRoom}
+            onNavigateRoom={(room) => {
+              setCanvasMenuOpen(false);
+              setActiveRoom(room);
+            }}
+            onSelectArchNode={(archId) => setSelectedArchId(archId)}
+            onOpenTutorialCanvas={() => {
+              setActiveCanvasId(TUTORIAL_CANVAS_ID);
+              setActiveRoom('canvas');
+            }}
+            onResetSandbox={handleResetPractice}
+            onExit={() => handleExitPractice(false)}
+            onComplete={() => handleExitPractice(true)}
+          />
+        </Suspense>
+      )}
+
+      {/* Owner-Only Private MCP Console (Lazy-loaded & rendered ONLY for trieuan0505@gmail.com + ownerUid) */}
+      {!practiceMode && isMcpOwner && mcpConsoleOpen && (
+        <Suspense fallback={null}>
+          <OwnerMcpPanel
+            open={mcpConsoleOpen}
+            user={user}
+            onClose={() => setMcpConsoleOpen(false)}
+          />
+        </Suspense>
+      )}
+
       {/* On-Demand Code-Split Workspace Settings, Invites, Trash & Full Backup Modal */}
-      {settingsOpen && (
+      {!practiceMode && settingsOpen && (
         <Suspense fallback={null}>
           <WorkspaceSettingsModal
             open={settingsOpen}
@@ -497,6 +1039,27 @@ function StudioApp() {
           />
         </Suspense>
       )}
+      {/* Global Cmd+K / Ctrl+K Spotlight Command Palette (0 extra Firestore reads) */}
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        canvases={effectiveCanvases}
+        archNodes={effectiveArchNodes}
+        practiceState={practiceState}
+        isDark={isDark}
+        isMcpOwner={isMcpOwner}
+        practiceMode={practiceMode}
+        onOpenRoom={(room) => setActiveRoom(room)}
+        onOpenCanvas={handleOpenCanvas}
+        onOpenArchEntity={handleOpenArchEntity}
+        onOpenWorkItem={handleOpenWorkItem}
+        onOpenGameDoc={handleOpenGameDoc}
+        onOpenNotebookPage={handleOpenNotebookPage}
+        onToggleTheme={toggleTheme}
+        onStartTutorial={handleStartPractice}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenMcpConsole={isMcpOwner ? () => setMcpConsoleOpen(true) : undefined}
+      />
     </div>
   );
 }
@@ -504,7 +1067,9 @@ function StudioApp() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <StudioApp />
+      <StudioFeedbackProvider>
+        <StudioApp />
+      </StudioFeedbackProvider>
     </ErrorBoundary>
   );
 }

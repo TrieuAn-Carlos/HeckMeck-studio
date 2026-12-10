@@ -11,11 +11,37 @@ export interface Point {
   y: number;
 }
 
+export interface RectBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type CardSide = Exclude<AnchorSide, 'auto'>;
+
 export interface SnapGuide {
   orientation: 'v' | 'h';
   pos: number;
   from: number;
   to: number;
+}
+
+export interface EdgeRouteOptions {
+  parallelIndex?: number;
+  parallelCount?: number;
+  obstacles?: Array<RectBox & { id?: string; kind?: string }>;
+}
+
+export interface ParallelEdgeSlot {
+  index: number;
+  count: number;
+}
+
+export interface MagneticTargetResult {
+  element: CanvasElement;
+  side: CardSide;
+  snapPoint: Point;
 }
 
 export function resolveElementDisplayWithNode(
@@ -72,42 +98,433 @@ export function resolveElementDisplay(
   return resolveElementDisplayWithNode(el, linked);
 }
 
-export function getAnchorPoint(
-  el: Pick<CanvasElement, 'x' | 'y' | 'width' | 'height'>,
-  side: Exclude<AnchorSide, 'auto'>
-): Point {
+/**
+ * Computes deterministic parallel-edge lane indices so multiple edges between
+ * the same two UML nodes separate cleanly instead of overlapping.
+ */
+export function computeParallelEdgeMap(edges: CanvasEdge[]): Map<string, ParallelEdgeSlot> {
+  const groups = new Map<string, CanvasEdge[]>();
+  for (const edge of edges) {
+    const key =
+      edge.sourceId < edge.targetId
+        ? `${edge.sourceId}::${edge.targetId}`
+        : `${edge.targetId}::${edge.sourceId}`;
+    const list = groups.get(key);
+    if (list) list.push(edge);
+    else groups.set(key, [edge]);
+  }
+  const map = new Map<string, ParallelEdgeSlot>();
+  groups.forEach((list) => {
+    list.sort((a, b) => a.id.localeCompare(b.id));
+    list.forEach((edge, idx) => {
+      map.set(edge.id, { index: idx, count: list.length });
+    });
+  });
+  return map;
+}
+
+export function getAnchorPoint(el: RectBox, side: CardSide, laneOffset = 0): Point {
+  const clamp = (val: number, min: number, max: number) =>
+    min <= max ? Math.max(min, Math.min(max, val)) : (min + max) / 2;
+  const edgePad = 14;
   switch (side) {
     case 'top':
-      return { x: el.x + el.width / 2, y: el.y };
+      return {
+        x: clamp(el.x + el.width / 2 + laneOffset, el.x + edgePad, el.x + el.width - edgePad),
+        y: el.y,
+      };
     case 'right':
-      return { x: el.x + el.width, y: el.y + el.height / 2 };
+      return {
+        x: el.x + el.width,
+        y: clamp(el.y + el.height / 2 + laneOffset, el.y + edgePad, el.y + el.height - edgePad),
+      };
     case 'bottom':
-      return { x: el.x + el.width / 2, y: el.y + el.height };
+      return {
+        x: clamp(el.x + el.width / 2 + laneOffset, el.x + edgePad, el.x + el.width - edgePad),
+        y: el.y + el.height,
+      };
     case 'left':
-      return { x: el.x, y: el.y + el.height / 2 };
+      return {
+        x: el.x,
+        y: clamp(el.y + el.height / 2 + laneOffset, el.y + edgePad, el.y + el.height - edgePad),
+      };
   }
 }
 
+/**
+ * StarUML-style optimal face selection considering actual box gaps & aspect ratios,
+ * not just raw center-to-center delta.
+ */
 export function chooseAutoSides(
-  src: Pick<CanvasElement, 'x' | 'y' | 'width' | 'height'>,
-  tgt: Pick<CanvasElement, 'x' | 'y' | 'width' | 'height'>
-): { srcSide: Exclude<AnchorSide, 'auto'>; tgtSide: Exclude<AnchorSide, 'auto'> } {
+  src: RectBox,
+  tgt: RectBox
+): { srcSide: CardSide; tgtSide: CardSide } {
   const sx = src.x + src.width / 2;
   const sy = src.y + src.height / 2;
   const tx = tgt.x + tgt.width / 2;
   const ty = tgt.y + tgt.height / 2;
   const dx = tx - sx;
   const dy = ty - sy;
-  if (Math.abs(dx) >= Math.abs(dy)) {
+
+  const rightGap = tgt.x - (src.x + src.width);
+  const leftGap = src.x - (tgt.x + tgt.width);
+  const bottomGap = tgt.y - (src.y + src.height);
+  const topGap = src.y - (tgt.y + tgt.height);
+
+  const horizSeparated = rightGap > 8 || leftGap > 8;
+  const vertSeparated = bottomGap > 8 || topGap > 8;
+
+  // Strictly separated along one axis (overlapping on the other)
+  if (horizSeparated && !vertSeparated) {
+    return dx >= 0 ? { srcSide: 'right', tgtSide: 'left' } : { srcSide: 'left', tgtSide: 'right' };
+  }
+  if (vertSeparated && !horizSeparated) {
+    return dy >= 0 ? { srcSide: 'bottom', tgtSide: 'top' } : { srcSide: 'top', tgtSide: 'bottom' };
+  }
+
+  // Diagonally separated or overlapping: compare aspect-normalized ratios
+  const normX = Math.abs(dx) / Math.max(40, (src.width + tgt.width) / 2);
+  const normY = Math.abs(dy) / Math.max(40, (src.height + tgt.height) / 2);
+
+  if (normX >= normY) {
     return dx >= 0 ? { srcSide: 'right', tgtSide: 'left' } : { srcSide: 'left', tgtSide: 'right' };
   }
   return dy >= 0 ? { srcSide: 'bottom', tgtSide: 'top' } : { srcSide: 'top', tgtSide: 'bottom' };
 }
 
+/**
+ * Picks the edge of a box that best faces an external cursor point.
+ */
+export function chooseSideFacingPoint(box: RectBox, pt: Point): CardSide {
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const dx = pt.x - cx;
+  const dy = pt.y - cy;
+  const normX = Math.abs(dx) / Math.max(24, box.width / 2);
+  const normY = Math.abs(dy) / Math.max(24, box.height / 2);
+  if (normX >= normY) {
+    return dx >= 0 ? 'right' : 'left';
+  }
+  return dy >= 0 ? 'bottom' : 'top';
+}
+
+/**
+ * Finds the best magnetic target element under or near the cursor for StarUML-style
+ * full-body connector dropping. Prioritizes non-container nodes over frames/layers.
+ */
+export function findMagneticConnectTarget(
+  cursor: Point,
+  elements: CanvasElement[],
+  excludeId: string,
+  magneticPad = 14
+): MagneticTargetResult | null {
+  const eligible = elements
+    .filter((el) => el.id !== excludeId && el.kind !== 'path')
+    .sort((a, b) => b.zIndex - a.zIndex);
+
+  const nonContainers = eligible.filter((el) => el.kind !== 'frame' && el.kind !== 'arch-layer');
+  const containers = eligible.filter((el) => el.kind === 'frame' || el.kind === 'arch-layer');
+
+  const distToRect = (r: RectBox, p: Point) => {
+    const dx = Math.max(r.x - p.x, 0, p.x - (r.x + r.width));
+    const dy = Math.max(r.y - p.y, 0, p.y - (r.y + r.height));
+    return Math.hypot(dx, dy);
+  };
+
+  // 1. Direct inside-body hit on non-container (topmost zIndex wins)
+  for (const el of nonContainers) {
+    if (
+      cursor.x >= el.x - 4 &&
+      cursor.x <= el.x + el.width + 4 &&
+      cursor.y >= el.y - 4 &&
+      cursor.y <= el.y + el.height + 4
+    ) {
+      const side = chooseSideFacingPoint(el, cursor);
+      return { element: el, side, snapPoint: getAnchorPoint(el, side) };
+    }
+  }
+
+  // 2. Magnetic halo hit around non-container (closest distance within magneticPad)
+  let best: { el: CanvasElement; dist: number } | null = null;
+  for (const el of nonContainers) {
+    const d = distToRect(el, cursor);
+    if (d <= magneticPad && (!best || d < best.dist)) {
+      best = { el, dist: d };
+    }
+  }
+  if (best) {
+    const side = chooseSideFacingPoint(best.el, cursor);
+    return { element: best.el, side, snapPoint: getAnchorPoint(best.el, side) };
+  }
+
+  // 3. Fallback: direct hit on container border/header (within 18px of edges)
+  for (const el of containers) {
+    const insideOuter =
+      cursor.x >= el.x - 6 &&
+      cursor.x <= el.x + el.width + 6 &&
+      cursor.y >= el.y - 6 &&
+      cursor.y <= el.y + el.height + 6;
+    const insideInner =
+      cursor.x > el.x + 20 &&
+      cursor.x < el.x + el.width - 20 &&
+      cursor.y > el.y + 32 &&
+      cursor.y < el.y + el.height - 20;
+    if (insideOuter && !insideInner) {
+      const side = chooseSideFacingPoint(el, cursor);
+      return { element: el, side, snapPoint: getAnchorPoint(el, side) };
+    }
+  }
+
+  return null;
+}
+
+function nudgePoint(p: Point, side: CardSide, dist: number): Point {
+  if (side === 'left') return { x: p.x - dist, y: p.y };
+  if (side === 'right') return { x: p.x + dist, y: p.y };
+  if (side === 'top') return { x: p.x, y: p.y - dist };
+  return { x: p.x, y: p.y + dist };
+}
+
+function expandRect(r: RectBox, pad: number): RectBox {
+  return {
+    x: r.x - pad,
+    y: r.y - pad,
+    width: r.width + pad * 2,
+    height: r.height + pad * 2,
+  };
+}
+
+function segmentIntersectsRect(a: Point, b: Point, r: RectBox): boolean {
+  const minX = Math.min(a.x, b.x);
+  const maxX = Math.max(a.x, b.x);
+  const minY = Math.min(a.y, b.y);
+  const maxY = Math.max(a.y, b.y);
+  const rRight = r.x + r.width;
+  const rBottom = r.y + r.height;
+
+  // Quick AABB reject
+  if (maxX <= r.x || minX >= rRight || maxY <= r.y || minY >= rBottom) {
+    return false;
+  }
+
+  // Horizontal segment
+  if (Math.abs(a.y - b.y) < 0.5) {
+    return a.y > r.y && a.y < rBottom && maxX > r.x && minX < rRight;
+  }
+  // Vertical segment
+  if (Math.abs(a.x - b.x) < 0.5) {
+    return a.x > r.x && a.x < rRight && maxY > r.y && minY < rBottom;
+  }
+  return true;
+}
+
+function simplifyOrthoPoints(raw: Point[]): Point[] {
+  const dedup: Point[] = [];
+  for (const p of raw) {
+    const prev = dedup[dedup.length - 1];
+    if (!prev || Math.abs(prev.x - p.x) > 0.5 || Math.abs(prev.y - p.y) > 0.5) {
+      dedup.push({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
+    }
+  }
+  if (dedup.length <= 2) return dedup;
+
+  const out: Point[] = [dedup[0]];
+  for (let i = 1; i < dedup.length - 1; i++) {
+    const prev = out[out.length - 1];
+    const cur = dedup[i];
+    const next = dedup[i + 1];
+    const sameX = Math.abs(prev.x - cur.x) < 0.5 && Math.abs(cur.x - next.x) < 0.5;
+    const sameY = Math.abs(prev.y - cur.y) < 0.5 && Math.abs(cur.y - next.y) < 0.5;
+    if (!sameX && !sameY) {
+      out.push(cur);
+    }
+  }
+  out.push(dedup[dedup.length - 1]);
+  return out;
+}
+
+function polylineMidpoint(pts: Point[]): Point {
+  if (pts.length === 0) return { x: 0, y: 0 };
+  if (pts.length === 1) return pts[0];
+  let totalLen = 0;
+  const segLens: number[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    segLens.push(len);
+    totalLen += len;
+  }
+  if (totalLen < 1) return pts[0];
+  let target = totalLen / 2;
+  for (let i = 0; i < segLens.length; i++) {
+    if (target <= segLens[i] || i === segLens.length - 1) {
+      const t = segLens[i] > 0 ? Math.max(0, Math.min(1, target / segLens[i])) : 0.5;
+      return {
+        x: pts[i].x + (pts[i + 1].x - pts[i].x) * t,
+        y: pts[i].y + (pts[i + 1].y - pts[i].y) * t,
+      };
+    }
+    target -= segLens[i];
+  }
+  return pts[Math.floor(pts.length / 2)];
+}
+
+function buildObstacleAwareOrthogonal(
+  start: Point,
+  end: Point,
+  sSide: CardSide,
+  tSide: CardSide,
+  src: RectBox,
+  tgt: RectBox,
+  laneShift: number,
+  obstacles: RectBox[]
+): Point[] {
+  const horizStart = sSide === 'left' || sSide === 'right';
+  const horizEnd = tSide === 'left' || tSide === 'right';
+
+  // Adaptive stub length so closely-spaced boxes don't overshoot into each other
+  const rawDist = Math.hypot(end.x - start.x, end.y - start.y);
+  const stub = Math.max(12, Math.min(24, rawDist * 0.25));
+  const p1 = nudgePoint(start, sSide, stub);
+  const p2 = nudgePoint(end, tSide, stub);
+
+  // Obstacles padded cleanly so lines maintain crisp breathing space without false hits in narrow gaps
+  const obsPadded = obstacles.map((o) => expandRect(o, 6));
+  const srcTight = expandRect(src, 1);
+  const tgtTight = expandRect(tgt, 1);
+
+  const scoreCandidate = (rawPts: Point[]): { pts: Point[]; score: number } => {
+    const pts = simplifyOrthoPoints(rawPts);
+    let hits = 0;
+    let totalLen = 0;
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      totalLen += Math.hypot(b.x - a.x, b.y - a.y);
+
+      const isFirst = i === 0;
+      const isLast = i === pts.length - 2;
+
+      // Check intermediate segments against source/target interiors so line never cuts through them
+      if (!isFirst && segmentIntersectsRect(a, b, srcTight)) hits += 2;
+      if (!isLast && segmentIntersectsRect(a, b, tgtTight)) hits += 2;
+
+      // Check against all other UML/diagram obstacles
+      for (const obs of obsPadded) {
+        if (segmentIntersectsRect(a, b, obs)) {
+          hits += 3;
+        }
+      }
+    }
+
+    const bends = Math.max(0, pts.length - 2);
+    return { pts, score: hits * 100000 + bends * 32 + totalLen };
+  };
+
+  const candidates: Point[][] = [];
+
+  // Primary clean Z / L routes (with parallel laneShift on the shared middle track)
+  if (horizStart && horizEnd) {
+    const midX = (p1.x + p2.x) / 2 + laneShift;
+    candidates.push([start, p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2, end]);
+    if (Math.abs(start.y - end.y) < 1 && ((sSide === 'right' && end.x > start.x) || (sSide === 'left' && end.x < start.x))) {
+      candidates.push([start, end]);
+    }
+  } else if (!horizStart && !horizEnd) {
+    const midY = (p1.y + p2.y) / 2 + laneShift;
+    candidates.push([start, p1, { x: p1.x, y: midY }, { x: p2.x, y: midY }, p2, end]);
+    if (Math.abs(start.x - end.x) < 1 && ((sSide === 'bottom' && end.y > start.y) || (sSide === 'top' && end.y < start.y))) {
+      candidates.push([start, end]);
+    }
+  } else if (horizStart) {
+    candidates.push([start, p1, { x: p2.x, y: p1.y }, p2, end]);
+    candidates.push([start, p1, { x: p1.x, y: p2.y }, p2, end]);
+  } else {
+    candidates.push([start, p1, { x: p1.x, y: p2.y }, p2, end]);
+    candidates.push([start, p1, { x: p2.x, y: p1.y }, p2, end]);
+  }
+
+  // Evaluate primary candidates first — fast path when there is no collision!
+  let best = scoreCandidate(candidates[0]);
+  for (let i = 1; i < candidates.length; i++) {
+    const res = scoreCandidate(candidates[i]);
+    if (res.score < best.score) best = res;
+  }
+  if (best.score < 100000) {
+    return best.pts;
+  }
+
+  // Corridor detour generation around src, tgt, and obstacles (test both normal stub & tight stub for narrow gaps)
+  const allBoxes = [src, tgt, ...obstacles];
+  const minTop = Math.min(...allBoxes.map((b) => b.y)) - 20 + laneShift * 0.5;
+  const maxBottom = Math.max(...allBoxes.map((b) => b.y + b.height)) + 20 + laneShift * 0.5;
+  const minLeft = Math.min(...allBoxes.map((b) => b.x)) - 20 + laneShift * 0.5;
+  const maxRight = Math.max(...allBoxes.map((b) => b.x + b.width)) + 20 + laneShift * 0.5;
+
+  const yCorridors = new Set<number>([minTop, maxBottom]);
+  const xCorridors = new Set<number>([minLeft, maxRight]);
+
+  const pathMinX = Math.min(start.x, end.x) - 40;
+  const pathMaxX = Math.max(start.x, end.x) + 40;
+  const pathMinY = Math.min(start.y, end.y) - 40;
+  const pathMaxY = Math.max(start.y, end.y) + 40;
+
+  for (const b of allBoxes) {
+    if (b.x + b.width >= pathMinX && b.x <= pathMaxX && b.y + b.height >= pathMinY && b.y <= pathMaxY) {
+      yCorridors.add(b.y - 18 + laneShift * 0.4);
+      yCorridors.add(b.y + b.height + 18 + laneShift * 0.4);
+      xCorridors.add(b.x - 18 + laneShift * 0.4);
+      xCorridors.add(b.x + b.width + 18 + laneShift * 0.4);
+    }
+  }
+
+  const stubPairs: [Point, Point][] = [
+    [p1, p2],
+    [nudgePoint(start, sSide, 10), nudgePoint(end, tSide, 10)],
+  ];
+
+  const detourCandidates: Point[][] = [];
+  for (const [sp1, sp2] of stubPairs) {
+    yCorridors.forEach((cy) => {
+      detourCandidates.push([start, sp1, { x: sp1.x, y: cy }, { x: sp2.x, y: cy }, sp2, end]);
+    });
+    xCorridors.forEach((cx) => {
+      detourCandidates.push([start, sp1, { x: cx, y: sp1.y }, { x: cx, y: sp2.y }, sp2, end]);
+    });
+  }
+
+  // 2-corner outer wrap for reversed perpendicular anchors
+  if (horizStart && !horizEnd) {
+    yCorridors.forEach((cy) => {
+      xCorridors.forEach((cx) => {
+        if (detourCandidates.length < 64) {
+          detourCandidates.push([start, p1, { x: cx, y: p1.y }, { x: cx, y: cy }, { x: p2.x, y: cy }, p2, end]);
+        }
+      });
+    });
+  } else if (!horizStart && horizEnd) {
+    xCorridors.forEach((cx) => {
+      yCorridors.forEach((cy) => {
+        if (detourCandidates.length < 64) {
+          detourCandidates.push([start, p1, { x: p1.x, y: cy }, { x: cx, y: cy }, { x: cx, y: p2.y }, p2, end]);
+        }
+      });
+    });
+  }
+
+  for (const cand of detourCandidates) {
+    const res = scoreCandidate(cand);
+    if (res.score < best.score) best = res;
+  }
+
+  return best.pts;
+}
+
 export function buildEdgePath(
   edge: CanvasEdge,
-  src: Pick<CanvasElement, 'x' | 'y' | 'width' | 'height'>,
-  tgt: Pick<CanvasElement, 'x' | 'y' | 'width' | 'height'>
+  src: RectBox,
+  tgt: RectBox,
+  options?: EdgeRouteOptions
 ): {
   d: string;
   start: Point;
@@ -115,71 +532,133 @@ export function buildEdgePath(
   mid: Point;
   srcOffset: Point;
   tgtOffset: Point;
+  resolvedSrcSide: CardSide;
+  resolvedTgtSide: CardSide;
 } {
   const auto = chooseAutoSides(src, tgt);
   const sSide = edge.sourceAnchor === 'auto' ? auto.srcSide : edge.sourceAnchor;
   const tSide = edge.targetAnchor === 'auto' ? auto.tgtSide : edge.targetAnchor;
-  const start = getAnchorPoint(src, sSide);
-  const end = getAnchorPoint(tgt, tSide);
 
-  const nudge = (p: Point, side: Exclude<AnchorSide, 'auto'>, dist: number): Point => {
-    if (side === 'left') return { x: p.x - dist, y: p.y };
-    if (side === 'right') return { x: p.x + dist, y: p.y };
-    if (side === 'top') return { x: p.x, y: p.y - dist };
-    return { x: p.x, y: p.y + dist };
-  };
+  const parallelCount = options?.parallelCount ?? 1;
+  const parallelIndex = options?.parallelIndex ?? 0;
+  // Flip offset sign when sourceId > targetId so opposite-direction edges still spread cleanly
+  const dirSign = edge.sourceId < edge.targetId ? 1 : -1;
+  const laneSpacing = 20;
+  const laneOffset =
+    parallelCount > 1
+      ? (parallelIndex - (parallelCount - 1) / 2) * laneSpacing * dirSign
+      : 0;
 
-  const srcOffset = nudge(start, sSide, 18);
-  const tgtOffset = nudge(end, tSide, 18);
+  const start = getAnchorPoint(src, sSide, laneOffset);
+  const end = getAnchorPoint(tgt, tSide, laneOffset);
+
+  const srcOffset = nudgePoint(start, sSide, 18);
+  const tgtOffset = nudgePoint(end, tSide, 18);
 
   if (edge.routing === 'straight') {
     const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
-    return { d: `M ${start.x} ${start.y} L ${end.x} ${end.y}`, start, end, mid, srcOffset, tgtOffset };
-  }
-
-  if (edge.routing === 'curved') {
-    const c1 = nudge(start, sSide, 70);
-    const c2 = nudge(end, tSide, 70);
-    const mid = {
-      x: 0.125 * start.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * end.x,
-      y: 0.125 * start.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * end.y,
-    };
     return {
-      d: `M ${start.x} ${start.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`,
+      d: `M ${Math.round(start.x)} ${Math.round(start.y)} L ${Math.round(end.x)} ${Math.round(end.y)}`,
       start,
       end,
       mid,
       srcOffset,
       tgtOffset,
+      resolvedSrcSide: sSide,
+      resolvedTgtSide: tSide,
     };
   }
 
-  // Orthogonal routing (StarUML / Figma technical elbow)
-  const p1 = nudge(start, sSide, 24);
-  const p2 = nudge(end, tSide, 24);
-  const horizontalStart = sSide === 'left' || sSide === 'right';
-  const horizontalEnd = tSide === 'left' || tSide === 'right';
-
-  let pts: Point[];
-  if (horizontalStart && horizontalEnd) {
-    const midX = (p1.x + p2.x) / 2;
-    pts = [start, p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2, end];
-  } else if (!horizontalStart && !horizontalEnd) {
-    const midY = (p1.y + p2.y) / 2;
-    pts = [start, p1, { x: p1.x, y: midY }, { x: p2.x, y: midY }, p2, end];
-  } else if (horizontalStart) {
-    pts = [start, p1, { x: p2.x, y: p1.y }, p2, end];
-  } else {
-    pts = [start, p1, { x: p1.x, y: p2.y }, p2, end];
+  if (edge.routing === 'curved') {
+    const curveDist = Math.max(48, Math.min(110, Math.hypot(end.x - start.x, end.y - start.y) * 0.35));
+    const c1 = nudgePoint(start, sSide, curveDist);
+    const c2 = nudgePoint(end, tSide, curveDist);
+    const mid = {
+      x: 0.125 * start.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * end.x,
+      y: 0.125 * start.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * end.y,
+    };
+    return {
+      d: `M ${Math.round(start.x)} ${Math.round(start.y)} C ${Math.round(c1.x)} ${Math.round(c1.y)}, ${Math.round(c2.x)} ${Math.round(c2.y)}, ${Math.round(end.x)} ${Math.round(end.y)}`,
+      start,
+      end,
+      mid,
+      srcOffset,
+      tgtOffset,
+      resolvedSrcSide: sSide,
+      resolvedTgtSide: tSide,
+    };
   }
 
+  // Filter out source, target, paths, and background container frames from obstacles
+  const obstacles: RectBox[] = (options?.obstacles || []).filter(
+    (o) =>
+      o.id !== edge.sourceId &&
+      o.id !== edge.targetId &&
+      o.kind !== 'path' &&
+      o.kind !== 'frame' &&
+      o.kind !== 'arch-layer'
+  );
+
+  const pts = buildObstacleAwareOrthogonal(start, end, sSide, tSide, src, tgt, laneOffset * 0.65, obstacles);
   const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${Math.round(p.x)} ${Math.round(p.y)}`).join(' ');
-  const midIdx = Math.floor(pts.length / 2);
-  const mid = {
-    x: (pts[midIdx - 1].x + pts[midIdx].x) / 2,
-    y: (pts[midIdx - 1].y + pts[midIdx].y) / 2,
+  const mid = polylineMidpoint(pts);
+
+  return {
+    d,
+    start,
+    end,
+    mid,
+    srcOffset,
+    tgtOffset,
+    resolvedSrcSide: sSide,
+    resolvedTgtSide: tSide,
   };
-  return { d, start, end, mid, srcOffset, tgtOffset };
+}
+
+/**
+ * Builds a live StarUML-style orthogonal preview path while dragging a connector
+ * toward either a magnetically snapped target box or free cursor position.
+ */
+export function buildLiveConnectPreviewPath(
+  src: RectBox,
+  fromAnchor: AnchorSide,
+  cursor: Point,
+  snappedTarget: MagneticTargetResult | null,
+  obstacles?: Array<RectBox & { id?: string; kind?: string }>,
+  sourceId?: string
+): { d: string; start: Point; end: Point } {
+  if (snappedTarget) {
+    const pseudoEdge: CanvasEdge = {
+      id: '__preview__',
+      sourceId: sourceId || '__src__',
+      targetId: snappedTarget.element.id,
+      sourceAnchor: fromAnchor,
+      targetAnchor: 'auto',
+      relationType: 'association',
+      routing: 'orthogonal',
+      label: '',
+      sourceMultiplicity: '',
+      targetMultiplicity: '',
+      rev: 0,
+      createdBy: '',
+      updatedBy: '',
+      createdAt: null,
+      updatedAt: null,
+    };
+    const res = buildEdgePath(pseudoEdge, src, snappedTarget.element, { obstacles });
+    return { d: res.d, start: res.start, end: res.end };
+  }
+
+  const sSide: CardSide = fromAnchor === 'auto' ? chooseSideFacingPoint(src, cursor) : fromAnchor;
+  const start = getAnchorPoint(src, sSide);
+  const p1 = nudgePoint(start, sSide, 20);
+  const horiz = sSide === 'left' || sSide === 'right';
+  const pts = horiz
+    ? simplifyOrthoPoints([start, p1, { x: (p1.x + cursor.x) / 2, y: p1.y }, { x: (p1.x + cursor.x) / 2, y: cursor.y }, cursor])
+    : simplifyOrthoPoints([start, p1, { x: p1.x, y: (p1.y + cursor.y) / 2 }, { x: cursor.x, y: (p1.y + cursor.y) / 2 }, cursor]);
+
+  const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${Math.round(p.x)} ${Math.round(p.y)}`).join(' ');
+  return { d, start, end: cursor };
 }
 
 export function getEdgeMarkerIds(rel: EdgeRelationType): {
@@ -332,7 +811,8 @@ function escapeXml(str: string): string {
 }
 
 /**
- * Generates a crisp standalone SVG document of the current canvas with UML compartments and markers.
+ * Generates a crisp standalone SVG document of the current canvas with UML compartments,
+ * smart obstacle-aware routing, parallel lane offsets, and UML markers.
  */
 export function buildStandaloneCanvasSvg(
   elements: CanvasElement[],
@@ -357,13 +837,19 @@ export function buildStandaloneCanvasSvg(
 
   const elMap = new Map(elements.map((e) => [e.id, e]));
   const sorted = [...elements].sort((a, b) => a.zIndex - b.zIndex);
+  const parallelMap = computeParallelEdgeMap(edges);
 
   const edgeSvg = edges
     .map((edge) => {
       const s = elMap.get(edge.sourceId);
       const t = elMap.get(edge.targetId);
       if (!s || !t) return '';
-      const geom = buildEdgePath(edge, s, t);
+      const slot = parallelMap.get(edge.id);
+      const geom = buildEdgePath(edge, s, t, {
+        parallelIndex: slot?.index,
+        parallelCount: slot?.count,
+        obstacles: elements,
+      });
       const markers = getEdgeMarkerIds(edge.relationType);
       return `<g>
         <path d="${geom.d}" fill="none" stroke="${edgeStroke}" stroke-width="1.6" ${
