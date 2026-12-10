@@ -35,6 +35,8 @@ interface CanvasElementsLayerProps {
   onToggleInspector: () => void;
   onUngroupSelected: () => void;
   onContextMenuElement?: (e: React.MouseEvent, id: string) => void;
+  onInlineDirtyChange: (dirty: boolean) => void;
+  onAutosaveInlineText: (id: string, value: string) => void;
   connectingFromId: string | null;
   magneticTargetId: string | null;
 }
@@ -74,6 +76,8 @@ interface CanvasElementItemProps {
   onToggleInspector: () => void;
   onUngroupSelected: () => void;
   onContextMenuElement?: (e: React.MouseEvent, id: string) => void;
+  onInlineDirtyChange: (dirty: boolean) => void;
+  onAutosaveInlineText: (id: string, value: string) => void;
 }
 
 const CanvasElementItem = React.memo<CanvasElementItemProps>(
@@ -99,6 +103,8 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
     onToggleInspector,
     onUngroupSelected,
     onContextMenuElement,
+    onInlineDirtyChange,
+    onAutosaveInlineText,
   }) => {
     const [inlineDraft, setInlineDraft] = useState('');
     const [imageBroken, setImageBroken] = useState(false);
@@ -119,14 +125,36 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
       return renderKatexToHtml(el.body || 'P(\\text{bust}) = (k/6)^n', false);
     }, [el.kind, el.body, isEditing]);
 
-    const beginInline = () => {
-      setInlineDraft(
-        el.kind === 'math' || el.kind === 'sticky' || el.kind === 'text'
-          ? el.body || el.title
-          : disp.title
-      );
-      onDoubleClickElement(el.id);
+    const editsBody = el.kind === 'math' || el.kind === 'sticky' || el.kind === 'text';
+    const savedInlineText = editsBody ? el.body || el.title : disp.title;
+
+    // Load the saved text whenever editing starts, however it was started (double-click, menu)
+    const [wasEditing, setWasEditing] = useState(false);
+    const [inlineTouched, setInlineTouched] = useState(false);
+    if (isEditing !== wasEditing) {
+      setWasEditing(isEditing);
+      setInlineTouched(false);
+      if (isEditing) setInlineDraft(savedInlineText);
+    }
+    const editInline = (value: string) => {
+      setInlineTouched(true);
+      onInlineDirtyChange(true); // same batch as the keystroke, so an instant room switch still saves
+      setInlineDraft(value);
     };
+    // Without typing, commit what is saved now, so an open editor never reverts a teammate's change
+    const commitInline = () =>
+      onCommitInlineTitle(el.id, inlineTouched ? inlineDraft : editsBody ? el.body : disp.title);
+
+    // Debounced autosave for note text so a reload mid-typing does not lose it. Titles save on
+    // finish only: they rename linked Java classes, which must not see half-typed names.
+    useEffect(() => {
+      if (!isEditing) return;
+      const dirty = inlineTouched && inlineDraft !== savedInlineText;
+      onInlineDirtyChange(dirty);
+      if (!dirty || !editsBody) return;
+      const timer = window.setTimeout(() => onAutosaveInlineText(el.id, inlineDraft), 800);
+      return () => window.clearTimeout(timer);
+    }, [isEditing, inlineTouched, inlineDraft, savedInlineText, editsBody, el.id, onInlineDirtyChange, onAutosaveInlineText]);
 
     const baseStyle: React.CSSProperties = {
       transform: `translate3d(${el.x}px, ${el.y}px, 0)`,
@@ -165,7 +193,7 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
         }}
         onDoubleClick={(e) => {
           e.stopPropagation();
-          beginInline();
+          onDoubleClickElement(el.id);
         }}
         className={`absolute top-0 left-0 select-none group rounded-[5px] transition-shadow duration-150 ${
           tool === 'connect' ? 'cursor-crosshair' : 'cursor-move'
@@ -261,10 +289,11 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
                 <input
                   autoFocus
                   value={inlineDraft}
-                  onChange={(e) => setInlineDraft(e.target.value)}
-                  onBlur={() => onCommitInlineTitle(el.id, inlineDraft)}
+                  onChange={(e) => editInline(e.target.value)}
+                  data-inline-editor
+                onBlur={() => commitInline()}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') onCommitInlineTitle(el.id, inlineDraft);
+                    if (e.key === 'Enter') commitInline();
                     if (e.key === 'Escape') onCommitInlineTitle(el.id, disp.title);
                   }}
                   onPointerDown={(e) => e.stopPropagation()}
@@ -328,9 +357,10 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
                 <input
                   autoFocus
                   value={inlineDraft}
-                  onChange={(e) => setInlineDraft(e.target.value)}
-                  onBlur={() => onCommitInlineTitle(el.id, inlineDraft)}
-                  onKeyDown={(e) => e.key === 'Enter' && onCommitInlineTitle(el.id, inlineDraft)}
+                  onChange={(e) => editInline(e.target.value)}
+                  data-inline-editor
+                onBlur={() => commitInline()}
+                  onKeyDown={(e) => e.key === 'Enter' && commitInline()}
                   onPointerDown={(e) => e.stopPropagation()}
                   className="w-full text-center text-xs font-semibold bg-transparent focus:outline-none"
                 />
@@ -362,9 +392,10 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
               <input
                 autoFocus
                 value={inlineDraft}
-                onChange={(e) => setInlineDraft(e.target.value)}
-                onBlur={() => onCommitInlineTitle(el.id, inlineDraft)}
-                onKeyDown={(e) => e.key === 'Enter' && onCommitInlineTitle(el.id, inlineDraft)}
+                onChange={(e) => editInline(e.target.value)}
+                data-inline-editor
+                onBlur={() => commitInline()}
+                onKeyDown={(e) => e.key === 'Enter' && commitInline()}
                 onPointerDown={(e) => e.stopPropagation()}
                 className="w-full text-xs font-semibold bg-transparent focus:outline-none text-center"
               />
@@ -400,9 +431,10 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
                 <input
                   autoFocus
                   value={inlineDraft}
-                  onChange={(e) => setInlineDraft(e.target.value)}
-                  onBlur={() => onCommitInlineTitle(el.id, inlineDraft)}
-                  onKeyDown={(e) => e.key === 'Enter' && onCommitInlineTitle(el.id, inlineDraft)}
+                  onChange={(e) => editInline(e.target.value)}
+                  data-inline-editor
+                onBlur={() => commitInline()}
+                  onKeyDown={(e) => e.key === 'Enter' && commitInline()}
                   onPointerDown={(e) => e.stopPropagation()}
                   className="text-xs font-semibold bg-transparent focus:outline-none w-full"
                 />
@@ -432,8 +464,9 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
               <textarea
                 autoFocus
                 value={inlineDraft}
-                onChange={(e) => setInlineDraft(e.target.value)}
-                onBlur={() => onCommitInlineTitle(el.id, inlineDraft)}
+                onChange={(e) => editInline(e.target.value)}
+                data-inline-editor
+                onBlur={() => commitInline()}
                 onPointerDown={(e) => e.stopPropagation()}
                 className="w-full flex-1 text-xs bg-transparent resize-none focus:outline-none leading-relaxed"
               />
@@ -455,8 +488,9 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
               <textarea
                 autoFocus
                 value={inlineDraft}
-                onChange={(e) => setInlineDraft(e.target.value)}
-                onBlur={() => onCommitInlineTitle(el.id, inlineDraft)}
+                onChange={(e) => editInline(e.target.value)}
+                data-inline-editor
+                onBlur={() => commitInline()}
                 onPointerDown={(e) => e.stopPropagation()}
                 className="w-full h-full text-sm bg-transparent resize-none focus:outline-none text-[#14171C] dark:text-[#ECEFF4]"
               />
@@ -479,9 +513,10 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
               <input
                 autoFocus
                 value={inlineDraft}
-                onChange={(e) => setInlineDraft(e.target.value)}
-                onBlur={() => onCommitInlineTitle(el.id, inlineDraft)}
-                onKeyDown={(e) => e.key === 'Enter' && onCommitInlineTitle(el.id, inlineDraft)}
+                onChange={(e) => editInline(e.target.value)}
+                data-inline-editor
+                onBlur={() => commitInline()}
+                onKeyDown={(e) => e.key === 'Enter' && commitInline()}
                 onPointerDown={(e) => e.stopPropagation()}
                 placeholder="P(bust) = (k/6)^n"
                 className="w-full text-xs font-mono bg-transparent focus:outline-none text-center"
@@ -617,6 +652,8 @@ export const CanvasElementsLayer: React.FC<CanvasElementsLayerProps> = React.mem
     onToggleInspector,
     onUngroupSelected,
     onContextMenuElement,
+    onInlineDirtyChange,
+    onAutosaveInlineText,
     connectingFromId,
     magneticTargetId,
   }) => {
@@ -654,6 +691,8 @@ export const CanvasElementsLayer: React.FC<CanvasElementsLayerProps> = React.mem
               onToggleInspector={onToggleInspector}
               onUngroupSelected={onUngroupSelected}
               onContextMenuElement={onContextMenuElement}
+              onInlineDirtyChange={onInlineDirtyChange}
+              onAutosaveInlineText={onAutosaveInlineText}
             />
           );
         })}

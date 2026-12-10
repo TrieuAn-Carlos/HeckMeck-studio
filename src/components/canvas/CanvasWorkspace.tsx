@@ -108,6 +108,15 @@ import { StudioContextMenu, type ContextMenuItem, type ContextMenuState } from '
 import { useResizablePanel } from '../ui/StudioResizeHandle';
 import { computeCanvasArrowAction } from '../../lib/studioNavigation';
 
+/**
+ * Blurs the open inline editor so its onBlur saves the text. Unmounting it directly (by clearing
+ * editingId) never fires onBlur in React, which silently dropped whatever was typed.
+ */
+function finishInlineEdit(): void {
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active.hasAttribute('data-inline-editor')) active.blur();
+}
+
 interface CanvasWorkspaceProps {
   uid: string;
   canvases: CanvasMeta[];
@@ -319,7 +328,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   onGoForward,
   practiceMode = false,
 }) => {
-  const { toast } = useStudioFeedback();
+  const { toast, registerDirtyDraft } = useStudioFeedback();
   const {
     width: explorerWidth,
     isDragging: resizingExplorer,
@@ -347,6 +356,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [inlineDirty, setInlineDirty] = useState(false);
+  const inlineCommitRef = useRef<Promise<void>>(Promise.resolve());
 
   // Progressive disclosure defaults: BOTH Explorer and Inspector start COLLAPSED!
   const [explorerOpen, setExplorerOpen] = useState(false);
@@ -1116,6 +1127,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
   // Pointer interactions on background canvas (rAF-coalesced at 60fps)
   const handleStagePointerDown = (e: React.PointerEvent) => {
+    finishInlineEdit();
     setContextMenu(null);
     setUmlMenuOpen(false);
     setDiagramMenuOpen(false);
@@ -1651,6 +1663,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const handleCommitInlineTitle = useCallback(
     async (id: string, value: string) => {
       setEditingId(null);
+      setInlineDirty(false);
       editingBaseRevRef.current = null;
       if (!effectiveCanvasIdRef.current) return;
       const el = elementsRef.current.find((e) => e.id === id);
@@ -1658,6 +1671,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       const disp = resolveElementDisplay(el, archMapRef.current);
       if (el.kind === 'math' || el.kind === 'sticky' || el.kind === 'text') {
         if (value !== el.body) {
+          setElements((prev) => prev.map((e) => (e.id === id ? { ...e, body: value } : e)));
           await handleUpdateElementRef.current(id, { body: value, rev: el.rev + 1 });
         }
         return;
@@ -1677,6 +1691,28 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     },
     [runSave, uid]
   );
+
+  const trackedCommitInlineTitle = useCallback(
+    (id: string, value: string) => {
+      inlineCommitRef.current = handleCommitInlineTitle(id, value);
+    },
+    [handleCommitInlineTitle]
+  );
+
+  const handleAutosaveInlineText = useCallback((id: string, value: string) => {
+    const el = elementsRef.current.find((e) => e.id === id);
+    if (!el || el.body === value) return;
+    void handleUpdateElementRef.current(id, { body: value, rev: el.rev + 1 });
+  }, []);
+
+  // Unsaved inline text is flushed before room switches and warns before the tab closes
+  useEffect(() => {
+    if (!editingId || !inlineDirty) return;
+    return registerDirtyDraft('canvas-inline-text', async () => {
+      finishInlineEdit();
+      await inlineCommitRef.current;
+    });
+  }, [editingId, inlineDirty, registerDirtyDraft]);
 
   // Stable action refs for CanvasElementsLayer so memoized items don't re-render on selection changes
   const duplicateRef = useRef(handleDuplicateSelected);
@@ -2220,7 +2256,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             onStartConnect={handleStartConnect}
             onFinishConnect={handleFinishConnect}
             onDoubleClickElement={stableDoubleClickElement}
-            onCommitInlineTitle={handleCommitInlineTitle}
+            onCommitInlineTitle={trackedCommitInlineTitle}
+            onInlineDirtyChange={setInlineDirty}
+            onAutosaveInlineText={handleAutosaveInlineText}
             onOpenArchEntity={onOpenArchEntity}
             onDuplicateSelected={stableDuplicateSelected}
             onDeleteSelected={stableDeleteSelected}
