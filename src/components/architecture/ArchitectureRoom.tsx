@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Folder,
   GitBranch,
+  GripVertical,
   Layers,
   PanelLeft,
   Plus,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { stringArraysEqual } from '../../lib/katexCache';
+import { extractMarkdownHeadings, type WikiLinkTarget } from '../../lib/markdownMath';
 import { getCachedCanvasData } from '../../lib/studioCache';
 import { getTutorialSandboxState } from '../../lib/tutorialSandboxStore';
 import { createArchitectureNode, updateArchitectureNode } from '../../lib/workspaceService';
@@ -26,7 +28,9 @@ import {
   type CanvasMeta,
   type WorkspaceMember,
 } from '../../types/studio';
+import { FloatingTocRail, TocOutlineButton } from '../ui/FloatingTocOutline';
 import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
+import { StudioMarkdownEditor, type MarkdownEditorMode } from '../ui/StudioMarkdownEditor';
 import { StudioSelect } from '../ui/StudioSelect';
 
 interface ArchitectureRoomProps {
@@ -86,6 +90,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
 
   const [treeOpen, setTreeOpen] = useState(true);
   const [viewMode, setViewMode] = useState<'spec' | 'map'>('spec');
+  const [notesMode, setNotesMode] = useState<MarkdownEditorMode>('read');
   const [search, setSearch] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [draggedId, setDraggedId] = useState<string | null>(null);
@@ -96,7 +101,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
   const [newName, setNewName] = useState('');
   const [newKind, setNewKind] = useState<ArchNodeKind>('class');
 
-  // Local editable drafts (save on blur for quota efficiency!)
+  // Local editable drafts (save on blur or quiet debounce for notes)
   const [nameDraft, setNameDraft] = useState('');
   const [purposeDraft, setPurposeDraft] = useState('');
   const [respText, setRespText] = useState('');
@@ -106,6 +111,8 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
   const [linkedCanvases, setLinkedCanvases] = useState<CanvasMeta[]>([]);
   const [refreshingLinks, setRefreshingLinks] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const linkedCacheRef = useRef<Map<string, CanvasMeta[]>>(new Map());
   const nonArchivedCanvases = useMemo(
     () => canvases.filter((c) => !c.archived).slice(0, 12),
@@ -115,6 +122,13 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
     () => nonArchivedCanvases.map((c) => c.id).join(','),
     [nonArchivedCanvases]
   );
+
+  const wikiTargets = useMemo<WikiLinkTarget[]>(() => {
+    return [
+      ...activeNodes.map((a) => ({ id: a.id, name: a.name, type: 'arch' as const })),
+      ...canvases.filter((c) => !c.archived).map((c) => ({ id: c.id, name: c.name, type: 'canvas' as const })),
+    ];
+  }, [activeNodes, canvases]);
 
   // Clear session link cache only when the set of active canvases changes
   useEffect(() => {
@@ -199,31 +213,78 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
     };
   }, [selected?.id, fetchLinkedCanvases]);
 
-  const isDescendant = (ancestorId: string, candidateId: string): boolean => {
-    let cur = nodeMap.get(candidateId);
-    let guard = 0;
-    while (cur && guard < 30) {
-      if (cur.parentId === ancestorId) return true;
-      cur = cur.parentId ? nodeMap.get(cur.parentId) : undefined;
-      guard++;
+  const isDescendant = useCallback(
+    (ancestorId: string, candidateId: string): boolean => {
+      let cur = nodeMap.get(candidateId);
+      let guard = 0;
+      while (cur && guard < 30) {
+        if (cur.parentId === ancestorId) return true;
+        cur = cur.parentId ? nodeMap.get(cur.parentId) : undefined;
+        guard++;
+      }
+      return false;
+    },
+    [nodeMap]
+  );
+
+  const commitUpdate = useCallback(
+    async (node: ArchitectureNode, patch: Partial<ArchitectureNode>): Promise<boolean> => {
+      setSaving(true);
+      try {
+        await updateArchitectureNode(uid, node.id, { ...patch, rev: node.rev + 1 });
+        return true;
+      } catch (err) {
+        toast({
+          message: 'Could not save architecture change',
+          description: getErrorMessage(err),
+          tone: 'error',
+        });
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [uid, toast]
+  );
+
+  // Quiet debounced autosave for Design Notes
+  useEffect(() => {
+    if (!selected || notesDraft === selected.designNotes) return;
+    const timer = window.setTimeout(() => {
+      void commitUpdate(selected, { designNotes: notesDraft });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [notesDraft, selected, commitUpdate]);
+
+  const handleSelectEntity = (nextId: string) => {
+    if (selected && selected.id !== nextId && notesDraft !== selected.designNotes) {
+      void commitUpdate(selected, { designNotes: notesDraft });
     }
-    return false;
+    onSelectNode(nextId);
+    setViewMode('spec');
   };
 
-  const commitUpdate = async (node: ArchitectureNode, patch: Partial<ArchitectureNode>): Promise<boolean> => {
-    setSaving(true);
-    try {
-      await updateArchitectureNode(uid, node.id, { ...patch, rev: node.rev + 1 });
-      return true;
-    } catch (err) {
+  const handleMoveToParent = async (moving: ArchitectureNode, targetParentId: string) => {
+    if (moving.id === targetParentId) return;
+    if (targetParentId && isDescendant(moving.id, targetParentId)) return;
+    if (moving.parentId === targetParentId) return;
+
+    const prevParentId = moving.parentId;
+    if (targetParentId) {
+      setCollapsed((c) => ({ ...c, [targetParentId]: false }));
+    }
+    const ok = await commitUpdate(moving, { parentId: targetParentId });
+    if (ok) {
+      const targetName = targetParentId ? nodeMap.get(targetParentId)?.name || 'parent' : 'Top-Level Root';
       toast({
-        message: 'Could not save architecture change',
-        description: getErrorMessage(err),
-        tone: 'error',
+        message: `Moved "${moving.name}" to ${targetName}`,
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            await commitUpdate({ ...moving, rev: moving.rev + 1 }, { parentId: prevParentId });
+          },
+        },
       });
-      return false;
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -244,14 +305,14 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
     }
   };
 
-  const handleDropOnParent = async (targetParentId: string) => {
+  const handleDropOnParent = async (targetParentId: string, rawId?: string) => {
     setDropTargetId(null);
-    if (!draggedId || draggedId === targetParentId) return;
-    if (targetParentId && isDescendant(draggedId, targetParentId)) return;
-    const moving = nodeMap.get(draggedId);
+    const id = rawId || draggedId;
     setDraggedId(null);
-    if (!moving || moving.parentId === targetParentId) return;
-    await commitUpdate(moving, { parentId: targetParentId });
+    if (!id) return;
+    const moving = nodeMap.get(id);
+    if (!moving) return;
+    await handleMoveToParent(moving, targetParentId);
   };
 
   const handleCreateNode = async (e: React.FormEvent) => {
@@ -276,6 +337,9 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
       });
       setNewName('');
       setAddingUnder(null);
+      if (parentId) {
+        setCollapsed((c) => ({ ...c, [parentId]: false }));
+      }
       onSelectNode(id);
       toast({ message: `Created ${KIND_LABELS[newKind]} "${trimmed}"`, tone: 'success' });
     } catch (err) {
@@ -286,6 +350,36 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
       });
     }
   };
+
+  // Breadcrumb lineage for selected entity (Root -> Ancestors -> Selected)
+  const breadcrumbTrail = useMemo(() => {
+    if (!selected) return [];
+    const trail: ArchitectureNode[] = [];
+    let cur: ArchitectureNode | undefined = selected;
+    let guard = 0;
+    while (cur && guard < 20) {
+      trail.unshift(cur);
+      cur = cur.parentId ? nodeMap.get(cur.parentId) : undefined;
+      guard++;
+    }
+    return trail;
+  }, [selected, nodeMap]);
+
+  // Valid parent choices for Move-to-Parent menu (excludes self & descendants)
+  const validParentOptions = useMemo(() => {
+    if (!selected) return [];
+    return [
+      { value: '', label: 'Top-Level Root', badge: 'Root' },
+      ...activeNodes
+        .filter((n) => n.id !== selected.id && !isDescendant(selected.id, n.id))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((n) => ({
+          value: n.id,
+          label: n.name,
+          badge: KIND_LABELS[n.kind],
+        })),
+    ];
+  }, [selected, activeNodes, isDescendant]);
 
   // Build parent -> children map
   const childrenByParent = useMemo(() => {
@@ -304,44 +398,70 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
     return map;
   }, [activeNodes, nodeMap, search]);
 
+  const draggedNode = draggedId ? nodeMap.get(draggedId) || null : null;
+
   const renderTree = (parentId: string, depth: number): React.ReactNode => {
     const children = childrenByParent.get(parentId) || [];
     return children.map((node) => {
       const sub = childrenByParent.get(node.id) || [];
       const isClosed = collapsed[node.id];
       const isSel = selected?.id === node.id;
-      const isDrop = dropTargetId === node.id;
+      const isDragging = draggedId === node.id;
+      const canDropHere = Boolean(
+        draggedId &&
+          draggedId !== node.id &&
+          draggedNode?.parentId !== node.id &&
+          !isDescendant(draggedId, node.id)
+      );
+      const isDrop = dropTargetId === node.id && canDropHere;
+
       return (
         <div key={node.id}>
           <div
             draggable
             onDragStart={(e) => {
               e.stopPropagation();
+              e.dataTransfer.setData('text/plain', node.id);
+              e.dataTransfer.effectAllowed = 'move';
               setDraggedId(node.id);
             }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (draggedId && draggedId !== node.id) setDropTargetId(node.id);
+            onDragEnd={() => {
+              setDraggedId(null);
+              setDropTargetId(null);
             }}
-            onDragLeave={() => setDropTargetId((cur) => (cur === node.id ? null : cur))}
+            onDragOver={(e) => {
+              if (!canDropHere) return;
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = 'move';
+              if (dropTargetId !== node.id) setDropTargetId(node.id);
+            }}
+            onDragLeave={(e) => {
+              e.stopPropagation();
+              setDropTargetId((cur) => (cur === node.id ? null : cur));
+            }}
             onDrop={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              handleDropOnParent(node.id);
+              const rawId = e.dataTransfer.getData('text/plain');
+              void handleDropOnParent(node.id, rawId);
             }}
-            onClick={() => {
-              onSelectNode(node.id);
-              setViewMode('spec');
-            }}
-            style={{ paddingLeft: `${depth * 14 + 8}px` }}
-            className={`group flex items-center gap-1.5 pr-2 py-1.5 text-xs rounded-md cursor-pointer transition-colors ${
-              isDrop
-                ? 'ring-1 ring-blue-500 bg-blue-500/10'
+            onClick={() => handleSelectEntity(node.id)}
+            style={{ paddingLeft: `${depth * 14 + 6}px` }}
+            className={`group flex items-center gap-1 pr-2 py-1.5 text-xs rounded-md cursor-pointer transition-colors ${
+              isDragging
+                ? 'opacity-45'
+                : isDrop
+                ? 'ring-1 ring-blue-500/70 bg-blue-500/10'
                 : isSel
                 ? 'bg-blue-500/12 text-blue-600 dark:text-blue-400 font-medium'
                 : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
             }`}
           >
+            <GripVertical
+              className="w-3 h-3 shrink-0 opacity-0 group-hover:opacity-45 cursor-grab active:cursor-grabbing transition-opacity"
+              aria-hidden="true"
+            />
             {sub.length > 0 ? (
               <button
                 type="button"
@@ -354,30 +474,36 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 {isClosed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
               </button>
             ) : (
-              <span className="w-4 shrink-0" />
+              <span className="w-3.5 shrink-0" />
             )}
             <span className="font-mono text-[10px] w-4 text-center text-[#5B6370] dark:text-[#8E98A8] shrink-0">
               {KIND_MONO_TAG[node.kind]}
             </span>
             <span className="truncate flex-1 font-mono text-[11.5px]">{node.name}</span>
-            <button
-              type="button"
-              title={`Add child inside ${node.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                setAddingUnder(node.id);
-                setNewKind(
-                  node.kind === 'layer'
-                    ? 'package'
-                    : node.kind === 'package' || node.kind === 'folder' || node.kind === 'module'
-                    ? 'class'
-                    : 'class'
-                );
-              }}
-              className="opacity-0 group-hover:opacity-100 p-0.5 text-[#5B6370] hover:text-blue-500 cursor-pointer"
-            >
-              <Plus className="w-3 h-3" />
-            </button>
+            {isDrop ? (
+              <span className="text-[10px] font-medium text-blue-600 dark:text-blue-400 shrink-0">
+                Move inside
+              </span>
+            ) : (
+              <button
+                type="button"
+                title={`Add child inside ${node.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAddingUnder(node.id);
+                  setNewKind(
+                    node.kind === 'layer'
+                      ? 'package'
+                      : node.kind === 'package' || node.kind === 'folder' || node.kind === 'module'
+                      ? 'class'
+                      : 'class'
+                  );
+                }}
+                className="opacity-0 group-hover:opacity-100 p-0.5 text-[#5B6370] hover:text-blue-500 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            )}
           </div>
           {!isClosed && sub.length > 0 && renderTree(node.id, depth + 1)}
         </div>
@@ -398,11 +524,18 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
     return '';
   };
 
+  const notesHeadings = useMemo(() => extractMarkdownHeadings(notesDraft), [notesDraft]);
+  const notesSaveState: 'saved' | 'dirty' | 'saving' = saving
+    ? 'saving'
+    : selected && notesDraft !== selected.designNotes
+    ? 'dirty'
+    : 'saved';
+
   return (
     <div className="flex h-full w-full bg-[#F6F6F4] dark:bg-[#0D0F12] overflow-hidden">
       {/* Collapsible Hierarchical Java Tree */}
       {treeOpen && (
-        <aside className="studio-drawer-left-in w-[272px] shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
+        <aside className="studio-drawer-left-in w-[276px] shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
           <div className="px-3 py-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
               Java Architecture
@@ -436,7 +569,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
           {addingUnder !== null && (
             <form
               onSubmit={handleCreateNode}
-              className="p-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] space-y-1.5"
+              className="studio-popover-in p-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] space-y-1.5"
             >
               <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
                 {addingUnder === '__root__'
@@ -483,10 +616,39 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
             </form>
           )}
 
+          {/* Explicit Top-Level Root Drop Zone while dragging a nested node */}
+          {draggedNode && draggedNode.parentId !== '' && (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = 'move';
+                if (dropTargetId !== '__root__') setDropTargetId('__root__');
+              }}
+              onDragLeave={() => setDropTargetId((cur) => (cur === '__root__' ? null : cur))}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const rawId = e.dataTransfer.getData('text/plain');
+                void handleDropOnParent('', rawId);
+              }}
+              className={`mx-2 mt-2 px-2.5 py-2 rounded-md border border-dashed text-[11px] text-center transition-colors ${
+                dropTargetId === '__root__'
+                  ? 'border-blue-500 bg-blue-500/12 text-blue-600 dark:text-blue-400 font-medium'
+                  : 'border-[#DFE1DC] dark:border-[#252A34] text-[#5B6370] dark:text-[#8E98A8]'
+              }`}
+            >
+              Drop here to move to Top-Level Root
+            </div>
+          )}
+
           <div
             className="flex-1 overflow-y-auto p-2 space-y-0.5"
             onDragOver={(e) => e.preventDefault()}
-            onDrop={() => handleDropOnParent('')}
+            onDrop={(e) => {
+              const rawId = e.dataTransfer.getData('text/plain');
+              void handleDropOnParent('', rawId);
+            }}
           >
             {renderTree('', 0)}
             {activeNodes.length === 0 && (
@@ -538,8 +700,17 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 text-xs text-[#5B6370] dark:text-[#8E98A8]">
-            <span>{saving ? 'Saving…' : `${activeNodes.length} entities`}</span>
+          <div className="flex items-center gap-2.5 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+            {viewMode === 'spec' && selected && (
+              <TocOutlineButton
+                headings={notesHeadings}
+                scrollContainerRef={scrollContainerRef}
+                alwaysVisible={notesMode === 'split'}
+              />
+            )}
+            <span className="tabular-nums">
+              {saving ? 'Saving…' : `${activeNodes.length} entities`}
+            </span>
           </div>
         </header>
 
@@ -569,10 +740,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                         <div>
                           <button
                             type="button"
-                            onClick={() => {
-                              onSelectNode(layer.id);
-                              setViewMode('spec');
-                            }}
+                            onClick={() => handleSelectEntity(layer.id)}
                             className="text-sm font-semibold text-[#14171C] dark:text-[#ECEFF4] hover:text-blue-500 cursor-pointer"
                           >
                             {layer.name}
@@ -596,10 +764,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                             <button
                               key={item.id}
                               type="button"
-                              onClick={() => {
-                                onSelectNode(item.id);
-                                setViewMode('spec');
-                              }}
+                              onClick={() => handleSelectEntity(item.id)}
                               className="text-left p-3 rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] hover:border-blue-500/60 transition-colors cursor-pointer"
                             >
                               <div className="font-mono text-xs font-medium text-[#14171C] dark:text-[#ECEFF4] truncate">
@@ -637,295 +802,356 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
           </div>
         ) : (
           /* Clean Technical Entity Specification Sheet */
-          <div className="flex-1 overflow-y-auto px-8 py-7">
-            <div className="max-w-3xl mx-auto space-y-6">
-              {/* Entity Title & Controls */}
-              <div className="pb-5 border-b border-[#DFE1DC] dark:border-[#252A34] space-y-3">
-                <div className="flex items-center justify-between gap-4">
-                  <input
-                    type="text"
-                    data-tour="arch-name-input"
-                    value={nameDraft}
-                    onChange={(e) => setNameDraft(e.target.value)}
-                    onBlur={() => {
-                      if (nameDraft.trim() && nameDraft.trim() !== selected.name) {
-                        commitUpdate(selected, { name: nameDraft.trim() });
-                      }
-                    }}
-                    maxLength={120}
-                    className="flex-1 text-xl font-semibold font-mono tracking-tight bg-transparent text-[#14171C] dark:text-[#ECEFF4] focus:outline-none focus:border-b focus:border-blue-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleArchiveSelected(selected)}
-                    title="Archive to Trash"
-                    className="studio-press inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-[#5B6370] hover:text-red-500 rounded transition-colors cursor-pointer"
+          <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-6 sm:px-8 py-7">
+            <div
+              className={`mx-auto flex items-start gap-8 ${
+                notesMode === 'split'
+                  ? 'max-w-5xl'
+                  : notesHeadings.length >= 2 && notesMode === 'read'
+                  ? 'max-w-5xl'
+                  : 'max-w-3xl'
+              }`}
+            >
+              <div className="flex-1 min-w-0 space-y-6">
+                {/* Entity Breadcrumb, Title & Controls */}
+                <div className="pb-5 border-b border-[#DFE1DC] dark:border-[#252A34] space-y-3">
+                  {/* Hierarchy Breadcrumb Trail */}
+                  <nav
+                    aria-label="Entity hierarchy path"
+                    className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[#5B6370] dark:text-[#8E98A8]"
                   >
-                    <Archive className="w-3.5 h-3.5" />
-                    Archive
-                  </button>
+                    <span>Root</span>
+                    {breadcrumbTrail.map((crumb, idx) => {
+                      const isCurrent = idx === breadcrumbTrail.length - 1;
+                      return (
+                        <React.Fragment key={crumb.id}>
+                          <span aria-hidden="true">/</span>
+                          {isCurrent ? (
+                            <span className="font-mono text-[#14171C] dark:text-[#ECEFF4] font-medium">
+                              {crumb.name}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleSelectEntity(crumb.id)}
+                              className="font-mono hover:text-blue-600 dark:hover:text-blue-400 hover:underline cursor-pointer"
+                            >
+                              {crumb.name}
+                            </button>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </nav>
+
+                  <div className="flex items-center justify-between gap-4">
+                    <input
+                      type="text"
+                      data-tour="arch-name-input"
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      onBlur={() => {
+                        if (nameDraft.trim() && nameDraft.trim() !== selected.name) {
+                          void commitUpdate(selected, { name: nameDraft.trim() });
+                        }
+                      }}
+                      maxLength={120}
+                      className="flex-1 text-xl font-semibold font-mono tracking-tight bg-transparent text-[#14171C] dark:text-[#ECEFF4] focus:outline-none focus:border-b focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleArchiveSelected(selected)}
+                      title="Archive to Trash"
+                      className="studio-press inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-[#5B6370] hover:text-red-500 rounded transition-colors cursor-pointer"
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                      Archive
+                    </button>
+                  </div>
+
+                  {/* Metadata row — clean unboxed typography & unified StudioSelect controls */}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 text-xs">
+                    <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
+                      <span>Kind</span>
+                      <div className="w-[126px]">
+                        <StudioSelect<ArchNodeKind>
+                          value={selected.kind}
+                          onChange={(val) => void commitUpdate(selected, { kind: val })}
+                          size="xs"
+                          ariaLabel="Entity kind"
+                          options={(Object.keys(KIND_LABELS) as ArchNodeKind[]).map((k) => ({
+                            value: k,
+                            label: KIND_LABELS[k],
+                            badge: KIND_MONO_TAG[k],
+                          }))}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
+                      <span>Parent</span>
+                      <div className="w-[172px]">
+                        <StudioSelect
+                          value={selected.parentId || ''}
+                          onChange={(val) => void handleMoveToParent(selected, val)}
+                          size="xs"
+                          ariaLabel="Move entity to parent"
+                          options={validParentOptions}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
+                      <span>Status</span>
+                      <div className="w-[132px]">
+                        <StudioSelect<ArchStatus>
+                          value={selected.status}
+                          onChange={(val) => void commitUpdate(selected, { status: val })}
+                          size="xs"
+                          ariaLabel="Entity status"
+                          options={STATUS_OPTIONS.map((s) => ({
+                            value: s.id,
+                            label: s.label,
+                          }))}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
+                      <span>Owner</span>
+                      <div className="w-[152px]">
+                        <StudioSelect
+                          value={selected.ownerUid}
+                          onChange={(val) => void commitUpdate(selected, { ownerUid: val })}
+                          size="xs"
+                          ariaLabel="Entity owner"
+                          options={[
+                            { value: '', label: 'Unassigned' },
+                            ...members.map((m) => ({ value: m.uid, label: m.displayName })),
+                          ]}
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                {/* Metadata row — clean unboxed typography & unified StudioSelect controls */}
-                <div className="flex flex-wrap items-center gap-4 text-xs">
-                  <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
-                    <span>Kind</span>
-                    <div className="w-[126px]">
-                      <StudioSelect<ArchNodeKind>
-                        value={selected.kind}
-                        onChange={(val) => commitUpdate(selected, { kind: val })}
-                        size="xs"
-                        ariaLabel="Entity kind"
-                        options={(Object.keys(KIND_LABELS) as ArchNodeKind[]).map((k) => ({
-                          value: k,
-                          label: KIND_LABELS[k],
-                          badge: KIND_MONO_TAG[k],
-                        }))}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
-                    <span>Status</span>
-                    <div className="w-[132px]">
-                      <StudioSelect<ArchStatus>
-                        value={selected.status}
-                        onChange={(val) => commitUpdate(selected, { status: val })}
-                        size="xs"
-                        ariaLabel="Entity status"
-                        options={STATUS_OPTIONS.map((s) => ({
-                          value: s.id,
-                          label: s.label,
-                        }))}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
-                    <span>Owner</span>
-                    <div className="w-[152px]">
-                      <StudioSelect
-                        value={selected.ownerUid}
-                        onChange={(val) => commitUpdate(selected, { ownerUid: val })}
-                        size="xs"
-                        ariaLabel="Entity owner"
-                        options={[
-                          { value: '', label: 'Unassigned' },
-                          ...members.map((m) => ({ value: m.uid, label: m.displayName })),
-                        ]}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Purpose */}
-              <div>
-                <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
-                  Purpose
-                </label>
-                <textarea
-                  rows={2}
-                  value={purposeDraft}
-                  onChange={(e) => setPurposeDraft(e.target.value)}
-                  onBlur={() => {
-                    if (purposeDraft !== selected.purpose) {
-                      commitUpdate(selected, { purpose: purposeDraft });
-                    }
-                  }}
-                  maxLength={600}
-                  placeholder="Concise statement of why this entity exists in the Heckmeck architecture…"
-                  className="w-full px-3 py-2 text-sm rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
-                />
-              </div>
-
-              {/* Responsibilities */}
-              <div>
-                <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
-                  Responsibilities (one per line)
-                </label>
-                <textarea
-                  rows={3}
-                  value={respText}
-                  onChange={(e) => setRespText(e.target.value)}
-                  onBlur={() => {
-                    const arr = respText.split('\n').map((s) => s.trim()).filter(Boolean);
-                    if (!stringArraysEqual(arr, selected.responsibilities)) {
-                      commitUpdate(selected, { responsibilities: arr });
-                    }
-                  }}
-                  placeholder="Validate legal die selections&#10;Resolve tile stealing priority"
-                  className="w-full px-3 py-2 text-sm rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
-                />
-              </div>
-
-              {/* Fields & Methods (synced live to all linked UML boxes!) */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Purpose */}
                 <div>
                   <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
-                    Fields / Attributes
+                    Purpose
                   </label>
                   <textarea
-                    rows={6}
-                    value={fieldsText}
-                    onChange={(e) => setFieldsText(e.target.value)}
+                    rows={2}
+                    value={purposeDraft}
+                    onChange={(e) => setPurposeDraft(e.target.value)}
                     onBlur={() => {
-                      const arr = fieldsText.split('\n').map((s) => s.trim()).filter(Boolean);
-                      if (!stringArraysEqual(arr, selected.fields)) {
-                        commitUpdate(selected, { fields: arr });
+                      if (purposeDraft !== selected.purpose) {
+                        void commitUpdate(selected, { purpose: purposeDraft });
                       }
                     }}
-                    placeholder="- grill: Grill&#10;- activePlayerIndex: int"
-                    className="w-full px-3 py-2 text-xs font-mono rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                    maxLength={600}
+                    placeholder="Concise statement of why this entity exists in the Heckmeck architecture…"
+                    className="w-full px-3 py-2 text-sm rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
                   />
                 </div>
+
+                {/* Responsibilities */}
                 <div>
                   <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
-                    Methods / Contracts
+                    Responsibilities (one per line)
                   </label>
                   <textarea
-                    rows={6}
-                    data-tour="arch-methods-input"
-                    value={methodsText}
-                    onChange={(e) => setMethodsText(e.target.value)}
+                    rows={3}
+                    value={respText}
+                    onChange={(e) => setRespText(e.target.value)}
                     onBlur={() => {
-                      const arr = methodsText.split('\n').map((s) => s.trim()).filter(Boolean);
-                      if (!stringArraysEqual(arr, selected.methods)) {
-                        commitUpdate(selected, { methods: arr });
+                      const arr = respText.split('\n').map((s) => s.trim()).filter(Boolean);
+                      if (!stringArraysEqual(arr, selected.responsibilities)) {
+                        void commitUpdate(selected, { responsibilities: arr });
                       }
                     }}
-                    placeholder="+ selectFace(DieFace face): TurnResult&#10;+ resolveBust(): void"
-                    className="w-full px-3 py-2 text-xs font-mono rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                    placeholder="Validate legal die selections&#10;Resolve tile stealing priority"
+                    className="w-full px-3 py-2 text-sm rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
                   />
                 </div>
-              </div>
 
-              {/* Dependencies */}
-              <div>
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-2">
-                  <GitBranch className="w-3.5 h-3.5 text-[#5B6370]" />
-                  <span>Dependencies</span>
-                </div>
-                <div className="flex flex-wrap gap-2 mb-2">
-                  {selected.dependencyIds.map((depId) => {
-                    const dep = nodeMap.get(depId);
-                    if (!dep) return null;
-                    return (
-                      <span
-                        key={depId}
-                        className="inline-flex items-center gap-1.5 text-xs font-mono text-[#14171C] dark:text-[#ECEFF4]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onSelectNode(depId)}
-                          className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                        >
-                          {dep.name}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            commitUpdate(selected, {
-                              dependencyIds: selected.dependencyIds.filter((d) => d !== depId),
-                            })
-                          }
-                          className="text-[#5B6370] hover:text-red-500 cursor-pointer"
-                        >
-                          ×
-                        </button>
-                      </span>
-                    );
-                  })}
-                </div>
-                <div className="max-w-[260px]">
-                  <StudioSelect
-                    value=""
-                    placeholder="+ Add dependency…"
-                    size="xs"
-                    ariaLabel="Add architecture dependency"
-                    onChange={(val) => {
-                      if (!val || selected.dependencyIds.includes(val)) return;
-                      commitUpdate(selected, {
-                        dependencyIds: [...selected.dependencyIds, val],
-                      });
-                    }}
-                    options={activeNodes
-                      .filter((n) => n.id !== selected.id && !selected.dependencyIds.includes(n.id))
-                      .map((n) => ({
-                        value: n.id,
-                        label: n.name,
-                        badge: KIND_LABELS[n.kind],
-                      }))}
-                  />
-                </div>
-              </div>
-
-              {/* Linked UML Canvases */}
-              <div className="pt-4 border-t border-[#DFE1DC] dark:border-[#252A34]">
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
-                    Linked Design Canvases
-                  </h3>
-                  <button
-                    type="button"
-                    disabled={refreshingLinks}
-                    onClick={async () => {
-                      setRefreshingLinks(true);
-                      try {
-                        const found = await fetchLinkedCanvases(selected.id, true);
-                        setLinkedCanvases(found);
-                      } finally {
-                        setRefreshingLinks(false);
-                      }
-                    }}
-                    title="Refresh linked canvas scan"
-                    className="inline-flex items-center gap-1 text-[11px] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-40 cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${refreshingLinks ? 'animate-spin' : ''}`} />
-                    Refresh
-                  </button>
-                </div>
-                {linkedCanvases.length === 0 ? (
-                  <p className="text-xs text-[#5B6370] dark:text-[#8E98A8]">
-                    Not yet placed on a canvas. Drag <span className="font-mono">{selected.name}</span> from the Canvas Explorer drawer to link it live.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-3">
-                    {linkedCanvases.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => onOpenCanvas(c.id)}
-                        className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                      >
-                        <span>{c.name}</span>
-                        <span className="text-[#5B6370] dark:text-[#8E98A8]">/ {c.folder}</span>
-                        <ArrowUpRight className="w-3 h-3" />
-                      </button>
-                    ))}
+                {/* Fields & Methods (synced live to all linked UML boxes!) */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
+                      Fields / Attributes
+                    </label>
+                    <textarea
+                      rows={6}
+                      value={fieldsText}
+                      onChange={(e) => setFieldsText(e.target.value)}
+                      onBlur={() => {
+                        const arr = fieldsText.split('\n').map((s) => s.trim()).filter(Boolean);
+                        if (!stringArraysEqual(arr, selected.fields)) {
+                          void commitUpdate(selected, { fields: arr });
+                        }
+                      }}
+                      placeholder="- grill: Grill&#10;- activePlayerIndex: int"
+                      className="w-full px-3 py-2 text-xs font-mono rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                    />
                   </div>
-                )}
+                  <div>
+                    <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
+                      Methods / Contracts
+                    </label>
+                    <textarea
+                      rows={6}
+                      data-tour="arch-methods-input"
+                      value={methodsText}
+                      onChange={(e) => setMethodsText(e.target.value)}
+                      onBlur={() => {
+                        const arr = methodsText.split('\n').map((s) => s.trim()).filter(Boolean);
+                        if (!stringArraysEqual(arr, selected.methods)) {
+                          void commitUpdate(selected, { methods: arr });
+                        }
+                      }}
+                      placeholder="+ selectFace(DieFace face): TurnResult&#10;+ resolveBust(): void"
+                      className="w-full px-3 py-2 text-xs font-mono rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Dependencies */}
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-2">
+                    <GitBranch className="w-3.5 h-3.5 text-[#5B6370]" />
+                    <span>Dependencies</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    {selected.dependencyIds.map((depId) => {
+                      const dep = nodeMap.get(depId);
+                      if (!dep) return null;
+                      return (
+                        <span
+                          key={depId}
+                          className="inline-flex items-center gap-1.5 text-xs font-mono text-[#14171C] dark:text-[#ECEFF4]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleSelectEntity(depId)}
+                            className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                          >
+                            {dep.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void commitUpdate(selected, {
+                                dependencyIds: selected.dependencyIds.filter((d) => d !== depId),
+                              })
+                            }
+                            className="text-[#5B6370] hover:text-red-500 cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                  <div className="max-w-[260px]">
+                    <StudioSelect
+                      value=""
+                      placeholder="+ Add dependency…"
+                      size="xs"
+                      ariaLabel="Add architecture dependency"
+                      onChange={(val) => {
+                        if (!val || selected.dependencyIds.includes(val)) return;
+                        void commitUpdate(selected, {
+                          dependencyIds: [...selected.dependencyIds, val],
+                        });
+                      }}
+                      options={activeNodes
+                        .filter((n) => n.id !== selected.id && !selected.dependencyIds.includes(n.id))
+                        .map((n) => ({
+                          value: n.id,
+                          label: n.name,
+                          badge: KIND_LABELS[n.kind],
+                        }))}
+                    />
+                  </div>
+                </div>
+
+                {/* Linked UML Canvases */}
+                <div className="pt-4 border-t border-[#DFE1DC] dark:border-[#252A34]">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+                      Linked Design Canvases
+                    </h3>
+                    <button
+                      type="button"
+                      disabled={refreshingLinks}
+                      onClick={async () => {
+                        setRefreshingLinks(true);
+                        try {
+                          const found = await fetchLinkedCanvases(selected.id, true);
+                          setLinkedCanvases(found);
+                        } finally {
+                          setRefreshingLinks(false);
+                        }
+                      }}
+                      title="Refresh linked canvas scan"
+                      className="inline-flex items-center gap-1 text-[11px] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-40 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${refreshingLinks ? 'animate-spin' : ''}`} />
+                      Refresh
+                    </button>
+                  </div>
+                  {linkedCanvases.length === 0 ? (
+                    <p className="text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                      Not yet placed on a canvas. Drag <span className="font-mono">{selected.name}</span> from the Canvas Explorer drawer to link it live.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-3">
+                      {linkedCanvases.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => onOpenCanvas(c.id)}
+                          className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          <span>{c.name}</span>
+                          <span className="text-[#5B6370] dark:text-[#8E98A8]">/ {c.folder}</span>
+                          <ArrowUpRight className="w-3 h-3" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Rich Markdown Design Notes (Read / Split / Write + Toolbar + / Slash + [[ Links + Expand) */}
+                <div className="pt-4 border-t border-[#DFE1DC] dark:border-[#252A34]">
+                  <StudioMarkdownEditor
+                    compact
+                    label="Design Notes"
+                    saveState={notesSaveState}
+                    value={notesDraft}
+                    onChange={setNotesDraft}
+                    onCommit={(next) => {
+                      if (next !== selected.designNotes) {
+                        void commitUpdate(selected, { designNotes: next });
+                      }
+                    }}
+                    mode={notesMode}
+                    onModeChange={setNotesMode}
+                    wikiTargets={wikiTargets}
+                    onOpenArchEntity={(id) => handleSelectEntity(id)}
+                    onOpenCanvas={onOpenCanvas}
+                    maxLength={8000}
+                    placeholder="Document trade-offs, invariants, Java snippets, or open questions — type / for commands or [[ to link classes…"
+                    emptyHint="No design notes yet — switch to Write or Split to document invariants, trade-offs, or Java snippets."
+                  />
+                </div>
               </div>
 
-              {/* Design Notes */}
-              <div>
-                <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
-                  Design Notes
-                </label>
-                <textarea
-                  rows={4}
-                  value={notesDraft}
-                  onChange={(e) => setNotesDraft(e.target.value)}
-                  onBlur={() => {
-                    if (notesDraft !== selected.designNotes) {
-                      commitUpdate(selected, { designNotes: notesDraft });
-                    }
-                  }}
-                  maxLength={5000}
-                  placeholder="Trade-offs, invariants, open questions for the team…"
-                  className="w-full px-3 py-2 text-sm rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
-                />
-              </div>
+              {/* Floating Table-of-Contents Outline Rail when Design Notes has >= 2 headings */}
+              {notesMode === 'read' && (
+                <FloatingTocRail headings={notesHeadings} scrollContainerRef={scrollContainerRef} />
+              )}
             </div>
           </div>
         )}
