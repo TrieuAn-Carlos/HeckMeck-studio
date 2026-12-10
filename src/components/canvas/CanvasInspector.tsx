@@ -17,6 +17,7 @@ import {
 import { resolveElementDisplay } from '../../lib/canvasGeometry';
 import { stringArraysEqual } from '../../lib/katexCache';
 import { StudioSelect, UML_RELATION_SELECT_OPTIONS, type StudioSelectOption } from './StudioSelect';
+import { useResizablePanel } from '../ui/StudioResizeHandle';
 import type {
   AnchorSide,
   ArchitectureNode,
@@ -74,6 +75,12 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
   const el = selectedElements.length === 1 ? selectedElements[0] : null;
   const disp = el ? resolveElementDisplay(el, archMap) : null;
   const isUml = el ? ['uml-class', 'uml-interface', 'uml-enum'].includes(el.kind) : false;
+  const {
+    width: inspectorWidth,
+    isDragging: resizingInspector,
+    startResize: startResizeInspector,
+    resetWidth: resetInspectorWidth,
+  } = useResizablePanel('heckmeck-canvas-inspector-w', 276, 232, 420);
 
   const [titleVal, setTitleVal] = useState('');
   const [bodyVal, setBodyVal] = useState('');
@@ -152,9 +159,31 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
   return (
     <aside
       onPointerDown={(e) => e.stopPropagation()}
-      className="studio-drawer-right-in fixed top-14 right-3 bottom-16 w-[272px] z-30 flex flex-col border border-[#DFE1DC] dark:border-[#252A34] bg-white/96 dark:bg-[#13161B]/96 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.18)] rounded-[12px] overflow-hidden"
+      style={{ width: `${inspectorWidth}px` }}
+      className="studio-drawer-right-in studio-glass-strong fixed top-14 right-3 bottom-16 z-30 flex flex-col rounded-[14px] overflow-hidden"
     >
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[#DFE1DC] dark:border-[#252A34]">
+      {/* Left-edge drag handle to resize inspector (double-click to reset) */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize inspector panel"
+        title="Drag to resize · Double-click to reset"
+        onPointerDown={(e) => startResizeInspector(e, 'left')}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          resetInspectorWidth();
+        }}
+        className="group absolute inset-y-0 left-0 w-[6px] z-20 cursor-col-resize"
+      >
+        <div
+          className={`h-full transition-all duration-150 ${
+            resizingInspector
+              ? 'w-[2px] bg-blue-500/80'
+              : 'w-[1px] bg-transparent group-hover:w-[2px] group-hover:bg-blue-500/50'
+          }`}
+        />
+      </div>
+      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-black/[0.07] dark:border-white/[0.08]">
         <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
           {selectedEdge
             ? 'Connector'

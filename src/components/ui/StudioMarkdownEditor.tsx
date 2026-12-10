@@ -27,6 +27,7 @@ import {
   type WikiLinkTarget,
 } from '../../lib/markdownMath';
 import { useStudioFeedback } from './StudioFeedback';
+import { StudioSegmentedControl } from './StudioSegmentedControl';
 import { StudioTooltip } from './StudioTooltip';
 
 export type MarkdownEditorMode = 'read' | 'split' | 'write';
@@ -152,32 +153,18 @@ export const StudioMarkdownModeSwitch: React.FC<{
   onChange: (mode: MarkdownEditorMode) => void;
   compact?: boolean;
 }> = ({ mode, onChange, compact = false }) => {
-  const items: { id: MarkdownEditorMode; label: string; icon: React.ReactNode }[] = [
-    { id: 'read', label: 'Read', icon: <Eye className="w-3 h-3" /> },
-    { id: 'split', label: 'Split', icon: <Columns2 className="w-3 h-3" /> },
-    { id: 'write', label: 'Write', icon: <PenLine className="w-3 h-3" /> },
-  ];
-
   return (
-    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-[#F6F6F4] dark:bg-[#0D0F12] border border-[#DFE1DC] dark:border-[#252A34]">
-      {items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          onClick={() => onChange(item.id)}
-          className={`inline-flex items-center gap-1 ${
-            compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'
-          } font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-            mode === item.id
-              ? 'bg-white dark:bg-[#191D24] text-[#14171C] dark:text-[#ECEFF4] shadow-xs'
-              : 'text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
-          }`}
-        >
-          {item.icon}
-          <span>{item.label}</span>
-        </button>
-      ))}
-    </div>
+    <StudioSegmentedControl<MarkdownEditorMode>
+      ariaLabel="Editor view mode"
+      value={mode}
+      onChange={onChange}
+      compact={compact}
+      options={[
+        { id: 'read', label: 'Read', icon: <Eye className="w-3 h-3" /> },
+        { id: 'split', label: 'Split', icon: <Columns2 className="w-3 h-3" /> },
+        { id: 'write', label: 'Write', icon: <PenLine className="w-3 h-3" /> },
+      ]}
+    />
   );
 };
 

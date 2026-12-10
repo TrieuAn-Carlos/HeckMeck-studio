@@ -16,10 +16,12 @@
       (function () {
         try {
           var saved = localStorage.getItem('heckmeck-theme');
-          if (saved === 'light') {
-            document.documentElement.classList.remove('dark');
-          } else {
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var useDark = saved === 'dark' || (saved === 'system' ? prefersDark : saved !== 'light');
+          if (useDark) {
             document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
           }
         } catch (e) {}
       })();

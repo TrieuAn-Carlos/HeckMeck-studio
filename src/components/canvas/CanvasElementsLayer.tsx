@@ -34,6 +34,7 @@ interface CanvasElementsLayerProps {
   onDeleteSelected: () => void;
   onToggleInspector: () => void;
   onUngroupSelected: () => void;
+  onContextMenuElement?: (e: React.MouseEvent, id: string) => void;
   connectingFromId: string | null;
   magneticTargetId: string | null;
 }
@@ -72,6 +73,7 @@ interface CanvasElementItemProps {
   onDeleteSelected: () => void;
   onToggleInspector: () => void;
   onUngroupSelected: () => void;
+  onContextMenuElement?: (e: React.MouseEvent, id: string) => void;
 }
 
 const CanvasElementItem = React.memo<CanvasElementItemProps>(
@@ -96,6 +98,7 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
     onDeleteSelected,
     onToggleInspector,
     onUngroupSelected,
+    onContextMenuElement,
   }) => {
     const [inlineDraft, setInlineDraft] = useState('');
     const [imageBroken, setImageBroken] = useState(false);
@@ -137,6 +140,10 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
         data-element-id={el.id}
         style={baseStyle}
         onPointerDown={(e) => {
+          if (e.button === 2) {
+            e.stopPropagation();
+            return;
+          }
           if (tool === 'pan') return;
           e.stopPropagation();
           if (tool === 'connect') {
@@ -149,6 +156,12 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
           }
           onSelectElement(el.id, e.shiftKey);
           onStartDrag(e, el.id);
+        }}
+        onContextMenu={(e) => {
+          if (!onContextMenuElement || isEditing) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenuElement(e, el.id);
         }}
         onDoubleClick={(e) => {
           e.stopPropagation();
@@ -166,7 +179,7 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
         {isSingleSelection && !isEditing && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute -top-9 left-0 flex items-center gap-0.5 px-1 py-0.5 rounded-md border border-[#DFE1DC] dark:border-[#2A313D] bg-white/95 dark:bg-[#161A22]/95 shadow-sm z-30"
+            className="studio-glass absolute -top-9 left-0 flex items-center gap-0.5 px-1 py-0.5 rounded-[8px] z-30"
           >
             <button
               type="button"
@@ -603,6 +616,7 @@ export const CanvasElementsLayer: React.FC<CanvasElementsLayerProps> = React.mem
     onDeleteSelected,
     onToggleInspector,
     onUngroupSelected,
+    onContextMenuElement,
     connectingFromId,
     magneticTargetId,
   }) => {
@@ -639,6 +653,7 @@ export const CanvasElementsLayer: React.FC<CanvasElementsLayerProps> = React.mem
               onDeleteSelected={onDeleteSelected}
               onToggleInspector={onToggleInspector}
               onUngroupSelected={onUngroupSelected}
+              onContextMenuElement={onContextMenuElement}
             />
           );
         })}

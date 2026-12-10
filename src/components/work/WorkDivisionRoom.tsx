@@ -5,6 +5,9 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  Edit3,
   GripVertical,
   Plus,
   Search,
@@ -23,7 +26,9 @@ import {
   type WorkItemStatus,
   type WorkspaceMember,
 } from '../../types/studio';
+import { StudioContextMenu, type ContextMenuState } from '../ui/StudioContextMenu';
 import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
+import { StudioSegmentedControl } from '../ui/StudioSegmentedControl';
 import { StudioSelect } from '../ui/StudioSelect';
 import { StudioTooltip } from '../ui/StudioTooltip';
 
@@ -36,6 +41,10 @@ interface WorkDivisionRoomProps {
   onOpenCanvas: (canvasId: string) => void;
   initialSelectedId?: string | null;
   onSelectedIdChange?: (id: string | null) => void;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
   practiceMode?: boolean;
 }
 
@@ -64,9 +73,14 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
   onOpenCanvas,
   initialSelectedId = null,
   onSelectedIdChange,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
   practiceMode = false,
 }) => {
   const { toast, registerDirtyDraft } = useStudioFeedback();
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [items, setItems] = useState<WorkItem[]>(() =>
     practiceMode ? getTutorialSandboxState()?.workItems || [] : getCachedWorkItems()
   );
@@ -500,6 +514,47 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           setDraggingId(null);
           setDropZoneKey(null);
         }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            items: [
+              { type: 'label', id: 'hdr', label: item.title },
+              {
+                id: 'open',
+                label: 'Open Details',
+                icon: <Edit3 className="w-3.5 h-3.5" />,
+                onSelect: () => selectItem(item.id),
+              },
+              {
+                id: 'toggle-done',
+                label: isDone ? 'Reopen to In Progress' : 'Mark as Done',
+                icon: <Check className="w-3.5 h-3.5" />,
+                onSelect: () => {
+                  const nextStatus: WorkItemStatus = isDone ? 'in-progress' : 'done';
+                  void handleDropToStatus(nextStatus, item.id);
+                },
+              },
+              { type: 'separator', id: 'sep-status' },
+              { type: 'label', id: 'lbl-status', label: 'Move Status' },
+              ...COLUMNS.filter((c) => c.id !== item.status).map((c) => ({
+                id: `st-${c.id}`,
+                label: c.label,
+                onSelect: () => void handleDropToStatus(c.id, item.id),
+              })),
+              { type: 'separator', id: 'sep-danger' },
+              {
+                id: 'archive',
+                label: 'Archive to Trash',
+                danger: true,
+                icon: <Archive className="w-3.5 h-3.5" />,
+                onSelect: () => void handleArchiveSelected(item),
+              },
+            ],
+          });
+        }}
         onClick={() => selectItem(item.id)}
         role="button"
         tabIndex={0}
@@ -574,33 +629,47 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
   return (
     <div className="relative flex flex-col h-full w-full bg-[#F6F6F4] dark:bg-[#0D0F12] overflow-hidden">
       {/* Focused Single-Row Header */}
-      <header className="h-12 px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-12 px-4 sm:px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white/90 dark:bg-[#13161B]/90 backdrop-blur-md flex items-center justify-between gap-4 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {(onGoBack || onGoForward) && (
+            <div className="hidden sm:inline-flex items-center gap-0.5 pr-0.5">
+              <StudioTooltip label="Back" shortcut="Alt+Left" side="bottom">
+                <button
+                  type="button"
+                  aria-label="Go back"
+                  disabled={!canGoBack}
+                  onClick={() => onGoBack?.()}
+                  className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </StudioTooltip>
+              <StudioTooltip label="Forward" shortcut="Alt+Right" side="bottom">
+                <button
+                  type="button"
+                  aria-label="Go forward"
+                  disabled={!canGoForward}
+                  onClick={() => onGoForward?.()}
+                  className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </StudioTooltip>
+            </div>
+          )}
           <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] shrink-0">
             Work Division
           </span>
-          <div className="flex items-center gap-1 p-0.5 rounded-md bg-[#F6F6F4] dark:bg-[#0D0F12] border border-[#DFE1DC] dark:border-[#252A34]">
-            {(
-              [
-                { id: 'board', label: 'Board' },
-                { id: 'members', label: 'By Teammate' },
-                { id: 'deps', label: 'Dependencies' },
-              ] as const
-            ).map((v) => (
-              <button
-                key={v.id}
-                type="button"
-                onClick={() => setView(v.id)}
-                className={`studio-press px-2.5 py-1 text-xs font-medium rounded cursor-pointer whitespace-nowrap ${
-                  view === v.id
-                    ? 'bg-white dark:bg-[#191D24] text-[#14171C] dark:text-[#ECEFF4] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                    : 'text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
-                }`}
-              >
-                {v.label}
-              </button>
-            ))}
-          </div>
+          <StudioSegmentedControl<'board' | 'members' | 'deps'>
+            value={view}
+            onChange={setView}
+            ariaLabel="Work division view"
+            options={[
+              { id: 'board', label: 'Board' },
+              { id: 'members', label: 'By Teammate' },
+              { id: 'deps', label: 'Dependencies' },
+            ]}
+          />
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
@@ -1074,7 +1143,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
       {selected && (
         <aside
           aria-label="Work item details"
-          className={`studio-drawer-right-in fixed ${practiceMode ? 'top-[84px]' : 'top-12'} right-0 bottom-0 w-full max-w-[380px] z-30 border-l border-[#DFE1DC] dark:border-[#252A34] bg-white/98 dark:bg-[#13161B]/98 backdrop-blur-xl flex flex-col shadow-xl`}
+          className={`studio-drawer-right-in studio-glass-strong fixed ${practiceMode ? 'top-[84px]' : 'top-12'} right-0 bottom-0 w-full max-w-[380px] z-30 border-l flex flex-col`}
         >
           <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-[#E7E8E4] dark:border-[#222730]">
             <div className="flex items-center gap-2">
@@ -1326,6 +1395,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           </div>
         </aside>
       )}
+      <StudioContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
     </div>
   );
 };

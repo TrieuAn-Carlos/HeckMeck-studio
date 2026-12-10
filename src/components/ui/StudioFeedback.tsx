@@ -240,7 +240,7 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
                   pausedRef.current.delete(item.id);
                   scheduleDismiss(item.id, 1800);
                 }}
-                className="studio-toast-in pointer-events-auto w-full rounded-[12px] border border-black/10 dark:border-white/10 bg-white/94 dark:bg-[#161A22]/94 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.22)] px-3.5 py-2.5 flex items-center gap-2.5 text-[#14171C] dark:text-[#F2F4F8]"
+                className="studio-toast-in studio-glass-strong pointer-events-auto w-full rounded-[13px] px-3.5 py-2.5 flex items-center gap-2.5 text-[#14171C] dark:text-[#F2F4F8]"
               >
                 <span className="shrink-0">
                   {item.tone === 'success' ? (
@@ -314,7 +314,7 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="studio-modal-in w-full max-w-[388px] rounded-[14px] border border-[#E2E4DF] dark:border-[#242934] bg-white dark:bg-[#14171D] shadow-[0_24px_64px_rgba(0,0,0,0.34)] p-6 text-[#14171C] dark:text-[#ECEFF4]"
+              className="studio-modal-in studio-glass-strong w-full max-w-[388px] rounded-[16px] p-6 text-[#14171C] dark:text-[#ECEFF4]"
             >
               <h3
                 id="studio-confirm-title"

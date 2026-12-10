@@ -4,7 +4,9 @@ import {
   Archive,
   ArrowUpRight,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
+  Edit3,
   Folder,
   GitBranch,
   GripVertical,
@@ -19,6 +21,7 @@ import { db } from '../../lib/firebase';
 import { stringArraysEqual } from '../../lib/katexCache';
 import { extractMarkdownHeadings, type WikiLinkTarget } from '../../lib/markdownMath';
 import { getCachedCanvasData } from '../../lib/studioCache';
+import { computeTreeKeyAction, isEditableTarget, type FlatTreeRow } from '../../lib/studioNavigation';
 import { getTutorialSandboxState } from '../../lib/tutorialSandboxStore';
 import { createArchitectureNode, updateArchitectureNode } from '../../lib/workspaceService';
 import {
@@ -30,8 +33,11 @@ import {
   type WorkspaceMember,
 } from '../../types/studio';
 import { FloatingTocRail, TocOutlineButton } from '../ui/FloatingTocOutline';
+import { StudioContextMenu, type ContextMenuState } from '../ui/StudioContextMenu';
 import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
 import { StudioMarkdownEditor, type MarkdownEditorMode } from '../ui/StudioMarkdownEditor';
+import { StudioResizeHandle, useResizablePanel } from '../ui/StudioResizeHandle';
+import { StudioSegmentedControl } from '../ui/StudioSegmentedControl';
 import { StudioSelect } from '../ui/StudioSelect';
 import { StudioTooltip } from '../ui/StudioTooltip';
 
@@ -43,6 +49,10 @@ interface ArchitectureRoomProps {
   selectedNodeId: string | null;
   onSelectNode: (id: string | null) => void;
   onOpenCanvas: (canvasId: string) => void;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
   practiceMode?: boolean;
 }
 
@@ -83,6 +93,10 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
   selectedNodeId,
   onSelectNode,
   onOpenCanvas,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
   practiceMode = false,
 }) => {
   const { toast, registerDirtyDraft } = useStudioFeedback();
@@ -91,6 +105,13 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
   const selected = (selectedNodeId ? nodeMap.get(selectedNodeId) : null) || activeNodes[0] || null;
 
   const [treeOpen, setTreeOpen] = useState(true);
+  const {
+    width: sidebarWidth,
+    isDragging: isResizingSidebar,
+    startResize: startSidebarResize,
+    resetWidth: resetSidebarWidth,
+  } = useResizablePanel('heckmeck-arch-sidebar-w', 276, 210, 440);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [viewMode, setViewMode] = useState<'spec' | 'map'>('spec');
   const [notesMode, setNotesMode] = useState<MarkdownEditorMode>('read');
   const [search, setSearch] = useState('');
@@ -128,7 +149,35 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
   const [saving, setSaving] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const linkedCacheRef = useRef<Map<string, CanvasMeta[]>>(new Map());
+
+  // VS Code shortcuts: Cmd/Ctrl+B toggles tree sidebar; F2 focuses rename field
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.isContentEditable;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+        if (inInput) return;
+        e.preventDefault();
+        setTreeOpen((v) => !v);
+        return;
+      }
+      if (e.key === 'F2' && !inInput && selected) {
+        e.preventDefault();
+        setViewMode('spec');
+        window.requestAnimationFrame(() => {
+          nameInputRef.current?.focus();
+          nameInputRef.current?.select();
+        });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selected]);
   const nonArchivedCanvases = useMemo(
     () => canvases.filter((c) => !c.archived).slice(0, 12),
     [canvases]
@@ -457,6 +506,105 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
 
   const draggedNode = draggedId ? nodeMap.get(draggedId) || null : null;
 
+  const visibleFlatRows = useMemo<FlatTreeRow[]>(() => {
+    const out: FlatTreeRow[] = [];
+    const walk = (parentId: string) => {
+      const children = childrenByParent.get(parentId) || [];
+      for (const node of children) {
+        const sub = childrenByParent.get(node.id) || [];
+        const isClosed = Boolean(collapsed[node.id]);
+        out.push({
+          id: node.id,
+          parentId: parentId || undefined,
+          hasChildren: sub.length > 0,
+          isCollapsed: isClosed,
+        });
+        if (!isClosed && sub.length > 0) {
+          walk(node.id);
+        }
+      }
+    };
+    walk('');
+    return out;
+  }, [childrenByParent, collapsed]);
+
+  const handleTreeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey || e.metaKey || e.ctrlKey || isEditableTarget(e.target)) return;
+    if (e.key === 'F2' && selected) {
+      e.preventDefault();
+      setViewMode('spec');
+      window.requestAnimationFrame(() => {
+        nameInputRef.current?.focus();
+        nameInputRef.current?.select();
+      });
+      return;
+    }
+    const action = computeTreeKeyAction(visibleFlatRows, selected?.id || null, e.key);
+    if (action.type === 'none') return;
+    e.preventDefault();
+    if (action.type === 'select') {
+      handleSelectEntity(action.id);
+    } else if (action.type === 'expand') {
+      setCollapsed((c) => ({ ...c, [action.id]: false }));
+    } else if (action.type === 'collapse') {
+      setCollapsed((c) => ({ ...c, [action.id]: true }));
+    }
+  };
+
+  const openNodeContextMenu = (e: React.MouseEvent, node: ArchitectureNode, hasChildren: boolean) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const isClosed = Boolean(collapsed[node.id]);
+    const defaultChildKind: ArchNodeKind = node.kind === 'layer' ? 'package' : 'class';
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { type: 'label', id: 'hdr', label: `${node.name} · ${KIND_LABELS[node.kind]}` },
+        {
+          id: 'add-child',
+          label: 'New Child Entity',
+          icon: <Plus className="w-3.5 h-3.5" />,
+          onSelect: () => {
+            setAddingUnder(node.id);
+            setNewKind(defaultChildKind);
+          },
+        },
+        {
+          id: 'rename',
+          label: 'Rename',
+          shortcut: 'F2',
+          icon: <Edit3 className="w-3.5 h-3.5" />,
+          onSelect: () => {
+            handleSelectEntity(node.id);
+            window.requestAnimationFrame(() => {
+              nameInputRef.current?.focus();
+              nameInputRef.current?.select();
+            });
+          },
+        },
+        ...(hasChildren
+          ? [
+              {
+                id: 'toggle-collapse',
+                label: isClosed ? 'Expand Children' : 'Collapse Children',
+                icon: isClosed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />,
+                onSelect: () => setCollapsed((c) => ({ ...c, [node.id]: !c[node.id] })),
+              },
+            ]
+          : []),
+        { type: 'separator', id: 'sep-danger' },
+        {
+          id: 'archive',
+          label: 'Archive to Trash',
+          danger: true,
+          icon: <Archive className="w-3.5 h-3.5" />,
+          onSelect: () => void handleArchiveSelected(node),
+        },
+      ],
+    });
+  };
+
   const renderTree = (parentId: string, depth: number): React.ReactNode => {
     const children = childrenByParent.get(parentId) || [];
     return children.map((node) => {
@@ -503,6 +651,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
               const rawId = e.dataTransfer.getData('text/plain');
               void handleDropOnParent(node.id, rawId);
             }}
+            onContextMenu={(e) => openNodeContextMenu(e, node, sub.length > 0)}
             onClick={() => handleSelectEntity(node.id)}
             style={{ paddingLeft: `${depth * 14 + 6}px` }}
             className={`group flex items-center gap-1 pr-2 py-1.5 text-xs rounded-md cursor-pointer transition-colors ${
@@ -592,9 +741,13 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
 
   return (
     <div className="flex h-full w-full bg-[#F6F6F4] dark:bg-[#0D0F12] overflow-hidden">
-      {/* Collapsible Hierarchical Java Tree */}
+      {/* Collapsible & Resizable Hierarchical Java Tree */}
       {treeOpen && (
-        <aside className="studio-drawer-left-in w-[276px] shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
+        <>
+        <aside
+          style={{ width: `${sidebarWidth}px` }}
+          className="studio-drawer-left-in shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col"
+        >
           <div className="px-3 py-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
               Java Architecture
@@ -713,7 +866,11 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
           )}
 
           <div
-            className="flex-1 overflow-y-auto p-2 space-y-0.5"
+            tabIndex={0}
+            role="tree"
+            aria-label="Java architecture hierarchy"
+            onKeyDown={handleTreeKeyDown}
+            className="flex-1 overflow-y-auto p-2 space-y-0.5 focus:outline-none"
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               const rawId = e.dataTransfer.getData('text/plain');
@@ -750,47 +907,65 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
             ) : null}
           </div>
         </aside>
+        <StudioResizeHandle
+          edge="right"
+          isDragging={isResizingSidebar}
+          onPointerDown={(e) => startSidebarResize(e, 'right')}
+          onDoubleClick={resetSidebarWidth}
+          ariaLabel="Resize Java Architecture sidebar"
+        />
+        </>
       )}
 
       {/* Primary Technical Design Viewport */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <header className="h-12 px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <StudioTooltip label={treeOpen ? 'Hide hierarchy tree' : 'Show hierarchy tree'} side="bottom">
+        <header className="h-12 px-4 sm:px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white/90 dark:bg-[#13161B]/90 backdrop-blur-md flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <StudioTooltip label={treeOpen ? 'Hide hierarchy tree' : 'Show hierarchy tree'} shortcut="Mod+B" side="bottom">
               <button
                 type="button"
+                aria-label="Toggle hierarchy tree"
                 onClick={() => setTreeOpen((v) => !v)}
                 className="studio-press p-1.5 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] transition-colors cursor-pointer"
               >
                 <PanelLeft className="w-4 h-4" />
               </button>
             </StudioTooltip>
-            <div className="flex items-center gap-1 p-0.5 rounded-md bg-[#F6F6F4] dark:bg-[#0D0F12] border border-[#DFE1DC] dark:border-[#252A34]">
-              <button
-                type="button"
-                onClick={() => setViewMode('spec')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
-                  viewMode === 'spec'
-                    ? 'bg-white dark:bg-[#191D24] text-[#14171C] dark:text-[#ECEFF4]'
-                    : 'text-[#5B6370] dark:text-[#8E98A8]'
-                }`}
-              >
-                <Folder className="w-3.5 h-3.5" />
-                Specification
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('map')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
-                  viewMode === 'map'
-                    ? 'bg-white dark:bg-[#191D24] text-[#14171C] dark:text-[#ECEFF4]'
-                    : 'text-[#5B6370] dark:text-[#8E98A8]'
-                }`}
-              >
-                <Layers className="w-3.5 h-3.5" />
-                Layer Map
-              </button>
-            </div>
+            {(onGoBack || onGoForward) && (
+              <div className="hidden sm:inline-flex items-center gap-0.5 pr-1">
+                <StudioTooltip label="Back" shortcut="Alt+Left" side="bottom">
+                  <button
+                    type="button"
+                    aria-label="Go back"
+                    disabled={!canGoBack}
+                    onClick={() => onGoBack?.()}
+                    className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                </StudioTooltip>
+                <StudioTooltip label="Forward" shortcut="Alt+Right" side="bottom">
+                  <button
+                    type="button"
+                    aria-label="Go forward"
+                    disabled={!canGoForward}
+                    onClick={() => onGoForward?.()}
+                    className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </StudioTooltip>
+              </div>
+            )}
+            <StudioSegmentedControl<'spec' | 'map'>
+              value={viewMode}
+              onChange={setViewMode}
+              ariaLabel="Architecture view mode"
+              options={[
+                { id: 'spec', label: 'Specification', icon: <Folder className="w-3.5 h-3.5" /> },
+                { id: 'map', label: 'Layer Map', icon: <Layers className="w-3.5 h-3.5" /> },
+              ]}
+            />
           </div>
 
           <div className="flex items-center gap-2.5 text-xs text-[#5B6370] dark:text-[#8E98A8]">
@@ -957,6 +1132,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
 
                   <div className="flex items-center justify-between gap-4">
                     <input
+                      ref={nameInputRef}
                       type="text"
                       data-tour="arch-name-input"
                       value={nameDraft}
@@ -1268,6 +1444,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
           </div>
         )}
       </main>
+      <StudioContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
     </div>
   );
 };

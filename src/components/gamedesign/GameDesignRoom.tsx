@@ -3,6 +3,10 @@ import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import {
   Archive,
   ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+  Edit3,
+  FolderInput,
   GripVertical,
   Image as ImageIcon,
   PanelLeft,
@@ -12,6 +16,7 @@ import {
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { getCachedGameDocs, setCachedGameDocs } from '../../lib/studioCache';
+import { computeTreeKeyAction, isEditableTarget, type FlatTreeRow } from '../../lib/studioNavigation';
 import { getTutorialSandboxState, subscribeTutorialSandbox } from '../../lib/tutorialSandboxStore';
 import { extractMarkdownHeadings, type WikiLinkTarget } from '../../lib/markdownMath';
 import { createGameDesignDoc, updateGameDesignDoc } from '../../lib/workspaceService';
@@ -26,12 +31,14 @@ import {
 } from '../../types/studio';
 import { CanvasPreviewEmbed } from '../CanvasPreviewEmbed';
 import { FloatingTocRail, TocOutlineButton } from '../ui/FloatingTocOutline';
+import { StudioContextMenu, type ContextMenuState } from '../ui/StudioContextMenu';
 import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
 import {
   StudioMarkdownEditor,
   StudioMarkdownModeSwitch,
   type MarkdownEditorMode,
 } from '../ui/StudioMarkdownEditor';
+import { StudioResizeHandle, useResizablePanel } from '../ui/StudioResizeHandle';
 import { StudioSelect } from '../ui/StudioSelect';
 import { StudioTooltip } from '../ui/StudioTooltip';
 
@@ -43,6 +50,10 @@ interface GameDesignRoomProps {
   onOpenArchEntity: (archId: string) => void;
   initialSelectedId?: string | null;
   onSelectedIdChange?: (id: string | null) => void;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
   practiceMode?: boolean;
 }
 
@@ -64,6 +75,10 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
   onOpenArchEntity,
   initialSelectedId = null,
   onSelectedIdChange,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
   practiceMode = false,
 }) => {
   const { toast, registerDirtyDraft } = useStudioFeedback();
@@ -105,6 +120,13 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
   }, [selected?.id, onSelectedIdChange]);
 
   const [outlineOpen, setOutlineOpen] = useState(true);
+  const {
+    width: sidebarWidth,
+    isDragging: isResizingSidebar,
+    startResize: startSidebarResize,
+    resetWidth: resetSidebarWidth,
+  } = useResizablePanel('heckmeck-gdd-sidebar-w', 264, 200, 420);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [mode, setMode] = useState<MarkdownEditorMode>('read');
   const [search, setSearch] = useState('');
   const [titleDraft, setTitleDraft] = useState('');
@@ -115,10 +137,33 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
   const [brokenUrls, setBrokenUrls] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
 
+  // Drag-and-drop state for moving specs across categories
+  const [draggingDocId, setDraggingDocId] = useState<string | null>(null);
+  const [dropCategory, setDropCategory] = useState<GameDesignCategory | null>(null);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
-    if (!addingCat) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.isContentEditable;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+        if (inInput) return;
+        e.preventDefault();
+        setOutlineOpen((v) => !v);
+        return;
+      }
+      if (e.key === 'F2' && !inInput && selected) {
+        e.preventDefault();
+        titleInputRef.current?.focus();
+        titleInputRef.current?.select();
+        return;
+      }
+      if (e.key === 'Escape' && addingCat) {
         e.preventDefault();
         setAddingCat(null);
         setNewDocTitle('');
@@ -126,13 +171,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [addingCat]);
-
-  // Drag-and-drop state for moving specs across categories
-  const [draggingDocId, setDraggingDocId] = useState<string | null>(null);
-  const [dropCategory, setDropCategory] = useState<GameDesignCategory | null>(null);
-
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  }, [addingCat, selected]);
 
   const archMap = useMemo(() => new Map(archNodes.map((a) => [a.id, a])), [archNodes]);
   const canvasMap = useMemo(() => new Map(canvases.map((c) => [c.id, c])), [canvases]);
@@ -294,11 +333,108 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
 
   const saveLabel = saving ? 'Saving…' : isDirty ? 'Unsaved' : 'Saved';
 
+  const visibleSpecRows = useMemo<FlatTreeRow[]>(() => {
+    const out: FlatTreeRow[] = [];
+    for (const cat of GAME_DESIGN_CATEGORIES) {
+      for (const d of activeDocs) {
+        if (d.category !== cat.id) continue;
+        if (
+          lowerSearch &&
+          !d.title.toLowerCase().includes(lowerSearch) &&
+          !d.content.toLowerCase().includes(lowerSearch)
+        ) {
+          continue;
+        }
+        out.push({ id: d.id });
+      }
+    }
+    return out;
+  }, [activeDocs, lowerSearch]);
+
+  const handleSidebarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey || e.metaKey || e.ctrlKey || isEditableTarget(e.target)) return;
+    if (e.key === 'F2' && selected) {
+      e.preventDefault();
+      titleInputRef.current?.focus();
+      titleInputRef.current?.select();
+      return;
+    }
+    const action = computeTreeKeyAction(visibleSpecRows, selected?.id || null, e.key);
+    if (action.type === 'select') {
+      e.preventDefault();
+      handleSelectDoc(action.id);
+    }
+  };
+
+  const openCategoryContextMenu = (e: React.MouseEvent, catId: GameDesignCategory, label: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { type: 'label', id: 'hdr', label },
+        {
+          id: 'new-spec',
+          label: `New ${label} Spec`,
+          icon: <Plus className="w-3.5 h-3.5" />,
+          onSelect: () => setAddingCat(catId),
+        },
+      ],
+    });
+  };
+
+  const openDocContextMenu = (e: React.MouseEvent, docItem: GameDesignDoc) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const otherCats = GAME_DESIGN_CATEGORIES.filter((c) => c.id !== docItem.category);
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { type: 'label', id: 'hdr', label: docItem.title },
+        {
+          id: 'rename',
+          label: 'Rename',
+          shortcut: 'F2',
+          icon: <Edit3 className="w-3.5 h-3.5" />,
+          onSelect: () => {
+            handleSelectDoc(docItem.id);
+            window.requestAnimationFrame(() => {
+              titleInputRef.current?.focus();
+              titleInputRef.current?.select();
+            });
+          },
+        },
+        { type: 'separator', id: 'sep-move' },
+        { type: 'label', id: 'lbl-move', label: 'Move to Category' },
+        ...otherCats.map((c) => ({
+          id: `cat-${c.id}`,
+          label: c.label,
+          icon: <FolderInput className="w-3.5 h-3.5" />,
+          onSelect: () => void handleMoveCategory(docItem, c.id),
+        })),
+        { type: 'separator', id: 'sep-danger' },
+        {
+          id: 'archive',
+          label: 'Archive to Trash',
+          danger: true,
+          icon: <Archive className="w-3.5 h-3.5" />,
+          onSelect: () => void handleArchiveSelected(docItem),
+        },
+      ],
+    });
+  };
+
   return (
     <div className="flex h-full w-full bg-[#F6F6F4] dark:bg-[#0D0F12] overflow-hidden">
-      {/* Collapsible Section Outline with Search & Drag-and-Drop Categories */}
+      {/* Collapsible & Resizable Section Outline */}
       {outlineOpen && (
-        <aside className="studio-drawer-left-in w-[264px] shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col">
+        <>
+        <aside
+          style={{ width: `${sidebarWidth}px` }}
+          className="studio-drawer-left-in shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col"
+        >
           <div className="px-3.5 py-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-center justify-between">
             <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
               Game Design Room
@@ -331,7 +467,13 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-2 space-y-2.5">
+          <div
+            tabIndex={0}
+            role="tree"
+            aria-label="Game design specifications"
+            onKeyDown={handleSidebarKeyDown}
+            className="flex-1 overflow-y-auto p-2 space-y-2.5 focus:outline-none"
+          >
             {GAME_DESIGN_CATEGORIES.map((cat) => {
               const items = activeDocs.filter(
                 (d) =>
@@ -378,7 +520,10 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                       : ''
                   }`}
                 >
-                  <div className="flex items-center justify-between px-1.5 py-1">
+                  <div
+                    onContextMenu={(e) => openCategoryContextMenu(e, cat.id, cat.label)}
+                    className="flex items-center justify-between px-1.5 py-1"
+                  >
                     <span className="text-[11px] font-medium text-[#5B6370] dark:text-[#8E98A8] truncate">
                       {cat.label}
                     </span>
@@ -451,6 +596,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                             setDraggingDocId(null);
                             setDropCategory(null);
                           }}
+                          onContextMenu={(e) => openDocContextMenu(e, docItem)}
                           onClick={() => handleSelectDoc(docItem.id)}
                           className={`group flex items-center gap-1.5 px-1.5 py-1.5 rounded text-xs transition-colors cursor-pointer ${
                             isDragging
@@ -495,13 +641,21 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
               )}
           </div>
         </aside>
+        <StudioResizeHandle
+          edge="right"
+          isDragging={isResizingSidebar}
+          onPointerDown={(e) => startSidebarResize(e, 'right')}
+          onDoubleClick={resetSidebarWidth}
+          ariaLabel="Resize Game Design sidebar"
+        />
+        </>
       )}
 
       {/* Centered Editorial Specification Surface */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <header className="h-12 px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <StudioTooltip label={outlineOpen ? 'Hide section outline' : 'Show section outline'} side="bottom">
+        <header className="h-12 px-4 sm:px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white/90 dark:bg-[#13161B]/90 backdrop-blur-md flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <StudioTooltip label={outlineOpen ? 'Hide section outline' : 'Show section outline'} shortcut="Mod+B" side="bottom">
               <button
                 type="button"
                 aria-label="Toggle section outline"
@@ -511,7 +665,42 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                 <PanelLeft className="w-4 h-4" />
               </button>
             </StudioTooltip>
+            {(onGoBack || onGoForward) && (
+              <div className="hidden sm:inline-flex items-center gap-0.5 pr-1">
+                <StudioTooltip label="Back" shortcut="Alt+Left" side="bottom">
+                  <button
+                    type="button"
+                    aria-label="Go back"
+                    disabled={!canGoBack}
+                    onClick={() => onGoBack?.()}
+                    className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                </StudioTooltip>
+                <StudioTooltip label="Forward" shortcut="Alt+Right" side="bottom">
+                  <button
+                    type="button"
+                    aria-label="Go forward"
+                    disabled={!canGoForward}
+                    onClick={() => onGoForward?.()}
+                    className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </StudioTooltip>
+              </div>
+            )}
             {selected && <StudioMarkdownModeSwitch mode={mode} onChange={setMode} />}
+            {selected && (
+              <div className="hidden lg:flex items-center gap-1.5 pl-2 text-xs text-[#6B7280] dark:text-[#8A94A6] min-w-0 truncate">
+                <span className="truncate max-w-[140px]">{CATEGORY_LABEL_MAP[selected.category]}</span>
+                <span className="opacity-50">/</span>
+                <span className="truncate font-medium text-[#14171C] dark:text-[#ECEFF4] max-w-[200px]">
+                  {selected.title}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5 text-xs text-[#5B6370] dark:text-[#8E98A8]">
@@ -574,6 +763,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                 {/* Document Header with Inline Move-to-Category Menu */}
                 <div className="space-y-3 pb-5 border-b border-[#DFE1DC] dark:border-[#252A34]">
                   <input
+                    ref={titleInputRef}
                     type="text"
                     value={titleDraft}
                     onChange={(e) => setTitleDraft(e.target.value)}
@@ -823,6 +1013,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
           </div>
         )}
       </main>
+      <StudioContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
     </div>
   );
 };

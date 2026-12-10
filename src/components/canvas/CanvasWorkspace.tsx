@@ -3,8 +3,12 @@ import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import {
   Archive,
   ArrowLeftRight,
+  ArrowUpRight,
   Box,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -13,6 +17,7 @@ import {
   Frame,
   GitBranch,
   Grid,
+  Group,
   Hand,
   Image as ImageIcon,
   Layers,
@@ -31,6 +36,7 @@ import {
   Trash2,
   Type,
   Undo2,
+  Ungroup,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import {
@@ -98,6 +104,9 @@ import {
 } from './StudioSelect';
 import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
 import { StudioTooltip } from '../ui/StudioTooltip';
+import { StudioContextMenu, type ContextMenuItem, type ContextMenuState } from '../ui/StudioContextMenu';
+import { useResizablePanel } from '../ui/StudioResizeHandle';
+import { computeCanvasArrowAction } from '../../lib/studioNavigation';
 
 interface CanvasWorkspaceProps {
   uid: string;
@@ -108,6 +117,10 @@ interface CanvasWorkspaceProps {
   isDark: boolean;
   onOpenArchEntity: (archId: string) => void;
   onToggleStudioNav: () => void;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
   practiceMode?: boolean;
 }
 
@@ -149,6 +162,7 @@ interface CanvasEdgeItemProps {
   isDark: boolean;
   onSelectEdge: (edgeId: string) => void;
   onStartReattach: (e: React.PointerEvent, edgeId: string, endpoint: 'source' | 'target') => void;
+  onContextMenuEdge?: (e: React.MouseEvent, edgeId: string) => void;
 }
 
 const CanvasEdgeItem = React.memo<CanvasEdgeItemProps>(
@@ -163,6 +177,7 @@ const CanvasEdgeItem = React.memo<CanvasEdgeItemProps>(
     isDark,
     onSelectEdge,
     onStartReattach,
+    onContextMenuEdge,
   }) => {
     const geom = buildEdgePath(edge, sourceEl, targetEl, {
       parallelIndex: parallelSlot?.index,
@@ -172,7 +187,15 @@ const CanvasEdgeItem = React.memo<CanvasEdgeItemProps>(
     const markers = getEdgeMarkerIds(edge.relationType);
 
     return (
-      <g className="pointer-events-auto cursor-pointer">
+      <g
+        className="pointer-events-auto cursor-pointer"
+        onContextMenu={(e) => {
+          if (!onContextMenuEdge) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenuEdge(e, edge.id);
+        }}
+      >
         {/* Wide invisible hit target */}
         <path
           d={geom.d}
@@ -180,6 +203,10 @@ const CanvasEdgeItem = React.memo<CanvasEdgeItemProps>(
           stroke="transparent"
           strokeWidth={14}
           onPointerDown={(e) => {
+            if (e.button === 2) {
+              e.stopPropagation();
+              return;
+            }
             e.stopPropagation();
             onSelectEdge(edge.id);
           }}
@@ -286,9 +313,20 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   isDark,
   onOpenArchEntity,
   onToggleStudioNav,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
   practiceMode = false,
 }) => {
   const { toast } = useStudioFeedback();
+  const {
+    width: explorerWidth,
+    isDragging: resizingExplorer,
+    startResize: startResizeExplorer,
+    resetWidth: resetExplorerWidth,
+  } = useResizablePanel('heckmeck-canvas-explorer-w', 268, 212, 420);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const activeCanvases = useMemo(() => canvases.filter((c) => !c.archived), [canvases]);
   const currentCanvas = activeCanvases.find((c) => c.id === activeCanvasId) || activeCanvases[0] || null;
   const effectiveCanvasId = currentCanvas?.id || null;
@@ -807,15 +845,161 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     });
   }, []);
 
-  // Keyboard shortcuts
+  // Arrow-key nudging moves elements instantly but saves once per burst: holding a key must never
+  // become one Firestore write (and one undo step) per key repeat.
+  const pendingNudgeRef = useRef<{
+    canvasId: string;
+    boxes: Map<string, { fromX: number; fromY: number; x: number; y: number; rev: number }>;
+    timer: number;
+  } | null>(null);
+
+  const flushNudge = useCallback(() => {
+    const pending = pendingNudgeRef.current;
+    if (!pending) return;
+    pendingNudgeRef.current = null;
+    window.clearTimeout(pending.timer);
+    const { canvasId } = pending;
+    const boxes = Array.from(pending.boxes.entries()).filter(([, b]) => b.x !== b.fromX || b.y !== b.fromY);
+    if (boxes.length === 0) return;
+    const save = (target: 'from' | 'to', revOffset: number) =>
+      runSave(() =>
+        batchUpdateCanvasElements(
+          uid,
+          canvasId,
+          boxes.map(([id, b]) => ({
+            id,
+            updates: {
+              x: target === 'from' ? b.fromX : b.x,
+              y: target === 'from' ? b.fromY : b.y,
+              rev: b.rev + revOffset,
+            },
+          }))
+        )
+      );
+    void save('to', 1);
+    pushHistory({ undo: () => save('from', 2), redo: () => save('to', 3) });
+  }, [pushHistory, runSave, uid]);
+
+  const cancelPendingNudge = useCallback((): boolean => {
+    const pending = pendingNudgeRef.current;
+    if (!pending) return false;
+    pendingNudgeRef.current = null;
+    window.clearTimeout(pending.timer);
+    setElements((prev) =>
+      prev.map((el) => {
+        const box = pending.boxes.get(el.id);
+        return box ? { ...el, x: box.fromX, y: box.fromY } : el;
+      })
+    );
+    return true;
+  }, []);
+
+  const nudgeSelected = useCallback(
+    (dx: number, dy: number) => {
+      const canvasId = effectiveCanvasIdRef.current;
+      if (!canvasId) return;
+      const selected = selectedIdsRef.current;
+      const current = pendingNudgeRef.current;
+      if (
+        current &&
+        (current.canvasId !== canvasId ||
+          current.boxes.size !== selected.size ||
+          !Array.from(selected).every((id) => current.boxes.has(id)))
+      ) {
+        flushNudge();
+      }
+      let pending = pendingNudgeRef.current;
+      if (!pending) {
+        const boxes = new Map(
+          elementsRef.current
+            .filter((el) => selected.has(el.id))
+            .map((el) => [el.id, { fromX: el.x, fromY: el.y, x: el.x, y: el.y, rev: el.rev }])
+        );
+        if (boxes.size === 0) return;
+        pending = { canvasId, boxes, timer: 0 };
+        pendingNudgeRef.current = pending;
+      }
+      pending.boxes.forEach((box) => {
+        box.x += dx;
+        box.y += dy;
+      });
+      const { boxes } = pending;
+      setElements((prev) =>
+        prev.map((el) => {
+          const box = boxes.get(el.id);
+          return box ? { ...el, x: box.x, y: box.y } : el;
+        })
+      );
+      window.clearTimeout(pending.timer);
+      pending.timer = window.setTimeout(flushNudge, 350);
+    },
+    [flushNudge]
+  );
+
+  // Save a pending nudge before any pointer interaction, canvas switch, or unmount
+  useEffect(() => {
+    window.addEventListener('pointerdown', flushNudge, true);
+    return () => {
+      window.removeEventListener('pointerdown', flushNudge, true);
+      flushNudge();
+    };
+  }, [flushNudge, effectiveCanvasId]);
+
+  // Keyboard shortcuts: VS Code Cmd+B, Arrow-key viewport panning (no Hand tool needed) & element nudging
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      const inInput =
+        tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target?.isContentEditable);
       if (e.code === 'Space' && !inInput) {
         setSpaceHeld(true);
       }
       if (inInput) return;
+
+      const isUndo = (e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z';
+      if (isUndo && cancelPendingNudge()) {
+        e.preventDefault();
+        return;
+      }
+      if (!e.key.startsWith('Arrow') && !['Shift', 'Alt', 'Meta', 'Control'].includes(e.key)) {
+        flushNudge();
+      }
+
+      // Cmd/Ctrl+B toggles Canvas Explorer (consistent with VS Code & all other Studio rooms)
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setExplorerOpen((v) => !v);
+        return;
+      }
+
+      // Arrow keys: Pan viewport seamlessly when nothing is selected (or Alt held),
+      // or nudge selected elements precisely on grid when selected.
+      if (
+        !e.metaKey &&
+        !e.ctrlKey &&
+        (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+      ) {
+        e.preventDefault();
+        const currentSelected = selectedIdsRef.current;
+        const action = computeCanvasArrowAction({
+          key: e.key,
+          hasSelection: currentSelected.size > 0,
+          shiftKey: e.shiftKey,
+          altKey: e.altKey,
+          snapToGrid: snapToGridRef.current,
+        });
+        if (action.kind === 'pan') {
+          setViewport((v) => ({
+            ...v,
+            panX: v.panX + action.dx,
+            panY: v.panY + action.dy,
+          }));
+        } else {
+          nudgeSelected(action.dx, action.dy);
+        }
+        return;
+      }
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -851,6 +1035,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       }
       if (e.key === 'Escape') {
         if (distractionFree) setDistractionFree(false);
+        setContextMenu(null);
         setTool('select');
         setConnecting(null);
         setUmlMenuOpen(false);
@@ -869,6 +1054,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         handleDeleteSelected();
         return;
       }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'v') setTool('select');
       else if (k === 'h') setTool('pan');
@@ -902,6 +1088,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     handleResetZoom,
     handleUndo,
     handleUngroupSelected,
+    cancelPendingNudge,
+    flushNudge,
+    nudgeSelected,
     selectedEdgeId,
     selectedIds.size,
   ]);
@@ -927,12 +1116,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
   // Pointer interactions on background canvas (rAF-coalesced at 60fps)
   const handleStagePointerDown = (e: React.PointerEvent) => {
+    setContextMenu(null);
     setUmlMenuOpen(false);
     setDiagramMenuOpen(false);
     setExportMenuOpen(false);
     setEditingId(null);
     editingBaseRevRef.current = null;
 
+    if (e.button === 2) return;
     if (!effectiveCanvasId) return;
 
     // Middle click, Space+drag, or Pan tool
@@ -1629,6 +1820,211 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const edgeStroke = isDark ? '#7B879B' : '#4B5563';
   const canvasBgHex = isDark ? '#0D0F12' : '#F6F6F4';
 
+  const handleStageContextMenu = useCallback(
+    (e: React.MouseEvent) => {
+      // Floating panels keep the native menu (paste, spellcheck) instead of "Add at Cursor"
+      if ((e.target as HTMLElement).closest('aside, button, input, textarea, [contenteditable="true"]')) return;
+      e.preventDefault();
+      if (!effectiveCanvasId) return;
+      const pt = screenToCanvas(e.clientX, e.clientY);
+      const items: ContextMenuItem[] = [
+        { type: 'label', id: 'lbl-add', label: 'Add at Cursor' },
+        {
+          id: 'add-class',
+          label: 'New UML Class',
+          icon: <Box className="w-3.5 h-3.5" />,
+          shortcut: 'C',
+          onSelect: () => void spawnElement('uml-class', pt.x - 110, pt.y - 60),
+        },
+        {
+          id: 'add-sticky',
+          label: 'New Sticky Note',
+          icon: <StickyNote className="w-3.5 h-3.5" />,
+          shortcut: 'N',
+          onSelect: () => void spawnElement('sticky', pt.x - 95, pt.y - 55),
+        },
+        {
+          id: 'add-text',
+          label: 'New Text Label',
+          icon: <Type className="w-3.5 h-3.5" />,
+          shortcut: 'T',
+          onSelect: () => void spawnElement('text', pt.x - 75, pt.y - 20),
+        },
+        {
+          id: 'add-frame',
+          label: 'New Section Frame',
+          icon: <Frame className="w-3.5 h-3.5" />,
+          shortcut: 'F',
+          onSelect: () => void spawnElement('frame', pt.x - 180, pt.y - 120),
+        },
+        { type: 'separator', id: 'sep-view' },
+        {
+          id: 'fit-view',
+          label: 'Fit Diagram to View',
+          icon: <Maximize2 className="w-3.5 h-3.5" />,
+          shortcut: 'Mod+0',
+          onSelect: handleFitView,
+        },
+        {
+          id: 'reset-zoom',
+          label: 'Reset Zoom to 100%',
+          shortcut: 'Mod+1',
+          onSelect: handleResetZoom,
+        },
+        {
+          id: 'toggle-grid',
+          label: snapToGrid ? 'Disable Grid Snapping' : 'Enable Grid Snapping',
+          icon: <Grid className="w-3.5 h-3.5" />,
+          onSelect: () => setSnapToGrid((v) => !v),
+        },
+        {
+          id: 'toggle-explorer',
+          label: explorerOpen ? 'Hide Explorer' : 'Show Explorer',
+          icon: <PanelLeft className="w-3.5 h-3.5" />,
+          shortcut: 'Mod+B',
+          onSelect: () => setExplorerOpen((v) => !v),
+        },
+      ];
+      setContextMenu({ x: e.clientX, y: e.clientY, items });
+    },
+    [effectiveCanvasId, screenToCanvas, spawnElement, handleFitView, handleResetZoom, snapToGrid, explorerOpen]
+  );
+
+  const handleElementContextMenu = useCallback(
+    (e: React.MouseEvent, id: string) => {
+      const el = elementsRef.current.find((item) => item.id === id);
+      if (!el) return;
+      setSelectedEdgeId(null);
+      const currentSel = selectedIdsRef.current;
+      const nextSelectionSize = currentSel.has(id) ? currentSel.size : 1;
+      if (!currentSel.has(id)) {
+        setSelectedIds(new Set([id]));
+      }
+      const disp = resolveElementDisplay(el, archMapRef.current);
+      const isUml = ['uml-class', 'uml-interface', 'uml-enum'].includes(el.kind);
+      const items: ContextMenuItem[] = [
+        { type: 'label', id: 'lbl-el', label: nextSelectionSize > 1 ? `${nextSelectionSize} Elements` : disp.title || el.kind },
+        {
+          id: 'inspect',
+          label: inspectorOpen ? 'Hide Inspector' : 'Inspect Properties',
+          icon: <SlidersHorizontal className="w-3.5 h-3.5" />,
+          onSelect: () => setInspectorOpen((v) => !v),
+        },
+        {
+          id: 'rename',
+          label: 'Edit Inline Text',
+          onSelect: () => stableDoubleClickElement(id),
+        },
+      ];
+      if (disp.linkedNode) {
+        items.push({
+          id: 'open-arch',
+          label: `Open ${disp.linkedNode.name} in Java Arch`,
+          icon: <ArrowUpRight className="w-3.5 h-3.5" />,
+          onSelect: () => onOpenArchEntity(disp.linkedNode!.id),
+        });
+      } else if (isUml) {
+        items.push({
+          id: 'promote-arch',
+          label: 'Promote to Java Architecture',
+          icon: <Link2 className="w-3.5 h-3.5" />,
+          onSelect: () => void handlePromoteToArch(el),
+        });
+      }
+      items.push(
+        { type: 'separator', id: 'sep-ops' },
+        {
+          id: 'dup',
+          label: 'Duplicate',
+          icon: <Copy className="w-3.5 h-3.5" />,
+          shortcut: 'Mod+D',
+          onSelect: () => duplicateRef.current(),
+        }
+      );
+      if (nextSelectionSize > 1) {
+        items.push({
+          id: 'group',
+          label: 'Group Selection',
+          icon: <Group className="w-3.5 h-3.5" />,
+          shortcut: 'Mod+G',
+          onSelect: () => handleGroupSelected(),
+        });
+      }
+      if (el.groupId) {
+        items.push({
+          id: 'ungroup',
+          label: 'Ungroup',
+          icon: <Ungroup className="w-3.5 h-3.5" />,
+          shortcut: 'Mod+Shift+G',
+          onSelect: () => ungroupRef.current(),
+        });
+      }
+      items.push(
+        { type: 'separator', id: 'sep-del' },
+        {
+          id: 'delete',
+          label: nextSelectionSize > 1 ? `Delete ${nextSelectionSize} Items` : 'Delete',
+          icon: <Trash2 className="w-3.5 h-3.5" />,
+          shortcut: 'Del',
+          danger: true,
+          onSelect: () => deleteRef.current(),
+        }
+      );
+      setContextMenu({ x: e.clientX, y: e.clientY, items });
+    },
+    [inspectorOpen, onOpenArchEntity, stableDoubleClickElement, handleGroupSelected, handlePromoteToArch]
+  );
+
+  const handleEdgeContextMenu = useCallback(
+    (e: React.MouseEvent, edgeId: string) => {
+      const edge = edgesRef.current.find((ed) => ed.id === edgeId);
+      if (!edge || !effectiveCanvasIdRef.current) return;
+      const canvasId = effectiveCanvasIdRef.current;
+      setSelectedEdgeId(edgeId);
+      setSelectedIds(new Set());
+      setContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        items: [
+          { type: 'label', id: 'lbl-edge', label: `Connector · ${edge.relationType}` },
+          {
+            id: 'edge-reverse',
+            label: 'Reverse Arrow Direction',
+            icon: <ArrowLeftRight className="w-3.5 h-3.5" />,
+            onSelect: () =>
+              void runSave(() =>
+                updateCanvasEdge(uid, canvasId, edge.id, {
+                  sourceId: edge.targetId,
+                  targetId: edge.sourceId,
+                  sourceAnchor: edge.targetAnchor,
+                  targetAnchor: edge.sourceAnchor,
+                  sourceMultiplicity: edge.targetMultiplicity,
+                  targetMultiplicity: edge.sourceMultiplicity,
+                  rev: edge.rev + 1,
+                })
+              ),
+          },
+          {
+            id: 'edge-inspect',
+            label: 'Inspect Connector',
+            icon: <SlidersHorizontal className="w-3.5 h-3.5" />,
+            onSelect: () => setInspectorOpen(true),
+          },
+          { type: 'separator', id: 'sep-edge-del' },
+          {
+            id: 'edge-delete',
+            label: 'Delete Connector',
+            icon: <Trash2 className="w-3.5 h-3.5" />,
+            shortcut: 'Del',
+            danger: true,
+            onSelect: () => handleDeleteEdgeById(edge.id),
+          },
+        ],
+      });
+    },
+    [runSave, uid, handleDeleteEdgeById]
+  );
+
   return (
     <div
       ref={stageRef}
@@ -1636,6 +2032,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       data-canvas-tool={tool}
       onWheel={handleWheel}
       onPointerDown={handleStagePointerDown}
+      onContextMenu={handleStageContextMenu}
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDropArchOnCanvas}
       className={`relative w-full h-full overflow-hidden select-none bg-[#F6F6F4] dark:bg-[#0D0F12] ${
@@ -1729,6 +2126,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                   isDark={isDark}
                   onSelectEdge={stableSelectEdge}
                   onStartReattach={handleStartReattach}
+                  onContextMenuEdge={handleEdgeContextMenu}
                 />
               );
             })}
@@ -1828,6 +2226,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             onDeleteSelected={stableDeleteSelected}
             onToggleInspector={stableToggleInspector}
             onUngroupSelected={stableUngroupSelected}
+            onContextMenuElement={handleElementContextMenu}
           />
         </div>
       )}
@@ -1847,7 +2246,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           <div
             onPointerDown={(e) => e.stopPropagation()}
             style={{ left, top }}
-            className="studio-popover-in absolute z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-[10px] border border-black/10 dark:border-white/10 bg-white/94 dark:bg-[#161A22]/94 backdrop-blur-xl shadow-[0_10px_28px_rgba(0,0,0,0.22)] select-none"
+            className="studio-popover-in studio-glass-strong absolute z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-[11px] select-none"
           >
             {quickTypes.map((rel) => {
               const active = selectedEdge.relationType === rel.id;
@@ -1974,29 +2373,55 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       {!distractionFree && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className={`fixed left-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/94 dark:bg-[#13161B]/94 backdrop-blur-sm ${
+          className={`studio-glass fixed left-3 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-[11px] ${
             practiceMode ? 'top-12' : 'top-3'
           }`}
         >
+          {onGoBack && onGoForward && (
+            <div className="flex items-center gap-0.5 pr-0.5 mr-0.5 border-r border-black/[0.07] dark:border-white/[0.08]">
+              <StudioTooltip label="Navigate back" side="bottom">
+                <button
+                  type="button"
+                  disabled={!canGoBack}
+                  onClick={onGoBack}
+                  aria-label="Navigate back"
+                  className="studio-press p-1 rounded-[6px] text-[#5B6370] dark:text-[#8E98A8] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-30 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+              </StudioTooltip>
+              <StudioTooltip label="Navigate forward" side="bottom">
+                <button
+                  type="button"
+                  disabled={!canGoForward}
+                  onClick={onGoForward}
+                  aria-label="Navigate forward"
+                  className="studio-press p-1 rounded-[6px] text-[#5B6370] dark:text-[#8E98A8] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-30 cursor-pointer"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </StudioTooltip>
+            </div>
+          )}
           <StudioTooltip label="Switch studio room" side="bottom">
             <button
               type="button"
               data-tour="canvas-menu-btn"
               onClick={onToggleStudioNav}
-              className="studio-press px-2 py-1 text-xs font-semibold tracking-tight text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] rounded transition-colors cursor-pointer whitespace-nowrap"
+              className="studio-press px-2 py-1 text-xs font-semibold tracking-tight text-[#14171C] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] rounded-[7px] transition-colors cursor-pointer whitespace-nowrap"
             >
               Heckmeck
             </button>
           </StudioTooltip>
-          <span className="text-[#DFE1DC] dark:text-[#252A34]">/</span>
-          <StudioTooltip label="Canvases & Java classes" shortcut="B" side="bottom">
+          <span className="text-black/15 dark:text-white/15">/</span>
+          <StudioTooltip label="Canvases & Java classes" shortcut="Mod+B" side="bottom">
             <button
               type="button"
               onClick={() => setExplorerOpen((v) => !v)}
-              className={`studio-press inline-flex items-center gap-1.5 px-2 py-1 text-xs rounded transition-colors cursor-pointer whitespace-nowrap ${
+              className={`studio-press inline-flex items-center gap-1.5 px-2 py-1 text-xs rounded-[7px] transition-colors cursor-pointer whitespace-nowrap ${
                 explorerOpen
                   ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                  : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+                  : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
               }`}
             >
               <PanelLeft className="w-3.5 h-3.5" />
@@ -2004,7 +2429,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             </button>
           </StudioTooltip>
           {currentCanvas && (
-            <span className="hidden sm:inline text-[11px] text-[#5B6370] dark:text-[#8E98A8] px-1.5 whitespace-nowrap">
+            <span className="hidden sm:inline text-[11px] text-[#5B6370] dark:text-[#8E98A8] px-1.5 whitespace-nowrap tabular-nums">
               {syncState === 'saving' ? 'Saving…' : 'Saved'}
             </span>
           )}
@@ -2015,26 +2440,26 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       {!distractionFree && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className={`fixed right-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/94 dark:bg-[#13161B]/94 backdrop-blur-sm ${
+          className={`studio-glass fixed right-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-[11px] ${
             practiceMode ? 'top-12' : 'top-3'
           }`}
         >
-          <StudioTooltip label="Undo" shortcut="Ctrl+Z" side="bottom">
+          <StudioTooltip label="Undo" shortcut="Mod+Z" side="bottom">
             <button
               type="button"
               disabled={undoStack.length === 0}
               onClick={handleUndo}
-              className="studio-press p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-30 transition-colors cursor-pointer"
+              className="studio-press p-1.5 rounded-[7px] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-30 transition-colors cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
             </button>
           </StudioTooltip>
-          <StudioTooltip label="Redo" shortcut="Ctrl+Shift+Z" side="bottom">
+          <StudioTooltip label="Redo" shortcut="Mod+Shift+Z" side="bottom">
             <button
               type="button"
               disabled={redoStack.length === 0}
               onClick={handleRedo}
-              className="studio-press p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-30 transition-colors cursor-pointer"
+              className="studio-press p-1.5 rounded-[7px] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-30 transition-colors cursor-pointer"
             >
               <Redo2 className="w-3.5 h-3.5" />
             </button>
@@ -2045,14 +2470,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setExportMenuOpen((v) => !v)}
-                className="studio-press inline-flex items-center gap-1 px-2 py-1 text-xs text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
+                className="studio-press inline-flex items-center gap-1 px-2 py-1 text-xs text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Export</span>
               </button>
             </StudioTooltip>
             {exportMenuOpen && currentCanvas && (
-              <div className="studio-popover-in absolute right-0 mt-1.5 w-44 py-1 rounded-[10px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.22)] z-40">
+              <div className="studio-popover-in studio-glass-strong absolute right-0 mt-1.5 w-44 p-1 rounded-[11px] z-40">
                 <button
                   type="button"
                   onClick={() => {
@@ -2062,7 +2487,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                     setExportMenuOpen(false);
                     toast({ message: `Exported ${filename}`, tone: 'success' });
                   }}
-                  className="w-full text-left px-3 py-1.5 text-xs hover:bg-black/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-[7px] text-xs hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                 >
                   Export SVG (Vector)
                 </button>
@@ -2075,7 +2500,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                     setExportMenuOpen(false);
                     toast({ message: `Exported ${filename}`, tone: 'success' });
                   }}
-                  className="w-full text-left px-3 py-1.5 text-xs hover:bg-black/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-[7px] text-xs hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                 >
                   Export PNG (2x)
                 </button>
@@ -2087,7 +2512,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setDistractionFree(true)}
-              className="studio-press p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+              className="studio-press p-1.5 rounded-[7px] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
             >
               <EyeOff className="w-3.5 h-3.5" />
             </button>
@@ -2095,12 +2520,34 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Collapsible Floating Explorer Drawer (Collapsed by default while drawing!) */}
+      {/* Collapsible Resizable Floating Explorer Drawer (Collapsed by default while drawing!) */}
       {!distractionFree && explorerOpen && (
         <aside
           onPointerDown={(e) => e.stopPropagation()}
-          className={`studio-drawer-left-in fixed ${practiceMode ? 'top-[92px]' : 'top-14'} left-3 bottom-16 w-[264px] z-30 flex flex-col border border-[#DFE1DC] dark:border-[#252A34] bg-white/96 dark:bg-[#13161B]/96 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.18)] rounded-[12px] overflow-hidden`}
+          style={{ width: `${explorerWidth}px` }}
+          className={`studio-drawer-left-in studio-glass-strong fixed ${practiceMode ? 'top-[92px]' : 'top-14'} left-3 bottom-16 z-30 flex flex-col rounded-[14px] overflow-hidden`}
         >
+          {/* Right-edge drag handle to resize explorer (double-click to reset) */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize canvas explorer"
+            title="Drag to resize · Double-click to reset"
+            onPointerDown={(e) => startResizeExplorer(e, 'right')}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              resetExplorerWidth();
+            }}
+            className="group absolute inset-y-0 right-0 w-[6px] z-20 cursor-col-resize"
+          >
+            <div
+              className={`ml-auto h-full transition-all duration-150 ${
+                resizingExplorer
+                  ? 'w-[2px] bg-blue-500/80'
+                  : 'w-[1px] bg-transparent group-hover:w-[2px] group-hover:bg-blue-500/50'
+              }`}
+            />
+          </div>
           <div className="flex items-center border-b border-[#DFE1DC] dark:border-[#252A34] px-2 pt-2 gap-1">
             <button
               type="button"
@@ -2318,16 +2765,16 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       {!distractionFree && currentCanvas && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/95 dark:bg-[#13161B]/95 backdrop-blur-sm"
+          className="studio-glass fixed bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-[12px]"
         >
-          <ToolBtn active={tool === 'select'} onClick={() => setTool('select')} label="Select" shortcut="V" dataTour="canvas-select-btn">
+          <ToolBtn active={tool === 'select'} onClick={() => setTool('select')} label="Select (Arrow keys pan canvas)" shortcut="V" dataTour="canvas-select-btn">
             <MousePointer2 className="w-3.5 h-3.5" />
           </ToolBtn>
-          <ToolBtn active={tool === 'pan'} onClick={() => setTool('pan')} label="Pan canvas" shortcut="H / Space">
+          <ToolBtn active={tool === 'pan'} onClick={() => setTool('pan')} label="Pan canvas (or use Arrow keys / Space)" shortcut="H">
             <Hand className="w-3.5 h-3.5" />
           </ToolBtn>
 
-          <div className="w-px h-4 bg-[#DFE1DC] dark:bg-[#252A34] mx-1" />
+          <div className="w-px h-4 bg-black/10 dark:bg-white/10 mx-1" />
 
           {/* UML Types Popover */}
           <div className="relative" data-tour="canvas-uml-group">
@@ -2339,10 +2786,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                   setUmlMenuOpen((v) => !v);
                   setDiagramMenuOpen(false);
                 }}
-                className={`studio-press inline-flex items-center gap-1 px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
+                className={`studio-press inline-flex items-center gap-1 px-2 py-1.5 rounded-[8px] text-xs transition-colors cursor-pointer ${
                   tool.startsWith('uml-')
                     ? 'bg-blue-600 text-white'
-                    : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+                    : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
                 }`}
               >
                 <Box className="w-3.5 h-3.5" />
@@ -2353,7 +2800,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             {umlMenuOpen && (
               <div
                 data-tour="canvas-uml-menu"
-                className="studio-popover-up-in absolute bottom-full mb-2 left-0 w-42 py-1 rounded-[10px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.22)]"
+                className="studio-popover-up-in studio-glass-strong absolute bottom-full mb-2 left-0 w-42 p-1 rounded-[11px]"
               >
                 {(
                   [
@@ -2400,7 +2847,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               </button>
             </StudioTooltip>
             {diagramMenuOpen && (
-              <div className="studio-popover-up-in absolute bottom-full mb-2 left-0 w-44 py-1 rounded-[10px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.22)]">
+              <div className="studio-popover-up-in studio-glass-strong absolute bottom-full mb-2 left-0 w-44 p-1 rounded-[11px]">
                 {(
                   [
                     { id: 'sequence-lifeline', label: 'Sequence Lifeline' },
@@ -2482,7 +2929,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           className="fixed bottom-3 right-3 z-30 flex flex-col items-end gap-2"
         >
           {minimapOpen && (
-            <div className="studio-popover-up-in w-48 h-32 rounded-[10px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl shadow-lg p-1.5 overflow-hidden">
+            <div className="studio-popover-up-in studio-glass-strong w-48 h-32 rounded-[12px] p-1.5 overflow-hidden">
               <svg
                 viewBox={`${minimapBounds.minX} ${minimapBounds.minY} ${minimapBounds.width} ${minimapBounds.height}`}
                 className="w-full h-full cursor-pointer"
@@ -2529,12 +2976,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             </div>
           )}
 
-          <div className="flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/94 dark:bg-[#13161B]/94 backdrop-blur-sm text-xs">
+          <div className="studio-glass flex items-center gap-0.5 px-1.5 py-1 rounded-[11px] text-xs">
             <StudioTooltip label={snapToGrid ? 'Grid snapping on' : 'Grid snapping off'} side="top">
               <button
                 type="button"
                 onClick={() => setSnapToGrid((v) => !v)}
-                className={`studio-press p-1 rounded transition-colors cursor-pointer ${
+                className={`studio-press p-1 rounded-[6px] transition-colors cursor-pointer ${
                   snapToGrid ? 'text-blue-600 dark:text-blue-400' : 'text-[#5B6370] dark:text-[#8E98A8]'
                 }`}
               >
@@ -2545,14 +2992,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setMinimapOpen((v) => !v)}
-                className={`studio-press p-1 rounded transition-colors cursor-pointer ${
+                className={`studio-press p-1 rounded-[6px] transition-colors cursor-pointer ${
                   minimapOpen ? 'text-blue-600 dark:text-blue-400' : 'text-[#5B6370] dark:text-[#8E98A8]'
                 }`}
               >
                 <MapIcon className="w-3.5 h-3.5" />
               </button>
             </StudioTooltip>
-            <div className="w-px h-3.5 bg-[#DFE1DC] dark:bg-[#252A34] mx-0.5" />
+            <div className="w-px h-3.5 bg-black/10 dark:bg-white/10 mx-0.5" />
             <StudioTooltip label="Zoom out" side="top">
               <button
                 type="button"
@@ -2562,7 +3009,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                 <Minus className="w-3 h-3" />
               </button>
             </StudioTooltip>
-            <StudioTooltip label="Reset zoom to 100%" shortcut="Ctrl+1" side="top">
+            <StudioTooltip label="Reset zoom to 100%" shortcut="Mod+1" side="top">
               <button
                 type="button"
                 onClick={handleResetZoom}
@@ -2580,7 +3027,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                 <Plus className="w-3 h-3" />
               </button>
             </StudioTooltip>
-            <StudioTooltip label="Fit diagram to viewport" shortcut="Ctrl+0" side="top">
+            <StudioTooltip label="Fit diagram to viewport" shortcut="Mod+0" side="top">
               <button
                 type="button"
                 onClick={handleFitView}
@@ -2592,6 +3039,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           </div>
         </div>
       )}
+
+      {/* Native macOS-style Frosted Right-Click Context Menu */}
+      <StudioContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
     </div>
   );
 };

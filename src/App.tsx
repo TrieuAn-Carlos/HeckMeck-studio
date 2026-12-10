@@ -4,12 +4,15 @@ import { collection, doc, limit, onSnapshot, query } from 'firebase/firestore';
 import {
   BookOpen,
   Boxes,
+  ChevronLeft,
+  ChevronRight,
   Compass,
   FolderKanban,
   GraduationCap,
   Home,
   Keyboard,
   LogOut,
+  Monitor,
   Moon,
   PenTool,
   Search,
@@ -68,6 +71,16 @@ import { StudioFeedbackProvider, useStudioFeedback } from './components/ui/Studi
 import { CommandPalette } from './components/ui/CommandPalette';
 import { StudioTooltip } from './components/ui/StudioTooltip';
 import { KeyboardShortcutsModal } from './components/ui/KeyboardShortcutsModal';
+import { StudioSegmentedControl } from './components/ui/StudioSegmentedControl';
+import {
+  createNavHistory,
+  formatShortcut,
+  pushNavEntry,
+  stepNavHistory,
+  type NavHistoryEntry,
+  type NavHistoryState,
+  type ThemePreference,
+} from './lib/studioNavigation';
 
 const loadArchitectureRoom = () =>
   import('./components/architecture/ArchitectureRoom').then((m) => ({ default: m.ArchitectureRoom }));
@@ -152,12 +165,29 @@ function StudioApp() {
 
   const { toast, setToastOffsetBottom, flushDirtyDrafts } = useStudioFeedback();
   const [commandOpen, setCommandOpen] = useState(false);
+  const [commandInitialQuery, setCommandInitialQuery] = useState('');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [canvasMenuOpen, setCanvasMenuOpen] = useState(false);
+  const [railMenuOpen, setRailMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [isDark, setIsDark] = useState<boolean>(() =>
-    typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true
+
+  const [themePref, setThemePrefState] = useState<ThemePreference>(() => {
+    if (typeof window === 'undefined') return 'dark';
+    const saved = localStorage.getItem('heckmeck-theme');
+    if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    return 'dark';
+  });
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true
   );
+  const isDark = themePref === 'system' ? systemDark : themePref === 'dark';
+
+  const [navHistory, setNavHistory] = useState<NavHistoryState>(() =>
+    createNavHistory({ room: 'overview' })
+  );
+
   const initializedForUidRef = useRef<string | null>(null);
   const prePracticeSnapshotRef = useRef<{
     room: StudioRoom;
@@ -176,19 +206,36 @@ function StudioApp() {
     });
   }, []);
 
-  const toggleTheme = useCallback(() => {
-    setIsDark((prev) => {
-      const next = !prev;
-      if (next) {
-        document.documentElement.classList.add('dark');
-        localStorage.setItem('heckmeck-theme', 'dark');
-      } else {
-        document.documentElement.classList.remove('dark');
-        localStorage.setItem('heckmeck-theme', 'light');
-      }
-      return next;
-    });
+  // Sync appearance preference & live OS theme updates when set to System
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
   }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (isDark) {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem('heckmeck-theme', themePref);
+    } catch {
+      // ignore storage error
+    }
+  }, [isDark, themePref]);
+
+  const setThemePref = useCallback((pref: ThemePreference) => {
+    setThemePrefState(pref);
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setThemePrefState(isDark ? 'light' : 'dark');
+  }, [isDark]);
 
   // Multi-tab auth sync: flush pending writes and clear memory caches cleanly on sibling sign-out
   useEffect(() => {
@@ -206,13 +253,30 @@ function StudioApp() {
     setToastOffsetBottom(activeRoom === 'canvas' ? 56 : 18);
   }, [activeRoom, setToastOffsetBottom]);
 
-  // Global Cmd+K / Ctrl+K Quick-Jump Palette & ? Keyboard Shortcuts Guide
+  const openCommandPalette = useCallback((initial = '') => {
+    setShortcutsOpen(false);
+    setRailMenuOpen(false);
+    setCanvasMenuOpen(false);
+    setCommandInitialQuery(initial);
+    setCommandOpen(true);
+  }, []);
+
+  // Global Cmd/Ctrl+K, Cmd/Ctrl+P (Quick Open), Cmd/Ctrl+Shift+P (Commands >), & ? Shortcuts Guide
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      const key = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && key === 'k') {
         e.preventDefault();
-        setShortcutsOpen(false);
-        setCommandOpen((v) => !v);
+        if (commandOpen && !commandInitialQuery) {
+          setCommandOpen(false);
+        } else {
+          openCommandPalette('');
+        }
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && key === 'p') {
+        e.preventDefault();
+        openCommandPalette(e.shiftKey ? '>' : '');
         return;
       }
       if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -228,20 +292,21 @@ function StudioApp() {
     };
     window.addEventListener('keydown', onGlobalKey);
     return () => window.removeEventListener('keydown', onGlobalKey);
-  }, []);
+  }, [commandOpen, commandInitialQuery, openCommandPalette]);
 
-  // Escape dismisses floating Canvas Studio menu
+  // Escape dismisses floating Canvas Studio menu or Rail Utility menu
   useEffect(() => {
-    if (!canvasMenuOpen) return;
+    if (!canvasMenuOpen && !railMenuOpen) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         setCanvasMenuOpen(false);
+        setRailMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [canvasMenuOpen]);
+  }, [canvasMenuOpen, railMenuOpen]);
 
   // Live browser online/offline recovery listener with calm reconnect sync toast
   useEffect(() => {
@@ -456,15 +521,90 @@ function StudioApp() {
       }
       setActiveRoom(room);
       setCanvasMenuOpen(false);
+      setRailMenuOpen(false);
     },
     [activeRoom, flushDirtyDrafts]
   );
 
-  // Quick keyboard room switching Alt+0..5
+  // Track room & document navigation history for VS Code-style Back / Forward (Alt+Left / Alt+Right)
+  useEffect(() => {
+    if (!isMember) return;
+    const entry: NavHistoryEntry = {
+      room: activeRoom,
+      canvasId: activeCanvasId,
+      archId: selectedArchId,
+      gameDocId: selectedGameDocId,
+      workItemId: selectedWorkItemId,
+      notebookId: selectedNotebookId,
+    };
+    setNavHistory((prev) => pushNavEntry(prev, entry));
+  }, [
+    isMember,
+    activeRoom,
+    activeCanvasId,
+    selectedArchId,
+    selectedGameDocId,
+    selectedWorkItemId,
+    selectedNotebookId,
+  ]);
+
+  const applyHistoryEntry = useCallback(
+    (entry: NavHistoryEntry) => {
+      // Stepping can swap documents inside the same room, so always save pending typing first
+      void flushDirtyDrafts();
+      if (entry.canvasId !== undefined) setActiveCanvasId(entry.canvasId);
+      if (entry.archId !== undefined) setSelectedArchId(entry.archId);
+      if (entry.gameDocId !== undefined) setSelectedGameDocId(entry.gameDocId);
+      if (entry.workItemId !== undefined) setSelectedWorkItemId(entry.workItemId);
+      if (entry.notebookId !== undefined) setSelectedNotebookId(entry.notebookId);
+      setActiveRoom(practiceMode && entry.room === 'overview' ? 'canvas' : entry.room);
+      setCanvasMenuOpen(false);
+      setRailMenuOpen(false);
+    },
+    [flushDirtyDrafts, practiceMode]
+  );
+
+  const canGoBack = navHistory.index > 0;
+  const canGoForward = navHistory.index < navHistory.entries.length - 1;
+
+  const handleGoBack = useCallback(() => {
+    const { state, entry } = stepNavHistory(navHistory, -1);
+    if (!entry) return;
+    setNavHistory(state);
+    applyHistoryEntry(entry);
+  }, [navHistory, applyHistoryEntry]);
+
+  const handleGoForward = useCallback(() => {
+    const { state, entry } = stepNavHistory(navHistory, 1);
+    if (!entry) return;
+    setNavHistory(state);
+    applyHistoryEntry(entry);
+  }, [navHistory, applyHistoryEntry]);
+
+  // Quick keyboard room switching Alt+0..5 & History navigation Alt+Left / Alt+Right
   useEffect(() => {
     if (!isMember) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!e.altKey) return;
+      if (!e.altKey || e.metaKey || e.ctrlKey) return;
+      if (e.key === 'ArrowLeft') {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
+        // Let Canvas handle Alt+ArrowLeft for forced viewport panning
+        if (activeRoom === 'canvas') return;
+        e.preventDefault();
+        handleGoBack();
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
+        if (activeRoom === 'canvas') return;
+        e.preventDefault();
+        handleGoForward();
+        return;
+      }
       const map: Record<string, StudioRoom> = {
         '0': practiceMode ? 'canvas' : 'overview',
         '1': 'canvas',
@@ -480,7 +620,7 @@ function StudioApp() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isMember, practiceMode, navigateToRoom]);
+  }, [isMember, practiceMode, activeRoom, navigateToRoom, handleGoBack, handleGoForward]);
 
   const handleOpenCanvas = useCallback(
     (canvasId: string) => {
@@ -563,6 +703,8 @@ function StudioApp() {
     setSelectedWorkItemId(null);
     setSelectedNotebookId(null);
     setActiveRoom('canvas');
+    // Practice documents and real documents must never share one Back/Forward trail
+    setNavHistory(createNavHistory({ room: 'canvas', canvasId: TUTORIAL_CANVAS_ID }));
   }, [
     user,
     practiceMode,
@@ -597,6 +739,7 @@ function StudioApp() {
       }
       const prev = prePracticeSnapshotRef.current;
       prePracticeSnapshotRef.current = null;
+      setNavHistory(createNavHistory(prev ? { ...prev } : { room: 'overview' }));
       if (prev) {
         setActiveRoom(prev.room);
         setActiveCanvasId(prev.canvasId);
@@ -673,15 +816,15 @@ function StudioApp() {
       {activeRoom !== 'canvas' && (
         <nav
           aria-label="Studio navigation"
-          className="w-12 shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col items-center py-2.5 justify-between z-20"
+          className="w-12 shrink-0 border-r border-[#DFE1DC] dark:border-[#232833] bg-white/90 dark:bg-[#13161B]/95 backdrop-blur-md flex flex-col items-center py-2.5 justify-between z-20"
         >
           <div className="flex flex-col items-center gap-1 w-full">
-            <StudioTooltip label="Quick Jump & Commands" shortcut="⌘K" side="right">
+            <StudioTooltip label="Quick Open & Commands" shortcut="Mod+K" side="right">
               <button
                 type="button"
-                onClick={() => setCommandOpen(true)}
-                aria-label="Quick Jump and Commands"
-                className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer mb-1"
+                onClick={() => openCommandPalette('')}
+                aria-label="Quick Open and Commands"
+                className="studio-press w-9 h-9 rounded-[8px] flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer mb-1"
               >
                 <Search className="w-4 h-4" />
               </button>
@@ -694,7 +837,7 @@ function StudioApp() {
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute left-0 top-1/2 -translate-y-1/2 h-4 w-[2px] rounded-r bg-[#181B20] dark:bg-[#ECEFF4]"
+                      className="absolute left-0 top-1/2 -translate-y-1/2 h-4 w-[2.5px] rounded-r bg-[#181B20] dark:bg-[#ECEFF4]"
                     />
                   )}
                   <StudioTooltip label={room.label} shortcut={room.shortcut} side="right">
@@ -705,9 +848,9 @@ function StudioApp() {
                       onMouseEnter={() => preloadRoomChunk(room.id)}
                       onFocus={() => preloadRoomChunk(room.id)}
                       onClick={() => navigateToRoom(room.id)}
-                      className={`studio-press w-9 h-9 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                      className={`studio-press w-9 h-9 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer ${
                         active
-                          ? 'bg-[#EFEFED] dark:bg-[#1E232C] text-[#14171C] dark:text-[#F2F4F8]'
+                          ? 'bg-[#EFEFED] dark:bg-[#1E232D] text-[#14171C] dark:text-[#F2F4F8] shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
                           : 'text-[#666E7B] dark:text-[#8A94A6] hover:bg-[#F3F3F0] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
                       }`}
                     >
@@ -719,32 +862,7 @@ function StudioApp() {
             })}
           </div>
 
-          <div className="flex flex-col items-center gap-1">
-            <StudioTooltip label="Keyboard Shortcuts" shortcut="?" side="right">
-              <button
-                type="button"
-                onClick={() => setShortcutsOpen(true)}
-                aria-label="Keyboard Shortcuts"
-                className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
-              >
-                <Keyboard className="w-4 h-4" />
-              </button>
-            </StudioTooltip>
-
-            {!practiceMode && (
-              <StudioTooltip label="Hướng dẫn thực hành trực tiếp (Tiếng Việt)" side="right">
-                <button
-                  type="button"
-                  onMouseEnter={() => loadGameTutorialOverlay()}
-                  onClick={handleStartPractice}
-                  aria-label="Hướng dẫn thực hành trực tiếp"
-                  className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
-                >
-                  <GraduationCap className="w-4 h-4" />
-                </button>
-              </StudioTooltip>
-            )}
-
+          <div className="flex flex-col items-center gap-1.5">
             {/* Owner-Only MCP Entry — NEVER rendered for other accounts or inside Practice Mode */}
             {!practiceMode && isMcpOwner && (
               <StudioTooltip label="Remote MCP Access" side="right">
@@ -753,53 +871,142 @@ function StudioApp() {
                   onMouseEnter={() => loadOwnerMcpPanel()}
                   onClick={() => setMcpConsoleOpen(true)}
                   aria-label="Remote MCP Access"
-                  className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#666E7B] dark:text-[#8A94A6] hover:bg-[#F3F3F0] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
+                  className="studio-press w-9 h-9 rounded-[8px] flex items-center justify-center text-[#666E7B] dark:text-[#8A94A6] hover:bg-[#F3F3F0] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
                 >
                   <Terminal className="w-4 h-4" />
                 </button>
               </StudioTooltip>
             )}
 
-            <StudioTooltip
-              label={isDark ? 'Switch to Light Paper' : 'Switch to Dark Studio'}
-              side="right"
-            >
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-                className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
-              >
-                {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
-            </StudioTooltip>
-            {!practiceMode && (
-              <StudioTooltip label="Workspace Settings & Backup" side="right">
-                <button
-                  type="button"
-                  onMouseEnter={() => loadSettingsModal()}
-                  onClick={() => setSettingsOpen(true)}
-                  aria-label="Workspace settings, backup and trash"
-                  className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
-                >
-                  <Settings className="w-4 h-4" />
-                </button>
-              </StudioTooltip>
-            )}
-            {!practiceMode && (
-              <StudioTooltip label="Sign Out" side="right">
-                <button
-                  type="button"
-                  onClick={() => handleSafeSignOut(false)}
-                  aria-label="Sign out"
-                  className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:text-red-500 cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                </button>
-              </StudioTooltip>
-            )}
+            {/* Calm Consolidated Workspace & Preferences Trigger (decluttered Apple/Linear pattern) */}
+            {(() => {
+              const selfMember = effectiveMembers.find((m) => m.uid === user.uid);
+              const initials = (selfMember?.displayName || user.displayName || user.email || 'U')
+                .trim()
+                .slice(0, 2)
+                .toUpperCase();
+              return (
+                <StudioTooltip label="Studio Preferences & Account" side="right" disabled={railMenuOpen}>
+                  <button
+                    type="button"
+                    aria-label="Studio preferences and account"
+                    aria-expanded={railMenuOpen}
+                    onMouseEnter={() => {
+                      loadSettingsModal();
+                      loadGameTutorialOverlay();
+                    }}
+                    onClick={() => setRailMenuOpen((v) => !v)}
+                    className={`studio-press w-9 h-9 rounded-[9px] flex items-center justify-center transition-colors cursor-pointer ${
+                      railMenuOpen
+                        ? 'bg-[#EFEFED] dark:bg-[#1E232D] ring-1 ring-black/10 dark:ring-white/15'
+                        : 'hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+                    }`}
+                  >
+                    <span
+                      style={{ backgroundColor: selfMember?.color || '#2563EB' }}
+                      className="w-6 h-6 rounded-full text-[10px] font-semibold text-white flex items-center justify-center shadow-xs"
+                    >
+                      {initials}
+                    </span>
+                  </button>
+                </StudioTooltip>
+              );
+            })()}
           </div>
         </nav>
+      )}
+
+      {/* Frosted Bottom-Left Studio Preferences & Account Popover */}
+      {activeRoom !== 'canvas' && railMenuOpen && (
+        <>
+          <div className="fixed inset-0 z-30" onClick={() => setRailMenuOpen(false)} />
+          <div className="studio-popover-up-in studio-glass-strong fixed bottom-3 left-14 z-40 w-[252px] p-1.5 rounded-[14px] text-xs text-[#14171C] dark:text-[#ECEFF4]">
+            <div className="px-2.5 py-2 border-b border-black/[0.07] dark:border-white/[0.08] mb-1">
+              <div className="font-semibold text-[12px] truncate">
+                {effectiveMembers.find((m) => m.uid === user.uid)?.displayName || user.displayName || 'Studio Member'}
+              </div>
+              <div className="text-[11px] text-[#666E7B] dark:text-[#8A94A6] truncate">
+                {practiceMode ? 'Chế độ Thực hành (Bản test)' : `${workspace.title} · ${members.length}/3 members`}
+              </div>
+            </div>
+
+            <div className="px-2 py-1.5">
+              <div className="text-[10.5px] font-medium text-[#7C8594] dark:text-[#7E8899] mb-1.5">
+                Appearance
+              </div>
+              <StudioSegmentedControl<ThemePreference>
+                ariaLabel="Theme appearance"
+                compact
+                value={themePref}
+                onChange={setThemePref}
+                options={[
+                  { id: 'system', label: 'Auto', icon: <Monitor className="w-3 h-3" /> },
+                  { id: 'light', label: 'Light', icon: <Sun className="w-3 h-3" /> },
+                  { id: 'dark', label: 'Dark', icon: <Moon className="w-3 h-3" /> },
+                ]}
+              />
+            </div>
+
+            <div className="my-1 mx-1.5 h-px bg-black/[0.07] dark:bg-white/[0.08]" />
+
+            <button
+              type="button"
+              onClick={() => {
+                setRailMenuOpen(false);
+                setShortcutsOpen(true);
+              }}
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Keyboard className="w-3.5 h-3.5 opacity-75" />
+                Keyboard Shortcuts
+              </span>
+              <kbd className="font-mono text-[10px] text-[#7C8594]">?</kbd>
+            </button>
+
+            {!practiceMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRailMenuOpen(false);
+                  handleStartPractice();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer font-medium"
+              >
+                <GraduationCap className="w-3.5 h-3.5 opacity-75" />
+                Hướng dẫn thực hành (VI)
+              </button>
+            )}
+
+            {!practiceMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRailMenuOpen(false);
+                    setSettingsOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer font-medium"
+                >
+                  <Settings className="w-3.5 h-3.5 opacity-75" />
+                  Workspace Settings &amp; Backup
+                </button>
+                <div className="my-1 mx-1.5 h-px bg-black/[0.07] dark:bg-white/[0.08]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRailMenuOpen(false);
+                    handleSafeSignOut(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[7px] text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer font-medium"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign Out
+                </button>
+              </>
+            )}
+          </div>
+        </>
       )}
 
       {/* Primary Room Viewport */}
@@ -828,7 +1035,7 @@ function StudioApp() {
               onOpenCanvas={handleOpenCanvas}
               onOpenArchEntity={handleOpenArchEntity}
               onOpenWorkItem={handleOpenWorkItem}
-              onOpenCommandPalette={() => setCommandOpen(true)}
+              onOpenCommandPalette={() => openCommandPalette('')}
               onStartTutorial={handleStartPractice}
               onOpenMcpConsole={isMcpOwner ? () => setMcpConsoleOpen(true) : undefined}
             />
@@ -845,6 +1052,10 @@ function StudioApp() {
             isDark={isDark}
             onOpenArchEntity={handleOpenArchEntity}
             onToggleStudioNav={handleToggleCanvasMenu}
+            canGoBack={canGoBack}
+            canGoForward={canGoForward}
+            onGoBack={handleGoBack}
+            onGoForward={handleGoForward}
             practiceMode={practiceMode}
           />
         )}
@@ -861,6 +1072,10 @@ function StudioApp() {
                   selectedNodeId={selectedArchId}
                   onSelectNode={setSelectedArchId}
                   onOpenCanvas={handleOpenCanvas}
+                  canGoBack={canGoBack}
+                  canGoForward={canGoForward}
+                  onGoBack={handleGoBack}
+                  onGoForward={handleGoForward}
                   practiceMode={practiceMode}
                 />
               )}
@@ -874,6 +1089,10 @@ function StudioApp() {
                   onOpenArchEntity={handleOpenArchEntity}
                   initialSelectedId={selectedGameDocId}
                   onSelectedIdChange={setSelectedGameDocId}
+                  canGoBack={canGoBack}
+                  canGoForward={canGoForward}
+                  onGoBack={handleGoBack}
+                  onGoForward={handleGoForward}
                   practiceMode={practiceMode}
                 />
               )}
@@ -888,6 +1107,10 @@ function StudioApp() {
                   onOpenCanvas={handleOpenCanvas}
                   initialSelectedId={selectedWorkItemId}
                   onSelectedIdChange={setSelectedWorkItemId}
+                  canGoBack={canGoBack}
+                  canGoForward={canGoForward}
+                  onGoBack={handleGoBack}
+                  onGoForward={handleGoForward}
                   practiceMode={practiceMode}
                 />
               )}
@@ -901,6 +1124,10 @@ function StudioApp() {
                   onOpenArchEntity={handleOpenArchEntity}
                   initialSelectedId={selectedNotebookId}
                   onSelectedIdChange={setSelectedNotebookId}
+                  canGoBack={canGoBack}
+                  canGoForward={canGoForward}
+                  onGoBack={handleGoBack}
+                  onGoForward={handleGoForward}
                   practiceMode={practiceMode}
                 />
               )}
@@ -960,26 +1187,45 @@ function StudioApp() {
               onClick={() => setCanvasMenuOpen(false)}
             />
             <div
-              className={`studio-popover-in fixed ${
+              className={`studio-popover-in studio-glass-strong fixed ${
                 practiceMode ? 'top-[92px]' : 'top-14'
-              } left-3 z-40 w-64 py-1.5 rounded-[12px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#151922]/96 backdrop-blur-xl shadow-[0_16px_42px_rgba(0,0,0,0.28)] text-xs`}
+              } left-3 z-40 w-[264px] p-1.5 rounded-[14px] text-xs`}
             >
-              <div className="px-3 py-1.5 text-[11px] font-medium text-[#5B6370] dark:text-[#8E98A8]">
-                {practiceMode ? 'Chế độ Thực hành (Bản test)' : `${workspace.title} · ${members.length}/3 members`}
+              <div className="px-2.5 py-1.5 text-[11px] font-medium text-[#5B6370] dark:text-[#8E98A8] flex items-center justify-between gap-2">
+                <span className="truncate">
+                  {practiceMode ? 'Chế độ Thực hành (Bản test)' : `${workspace.title} · ${members.length}/3`}
+                </span>
+                <span className="inline-flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!canGoBack}
+                    onClick={handleGoBack}
+                    aria-label="Navigate back"
+                    className="p-0.5 rounded hover:bg-black/[0.06] dark:hover:bg-white/[0.08] disabled:opacity-30 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canGoForward}
+                    onClick={handleGoForward}
+                    aria-label="Navigate forward"
+                    className="p-0.5 rounded hover:bg-black/[0.06] dark:hover:bg-white/[0.08] disabled:opacity-30 cursor-pointer"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </span>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setCanvasMenuOpen(false);
-                  setCommandOpen(true);
-                }}
-                className="w-full flex items-center justify-between px-3 py-2 text-[#14171C] dark:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] cursor-pointer"
+                onClick={() => openCommandPalette('')}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[7px] text-[#14171C] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <Search className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
-                  Search Workspace…
+                  Quick Open…
                 </span>
-                <kbd className="font-mono text-[10px] text-[#7C8594]">⌘K</kbd>
+                <kbd className="font-mono text-[10px] text-[#7C8594]">{formatShortcut('Mod+K')}</kbd>
               </button>
               <button
                 type="button"
@@ -987,7 +1233,7 @@ function StudioApp() {
                   setCanvasMenuOpen(false);
                   setShortcutsOpen(true);
                 }}
-                className="w-full flex items-center justify-between px-3 py-2 text-[#14171C] dark:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] cursor-pointer"
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[7px] text-[#14171C] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
                   <Keyboard className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
@@ -995,7 +1241,7 @@ function StudioApp() {
                 </span>
                 <kbd className="font-mono text-[10px] text-[#7C8594]">?</kbd>
               </button>
-              <div className="my-1 border-t border-black/8 dark:border-white/8" />
+              <div className="my-1 mx-1.5 h-px bg-black/[0.07] dark:bg-white/[0.08]" />
               {visibleRooms.map((room) => {
                 const Icon = room.icon;
                 return (
@@ -1004,9 +1250,9 @@ function StudioApp() {
                     type="button"
                     onMouseEnter={() => preloadRoomChunk(room.id)}
                     onClick={() => navigateToRoom(room.id)}
-                    className={`w-full flex items-center justify-between px-3 py-2 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer ${
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer ${
                       activeRoom === room.id
-                        ? 'bg-[#F2F2EF] dark:bg-[#1C212A] text-[#14171C] dark:text-[#F2F4F8] font-medium'
+                        ? 'bg-black/[0.06] dark:bg-white/[0.09] text-[#14171C] dark:text-[#F2F4F8] font-medium'
                         : ''
                     }`}
                   >
@@ -1016,19 +1262,33 @@ function StudioApp() {
                     </span>
                     {room.shortcut && (
                       <span className="font-mono text-[10px] text-[#5B6370] dark:text-[#8E98A8]">
-                        {room.shortcut}
+                        {formatShortcut(room.shortcut)}
                       </span>
                     )}
                   </button>
                 );
               })}
-              <div className="my-1 border-t border-[#DFE1DC] dark:border-[#252A34]" />
+              <div className="my-1 mx-1.5 h-px bg-black/[0.07] dark:bg-white/[0.08]" />
+              <div className="px-2 py-1.5">
+                <StudioSegmentedControl<ThemePreference>
+                  ariaLabel="Theme appearance"
+                  compact
+                  value={themePref}
+                  onChange={setThemePref}
+                  options={[
+                    { id: 'system', label: 'Auto', icon: <Monitor className="w-3 h-3" /> },
+                    { id: 'light', label: 'Light', icon: <Sun className="w-3 h-3" /> },
+                    { id: 'dark', label: 'Dark', icon: <Moon className="w-3 h-3" /> },
+                  ]}
+                />
+              </div>
+              <div className="my-1 mx-1.5 h-px bg-black/[0.07] dark:bg-white/[0.08]" />
               {!practiceMode && (
                 <button
                   type="button"
                   onMouseEnter={() => loadGameTutorialOverlay()}
                   onClick={handleStartPractice}
-                  className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
                 >
                   <GraduationCap className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
                   Hướng dẫn thực hành (VI)
@@ -1044,24 +1304,13 @@ function StudioApp() {
                     setMcpConsoleOpen(true);
                     setCanvasMenuOpen(false);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
                 >
                   <Terminal className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
                   Remote MCP Access
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  toggleTheme();
-                  setCanvasMenuOpen(false);
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
-              >
-                {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-                {isDark ? 'Light Architectural Paper' : 'Dark Drafting Studio'}
-              </button>
               {!practiceMode && (
                 <>
                   <button
@@ -1071,7 +1320,7 @@ function StudioApp() {
                       setSettingsOpen(true);
                       setCanvasMenuOpen(false);
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
                   >
                     <Settings className="w-3.5 h-3.5" />
                     Workspace, Invites &amp; Backup
@@ -1079,7 +1328,7 @@ function StudioApp() {
                   <button
                     type="button"
                     onClick={() => handleSafeSignOut(false)}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-red-600 dark:text-red-400 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[7px] text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     Sign Out
@@ -1139,14 +1388,16 @@ function StudioApp() {
           />
         </Suspense>
       )}
-      {/* Global Cmd+K / Ctrl+K Spotlight Command Palette (0 extra Firestore reads) */}
+      {/* Global Cmd+K / Cmd+P Spotlight Command Palette (0 extra Firestore reads) */}
       <CommandPalette
         open={commandOpen}
+        initialQuery={commandInitialQuery}
         onClose={() => setCommandOpen(false)}
         canvases={effectiveCanvases}
         archNodes={effectiveArchNodes}
         practiceState={practiceState}
         isDark={isDark}
+        themePref={themePref}
         isMcpOwner={isMcpOwner}
         practiceMode={practiceMode}
         onOpenRoom={navigateToRoom}
@@ -1156,6 +1407,7 @@ function StudioApp() {
         onOpenGameDoc={handleOpenGameDoc}
         onOpenNotebookPage={handleOpenNotebookPage}
         onToggleTheme={toggleTheme}
+        onSetThemePref={setThemePref}
         onStartTutorial={handleStartPractice}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}

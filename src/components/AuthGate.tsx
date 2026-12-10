@@ -108,7 +108,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   return (
     <div className="flex h-screen w-screen items-center justify-center bg-[#F6F6F4] dark:bg-[#0D0F12] px-6">
-      <div className="studio-modal-in w-full max-w-[400px] border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] rounded-[14px] shadow-[0_18px_48px_rgba(0,0,0,0.14)] p-7">
+      <div className="studio-modal-in studio-glass-strong w-full max-w-[404px] rounded-[16px] p-7">
         <div className="mb-6">
           <h1 className="text-lg font-semibold tracking-tight text-[#14171C] dark:text-[#ECEFF4]">
             Heckmeck Studio

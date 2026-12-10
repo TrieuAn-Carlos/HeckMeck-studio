@@ -28,13 +28,17 @@ import type {
   StudioRoom,
 } from '../../types/studio';
 
+import { formatShortcut, type ThemePreference } from '../../lib/studioNavigation';
+
 interface CommandPaletteProps {
   open: boolean;
+  initialQuery?: string;
   onClose: () => void;
   canvases: CanvasMeta[];
   archNodes: ArchitectureNode[];
   practiceState: TutorialSandboxState | null;
   isDark: boolean;
+  themePref?: ThemePreference;
   isMcpOwner: boolean;
   practiceMode: boolean;
   onOpenRoom: (room: StudioRoom) => void;
@@ -44,6 +48,7 @@ interface CommandPaletteProps {
   onOpenGameDoc: (docId: string) => void;
   onOpenNotebookPage: (pageId: string) => void;
   onToggleTheme: () => void;
+  onSetThemePref?: (pref: ThemePreference) => void;
   onStartTutorial: () => void;
   onOpenSettings: () => void;
   onOpenShortcuts?: () => void;
@@ -63,11 +68,13 @@ interface PaletteItem {
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
   open,
+  initialQuery = '',
   onClose,
   canvases,
   archNodes,
   practiceState,
   isDark,
+  themePref,
   isMcpOwner,
   practiceMode,
   onOpenRoom,
@@ -77,6 +84,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenGameDoc,
   onOpenNotebookPage,
   onToggleTheme,
+  onSetThemePref,
   onStartTutorial,
   onOpenSettings,
   onOpenShortcuts,
@@ -89,11 +97,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   useEffect(() => {
     if (open) {
-      setQuery('');
+      setQuery(initialQuery);
       setActiveIdx(0);
-      window.setTimeout(() => inputRef.current?.focus(), 10);
+      window.setTimeout(() => {
+        inputRef.current?.focus();
+        const len = initialQuery.length;
+        inputRef.current?.setSelectionRange(len, len);
+      }, 10);
     }
-  }, [open]);
+  }, [open, initialQuery]);
 
   const allItems = useMemo<PaletteItem[]>(() => {
     if (!open) return [];
@@ -215,10 +227,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       id: 'action-theme',
       section: 'Actions',
       title: isDark ? 'Switch to Light Architectural Paper' : 'Switch to Dark Drafting Studio',
+      subtitle: themePref === 'system' ? 'Currently System' : undefined,
       keywords: 'theme dark light paper appearance mode',
       icon: isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />,
       run: onToggleTheme,
     });
+    if (onSetThemePref && themePref !== 'system') {
+      items.push({
+        id: 'action-theme-system',
+        section: 'Actions',
+        title: 'Match System Appearance (Auto)',
+        keywords: 'theme auto system os appearance dark light',
+        icon: <Sun className="w-3.5 h-3.5 opacity-75" />,
+        run: () => onSetThemePref('system'),
+      });
+    }
     if (!practiceMode) {
       items.push({
         id: 'action-tutorial',
@@ -267,6 +290,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenGameDoc,
     onOpenNotebookPage,
     onToggleTheme,
+    onSetThemePref,
+    themePref,
     onStartTutorial,
     onOpenSettings,
     onOpenShortcuts,
@@ -274,8 +299,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   ]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const raw = query.trim();
+    const isCommandMode = raw.startsWith('>');
+    const q = (isCommandMode ? raw.slice(1) : raw).trim().toLowerCase();
+    const pool = isCommandMode
+      ? allItems.filter((item) => item.section === 'Actions' || item.section === 'Rooms')
+      : allItems;
+
     if (!q) {
+      if (isCommandMode) return pool;
       const caps: Record<string, number> = {
         Rooms: 6,
         'Design Canvases': 4,
@@ -286,7 +318,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         Actions: 6,
       };
       const counts: Record<string, number> = {};
-      return allItems.filter((item) => {
+      return pool.filter((item) => {
         const cap = caps[item.section] ?? 3;
         const n = counts[item.section] || 0;
         if (n >= cap) return false;
@@ -295,7 +327,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       });
     }
     const terms = q.split(/\s+/).filter(Boolean);
-    return allItems
+    return pool
       .filter((item) => {
         const hay = `${item.title} ${item.subtitle || ''} ${item.section} ${item.keywords}`.toLowerCase();
         return terms.every((t) => hay.includes(t));
@@ -361,23 +393,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       aria-modal="true"
       aria-label="Quick Jump and Commands"
       onClick={onClose}
-      className="studio-backdrop-in fixed inset-0 z-[96] bg-black/45 backdrop-blur-[3px] flex items-start justify-center pt-[13vh] px-4"
+      className="studio-backdrop-in fixed inset-0 z-[96] bg-black/42 backdrop-blur-[4px] flex items-start justify-center pt-[13vh] px-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="studio-modal-in w-full max-w-[540px] rounded-[14px] border border-[#E2E4DF] dark:border-[#242934] bg-white dark:bg-[#14171D] shadow-[0_24px_64px_rgba(0,0,0,0.34)] overflow-hidden text-[#14171C] dark:text-[#ECEFF4]"
+        className="studio-modal-in studio-glass-strong w-full max-w-[556px] rounded-[16px] overflow-hidden text-[#14171C] dark:text-[#ECEFF4]"
       >
-        <div className="flex items-center gap-2.5 px-4 py-3.5 border-b border-[#ECEEE9] dark:border-[#20252F]">
+        <div className="flex items-center gap-2.5 px-4 py-3.5 border-b border-black/[0.07] dark:border-white/[0.08]">
           <Search className="w-4 h-4 text-[#7C8594] shrink-0" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to a canvas, Java class, task, note, or setting…"
+            placeholder="Quick open canvas, class, note… or type > for commands"
             className="flex-1 bg-transparent text-[13.5px] placeholder:text-[#8E96A4] focus:outline-none"
           />
-          <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-[#E2E4DF] dark:border-[#2A303C] text-[10px] font-mono text-[#7C8594]">
+          <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-black/10 dark:border-white/10 text-[10px] font-mono text-[#7C8594]">
             Esc
           </kbd>
         </div>
@@ -423,7 +455,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                         </span>
                         {item.shortcut ? (
                           <kbd className="text-[10px] font-mono text-[#7C8594] dark:text-[#7E8899] shrink-0">
-                            {item.shortcut}
+                            {formatShortcut(item.shortcut)}
                           </kbd>
                         ) : active ? (
                           <CornerDownLeft className="w-3 h-3 opacity-55 shrink-0" />

@@ -24,33 +24,42 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
     return platform.includes('mac') ? '⌘' : 'Ctrl';
   }, []);
 
+  const alt = useMemo(() => (mod === '⌘' ? '⌥' : 'Alt'), [mod]);
+
   const groups = useMemo<ShortcutGroup[]>(
     () => [
       {
-        title: 'Navigation',
+        title: 'Navigation & VS Code Flow',
         items: [
-          { label: 'Quick Jump', keys: [mod, 'K'] },
+          { label: 'Quick Open / Jump', keys: [mod, 'K', '/', 'P'] },
+          { label: 'Command Actions', keys: [mod, '⇧', 'P'] },
+          { label: 'Toggle Sidebar / Explorer', keys: [mod, 'B'] },
+          { label: 'Navigate Back / Forward', keys: [alt, '←', '/', '→'] },
+          { label: 'Switch Studio Rooms', keys: [alt, '0–5'] },
           { label: 'Keyboard Shortcuts', keys: ['?'] },
-          { label: 'Overview', keys: ['Alt', '0'] },
-          { label: 'Design Canvas', keys: ['Alt', '1'] },
-          { label: 'Java Architecture', keys: ['Alt', '2'] },
-          { label: 'Game Design', keys: ['Alt', '3'] },
-          { label: 'Work Division', keys: ['Alt', '4'] },
-          { label: 'Notebook', keys: ['Alt', '5'] },
         ],
       },
       {
         title: 'Design Canvas',
         items: [
-          { label: 'Select Tool', keys: ['V'] },
-          { label: 'Pan Canvas (or hold Space)', keys: ['H'] },
-          { label: 'New UML Class', keys: ['C'] },
-          { label: 'Connect Relationship', keys: ['L'] },
-          { label: 'Sticky Note / Text', keys: ['N', 'T'] },
-          { label: 'Fit Diagram to View', keys: [mod, '0'] },
-          { label: 'Reset Zoom to 100%', keys: [mod, '1'] },
+          { label: 'Pan Viewport (nothing selected)', keys: ['↑', '↓', '←', '→'] },
+          { label: 'Fast Pan / Pan with Selection', keys: ['Shift / Alt', 'Arrows'] },
+          { label: 'Nudge Selected Elements', keys: ['↑', '↓', '←', '→'] },
+          { label: 'Context Menu (Canvas / Item)', keys: ['Right-click'] },
+          { label: 'Select / Hand / UML / Connect', keys: ['V', 'H', 'C', 'L'] },
+          { label: 'Fit Diagram / Reset 100%', keys: [mod, '0', '/', '1'] },
           { label: 'Focus Mode', keys: ['\\'] },
-          { label: 'Undo Last Edit', keys: [mod, 'Z'] },
+          { label: 'Undo / Redo', keys: [mod, 'Z'] },
+        ],
+      },
+      {
+        title: 'Trees & Explorer',
+        items: [
+          { label: 'Move Selection in Tree', keys: ['↑', '↓'] },
+          { label: 'Expand / Collapse Folder', keys: ['→', '←'] },
+          { label: 'Rename Active Entity / Page', keys: ['F2'] },
+          { label: 'Resize / Reset Sidebar', keys: ['Drag / Dbl-click'] },
+          { label: 'Item Context Actions', keys: ['Right-click'] },
         ],
       },
       {
@@ -61,20 +70,11 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
           { label: 'Link Class or Canvas', keys: [mod, 'L'] },
           { label: 'Bold / Italic', keys: [mod, 'B', '/', 'I'] },
           { label: 'Save Immediately', keys: [mod, 'S'] },
-          { label: 'Indent Line', keys: ['Tab'] },
-        ],
-      },
-      {
-        title: 'Dialogs & Safety',
-        items: [
-          { label: 'Dismiss Modal or Drawer', keys: ['Esc'] },
-          { label: 'Move Selection', keys: ['↑', '↓'] },
-          { label: 'Confirm Selection', keys: ['Enter'] },
-          { label: 'Auto-Save on Room Switch', keys: ['On'] },
+          { label: 'Dismiss Modal or Menu', keys: ['Esc'] },
         ],
       },
     ],
-    [mod]
+    [mod, alt]
   );
 
   useEffect(() => {
@@ -97,11 +97,11 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
       aria-modal="true"
       aria-labelledby="studio-shortcuts-title"
       onClick={onClose}
-      className="studio-backdrop-in fixed inset-0 z-[98] bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="studio-backdrop-in fixed inset-0 z-[98] bg-black/45 backdrop-blur-[4px] flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="studio-modal-in w-full max-w-[640px] max-h-[82vh] flex flex-col rounded-[14px] border border-[#E2E4DF] dark:border-[#242934] bg-white dark:bg-[#14171D] shadow-[0_24px_64px_rgba(0,0,0,0.28)] overflow-hidden text-[#14171C] dark:text-[#ECEFF4]"
+        className="studio-modal-in studio-glass-strong w-full max-w-[660px] max-h-[82vh] flex flex-col rounded-[16px] overflow-hidden text-[#14171C] dark:text-[#ECEFF4]"
       >
         <div className="flex items-center justify-between px-7 pt-6 pb-3">
           <h2 id="studio-shortcuts-title" className="text-[16px] font-semibold tracking-[-0.015em]">

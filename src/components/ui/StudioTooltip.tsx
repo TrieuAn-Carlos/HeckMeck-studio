@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { formatShortcut } from '../../lib/studioNavigation';
 
 export type TooltipSide = 'top' | 'bottom' | 'left' | 'right';
 
@@ -185,12 +186,12 @@ export const StudioTooltip: React.FC<StudioTooltipProps> = ({
               left: coords ? `${coords.left}px` : '-9999px',
               visibility: coords ? 'visible' : 'hidden',
             }}
-            className="studio-tooltip-in fixed z-[110] pointer-events-none select-none inline-flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] border border-white/10 dark:border-white/12 bg-[#14171C]/96 dark:bg-[#1C212B]/96 text-[#F4F6FA] shadow-[0_10px_28px_rgba(0,0,0,0.32)] backdrop-blur-md text-[11.5px] font-medium leading-none whitespace-nowrap"
+            className="studio-tooltip-in fixed z-[110] pointer-events-none select-none inline-flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] border border-white/12 bg-[#14171C]/92 dark:bg-[#1C212C]/92 text-[#F4F6FA] shadow-[0_12px_32px_rgba(0,0,0,0.38),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-xl text-[11.5px] font-medium leading-none whitespace-nowrap"
           >
             <span>{label}</span>
             {shortcut && (
               <kbd className="inline-flex items-center px-1.5 py-0.5 rounded-[4px] bg-white/12 text-[#D5DCE8] font-mono text-[10px] leading-none">
-                {shortcut}
+                {formatShortcut(shortcut)}
               </kbd>
             )}
           </div>,
