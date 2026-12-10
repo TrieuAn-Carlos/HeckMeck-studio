@@ -7,6 +7,7 @@ import {
   FolderKanban,
   GraduationCap,
   PenTool,
+  Plus,
   RotateCw,
   Search,
   Terminal,
@@ -18,16 +19,22 @@ import {
   prefetchCanvasData,
   setCachedWorkItems,
 } from '../lib/studioCache';
-import { fetchWorkItemsCacheFirst } from '../lib/workspaceService';
+import {
+  createCanvas,
+  createWorkItem,
+  fetchWorkItemsCacheFirst,
+} from '../lib/workspaceService';
 import type { UserResumeState } from '../lib/userSessionPrefs';
-import type {
-  ArchitectureNode,
-  CanvasMeta,
-  StudioRoom,
-  WorkItem,
-  Workspace,
-  WorkspaceMember,
+import {
+  DEFAULT_CANVAS_FOLDERS,
+  type ArchitectureNode,
+  type CanvasMeta,
+  type StudioRoom,
+  type WorkItem,
+  type Workspace,
+  type WorkspaceMember,
 } from '../types/studio';
+import { getErrorMessage, useStudioFeedback } from './ui/StudioFeedback';
 
 interface OverviewDashboardProps {
   uid: string;
@@ -112,10 +119,18 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   onStartTutorial,
   onOpenMcpConsole,
 }) => {
+  const { toast } = useStudioFeedback();
   // Reuse warm cache first; fetch work items once on-demand without adding a duplicate live listener
   const [workItems, setWorkItems] = useState<WorkItem[]>(() => getCachedWorkItems());
   const [loadingWork, setLoadingWork] = useState<boolean>(() => getCachedWorkItems().length === 0);
   const [workError, setWorkError] = useState(false);
+
+  // Inline quick-create states (zero modal clutter)
+  const [creatingCanvas, setCreatingCanvas] = useState(false);
+  const [newCanvasName, setNewCanvasName] = useState('');
+  const [creatingTask, setCreatingTask] = useState(false);
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [submittingQuick, setSubmittingQuick] = useState(false);
 
   const loadWorkItems = useCallback(() => {
     setLoadingWork(true);
@@ -175,15 +190,111 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     [canvases]
   );
 
-  const activeArchCount = useMemo(
-    () => archNodes.filter((a) => !a.archived).length,
+  const activeArchNodes = useMemo(
+    () => archNodes.filter((a) => !a.archived),
     [archNodes]
   );
 
-  const openWorkCount = useMemo(
-    () => workItems.filter((w) => !w.archived && w.status !== 'done').length,
+  const activeArchCount = activeArchNodes.length;
+
+  const activeWorkItems = useMemo(
+    () => workItems.filter((w) => !w.archived),
     [workItems]
   );
+
+  const openWorkCount = useMemo(
+    () => activeWorkItems.filter((w) => w.status !== 'done').length,
+    [activeWorkItems]
+  );
+
+  const workStats = useMemo(() => {
+    const total = activeWorkItems.length;
+    const done = activeWorkItems.filter((w) => w.status === 'done').length;
+    const inProgress = activeWorkItems.filter((w) => w.status === 'in-progress' || w.status === 'review').length;
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    return { total, done, inProgress, pct };
+  }, [activeWorkItems]);
+
+  const archStats = useMemo(() => {
+    const total = activeArchNodes.length;
+    const implemented = activeArchNodes.filter((a) => a.status === 'implemented').length;
+    const inProgress = activeArchNodes.filter((a) => a.status === 'in-progress').length;
+    const designed = activeArchNodes.filter((a) => a.status === 'designed').length;
+    const pct = total > 0 ? Math.round((implemented / total) * 100) : 0;
+    return { total, implemented, inProgress, designed, pct };
+  }, [activeArchNodes]);
+
+  const handleQuickCreateCanvas = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newCanvasName.trim();
+    if (!trimmed || submittingQuick) return;
+    setSubmittingQuick(true);
+    try {
+      const id = await createCanvas(uid, trimmed, DEFAULT_CANVAS_FOLDERS[0]);
+      setNewCanvasName('');
+      setCreatingCanvas(false);
+      toast({ message: `Created canvas "${trimmed}"`, tone: 'success' });
+      onOpenCanvas(id);
+    } catch (err) {
+      toast({
+        message: 'Could not create canvas',
+        description: getErrorMessage(err),
+        tone: 'error',
+      });
+    } finally {
+      setSubmittingQuick(false);
+    }
+  };
+
+  const handleQuickCreateTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newTaskTitle.trim();
+    if (!trimmed || submittingQuick) return;
+    setSubmittingQuick(true);
+    try {
+      const id = await createWorkItem(uid, {
+        title: trimmed,
+        description: '',
+        ownerUid: uid,
+        status: 'planned',
+        dependencyItemIds: [],
+        linkedArchIds: [],
+        linkedCanvasIds: [],
+      });
+      const optimisticItem: WorkItem = {
+        id,
+        title: trimmed,
+        description: '',
+        ownerUid: uid,
+        status: 'planned',
+        dependencyItemIds: [],
+        linkedArchIds: [],
+        linkedCanvasIds: [],
+        archived: false,
+        rev: 1,
+        createdBy: uid,
+        updatedBy: uid,
+        createdAt: null,
+        updatedAt: null,
+      };
+      setWorkItems((prev) => {
+        const next = [optimisticItem, ...prev.filter((w) => w.id !== id)];
+        setCachedWorkItems(next);
+        return next;
+      });
+      setNewTaskTitle('');
+      setCreatingTask(false);
+      toast({ message: `Added "${trimmed}"`, tone: 'success' });
+    } catch (err) {
+      toast({
+        message: 'Could not add task',
+        description: getErrorMessage(err),
+        tone: 'error',
+      });
+    } finally {
+      setSubmittingQuick(false);
+    }
+  };
 
   const cachedGameDocsCount = useMemo(
     () => getCachedGameDocs().filter((d) => !d.archived).length,
@@ -301,6 +412,78 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           </div>
         </header>
 
+        {/* Workspace Progress Strip — real project completion & architecture readiness */}
+        <section
+          aria-label="Project progress"
+          className="grid grid-cols-1 sm:grid-cols-2 gap-4"
+        >
+          <button
+            type="button"
+            onClick={() => onOpenRoom('work')}
+            className="studio-press group text-left rounded-xl border border-[#E2E4DF] dark:border-[#222730] bg-white dark:bg-[#13161B] px-5 py-4 hover:border-[#C5C8C0] dark:hover:border-[#343B49] transition-colors cursor-pointer"
+          >
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8]">
+                Work Division Progress
+              </span>
+              <span className="text-xs font-mono tabular-nums text-[#14171C] dark:text-[#ECEFF4]">
+                {loadingWork ? '…' : `${workStats.done}/${workStats.total} done`}
+              </span>
+            </div>
+            <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#ECEEE9] dark:bg-[#1E232C] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-[width] duration-300 ease-out"
+                style={{ width: `${workStats.pct}%` }}
+              />
+            </div>
+            <div className="mt-2 flex items-center justify-between text-[11px] text-[#666E7B] dark:text-[#8A94A6] tabular-nums">
+              <span>
+                {loadingWork
+                  ? 'Loading tasks…'
+                  : workStats.total === 0
+                  ? 'No tasks tracked yet'
+                  : `${workStats.inProgress} active · ${openWorkCount} remaining`}
+              </span>
+              <span className="inline-flex items-center gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
+                <span>Board</span>
+                <ArrowRight className="w-3 h-3 studio-chevron-nudge" />
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenRoom('architecture')}
+            className="studio-press group text-left rounded-xl border border-[#E2E4DF] dark:border-[#222730] bg-white dark:bg-[#13161B] px-5 py-4 hover:border-[#C5C8C0] dark:hover:border-[#343B49] transition-colors cursor-pointer"
+          >
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8]">
+                Java Architecture Readiness
+              </span>
+              <span className="text-xs font-mono tabular-nums text-[#14171C] dark:text-[#ECEFF4]">
+                {archStats.implemented}/{archStats.total} implemented
+              </span>
+            </div>
+            <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#ECEEE9] dark:bg-[#1E232C] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#181B20] dark:bg-[#DCE2EC] transition-[width] duration-300 ease-out"
+                style={{ width: `${archStats.pct}%` }}
+              />
+            </div>
+            <div className="mt-2 flex items-center justify-between text-[11px] text-[#666E7B] dark:text-[#8A94A6] tabular-nums">
+              <span>
+                {archStats.total === 0
+                  ? 'No Java entities defined yet'
+                  : `${archStats.designed} designed · ${archStats.inProgress} in progress`}
+              </span>
+              <span className="inline-flex items-center gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
+                <span>Architecture</span>
+                <ArrowRight className="w-3 h-3 studio-chevron-nudge" />
+              </span>
+            </div>
+          </button>
+        </section>
+
         {/* Main Navigation Grid: 1) Where did I leave off?  2) What am I responsible for? */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Column 1: Recent Canvases (Where did I leave off?) */}
@@ -314,23 +497,73 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   {activeCanvasCount}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenRoom('canvas')}
-                className="studio-btn-ghost px-2 py-1 -mr-2 text-xs"
-              >
-                Open Canvas
-              </button>
+              <div className="flex items-center gap-1 -mr-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCreatingCanvas((v) => !v)}
+                  className="studio-btn-ghost px-2 py-1 text-xs"
+                >
+                  <Plus className="w-3 h-3" />
+                  New
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenRoom('canvas')}
+                  className="studio-btn-ghost px-2 py-1 text-xs"
+                >
+                  Open Canvas
+                </button>
+              </div>
             </div>
+
+            {creatingCanvas && (
+              <form
+                onSubmit={handleQuickCreateCanvas}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setCreatingCanvas(false);
+                    setNewCanvasName('');
+                  }
+                }}
+                className="studio-popover-in mb-3.5 flex items-center gap-2 pb-3 border-b border-[#ECEEE9] dark:border-[#1E232C]"
+              >
+                <input
+                  autoFocus
+                  type="text"
+                  value={newCanvasName}
+                  onChange={(e) => setNewCanvasName(e.target.value)}
+                  placeholder="New diagram title (e.g. Turn State Machine)…"
+                  maxLength={100}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-[7px] border border-[#DFE1DC] dark:border-[#252A34] bg-[#F8F8F6] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4] placeholder:text-[#8E96A4] focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
+                />
+                <button
+                  type="submit"
+                  disabled={!newCanvasName.trim() || submittingQuick}
+                  className="studio-btn-primary px-3 py-1.5 text-xs shrink-0"
+                >
+                  Create
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatingCanvas(false);
+                    setNewCanvasName('');
+                  }}
+                  className="studio-btn-ghost px-2 py-1.5 text-xs shrink-0"
+                >
+                  Cancel
+                </button>
+              </form>
+            )}
 
             {recentCanvases.length === 0 ? (
               <div className="py-8 text-center">
                 <p className="text-xs text-[#666E7B] dark:text-[#8A94A6] mb-3.5">
-                  No canvases yet. Start by opening the Design Canvas or running the practice tutorial.
+                  No canvases yet. Start by creating a diagram or running the practice tutorial.
                 </p>
                 <button
                   type="button"
-                  onClick={() => onOpenRoom('canvas')}
+                  onClick={() => setCreatingCanvas(true)}
                   className="studio-btn-primary px-3.5 py-2 text-xs"
                 >
                   <PenTool className="w-3.5 h-3.5" />
@@ -385,14 +618,54 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 <h2 className="text-sm font-semibold text-[#14171C] dark:text-[#F2F4F7]">
                   My Responsibilities
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => onOpenRoom('work')}
-                  className="studio-btn-ghost px-2 py-1 -mr-2 text-xs"
-                >
-                  View Board
-                </button>
+                <div className="flex items-center gap-1 -mr-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCreatingTask((v) => !v)}
+                    className="studio-btn-ghost px-2 py-1 text-xs"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Task
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenRoom('work')}
+                    className="studio-btn-ghost px-2 py-1 text-xs"
+                  >
+                    View Board
+                  </button>
+                </div>
               </div>
+
+              {creatingTask && (
+                <form
+                  onSubmit={handleQuickCreateTask}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setCreatingTask(false);
+                      setNewTaskTitle('');
+                    }
+                  }}
+                  className="studio-popover-in mb-3.5 flex items-center gap-1.5 pb-3 border-b border-[#ECEEE9] dark:border-[#1E232C]"
+                >
+                  <input
+                    autoFocus
+                    type="text"
+                    value={newTaskTitle}
+                    onChange={(e) => setNewTaskTitle(e.target.value)}
+                    placeholder="Add a task for yourself…"
+                    maxLength={140}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-[7px] border border-[#DFE1DC] dark:border-[#252A34] bg-[#F8F8F6] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4] placeholder:text-[#8E96A4] focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newTaskTitle.trim() || submittingQuick}
+                    className="studio-btn-primary px-2.5 py-1.5 text-xs shrink-0"
+                  >
+                    Add
+                  </button>
+                </form>
+              )}
 
               {loadingWork && myArchNodes.length === 0 ? (
                 <div className="space-y-2.5 py-2" aria-busy="true" aria-label="Loading responsibilities">
@@ -413,9 +686,19 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   </button>
                 </div>
               ) : myWorkItems.length === 0 && myArchNodes.length === 0 ? (
-                <p className="text-xs text-[#666E7B] dark:text-[#8A94A6] py-4 leading-relaxed">
-                  Nothing is directly assigned to you yet. Open Work Division or Java Architecture to claim a module.
-                </p>
+                <div className="py-4 space-y-3">
+                  <p className="text-xs text-[#666E7B] dark:text-[#8A94A6] leading-relaxed">
+                    Nothing is directly assigned to you yet. Add a task above or claim a module in Work Division.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCreatingTask(true)}
+                    className="studio-btn-secondary px-3 py-1.5 text-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add My First Task
+                  </button>
+                </div>
               ) : (
                 <div className="space-y-4">
                   {myWorkItems.length > 0 && (

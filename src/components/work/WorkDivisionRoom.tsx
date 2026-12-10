@@ -715,6 +715,24 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
 
       {/* Primary View Surface */}
       <div className="flex-1 overflow-auto p-5">
+        {activeItems.length > 0 && filteredItems.length === 0 && (
+          <div className="mb-4 max-w-md mx-auto rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] px-4 py-3 flex items-center justify-between gap-3 text-xs">
+            <span className="text-[#5B6370] dark:text-[#8E98A8]">
+              No tasks match your current filter.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setOnlyMine(false);
+              }}
+              className="studio-btn-secondary px-2.5 py-1 text-xs shrink-0"
+            >
+              Clear filters
+            </button>
+          </div>
+        )}
+
         {view === 'board' && (
           <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4 min-w-[820px] items-start">
             {COLUMNS.map((col) => {
@@ -830,7 +848,9 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 max-w-6xl mx-auto items-start">
             {members.map((m) => {
               const owned = filteredItems.filter((i) => i.ownerUid === m.uid);
-              const unfinished = owned.filter((i) => i.status !== 'done').length;
+              const doneCount = owned.filter((i) => i.status === 'done').length;
+              const unfinished = owned.length - doneCount;
+              const donePct = owned.length > 0 ? Math.round((doneCount / owned.length) * 100) : 0;
               const zoneKey = `member:${m.uid}`;
               const isDropTarget = dropZoneKey === zoneKey;
               return (
@@ -857,31 +877,41 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                     isDropTarget ? 'bg-blue-500/[0.06] ring-1 ring-blue-500/45' : ''
                   }`}
                 >
-                  <div className="pb-2 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: m.color }} />
-                        <span className="text-sm font-semibold text-[#14171C] dark:text-[#ECEFF4]">
-                          {m.displayName}
-                        </span>
+                  <div className="pb-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: m.color }} />
+                          <span className="text-sm font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+                            {m.displayName}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-0.5 tabular-nums">
+                          {m.roleLabel || 'Developer'} · {unfinished} open · {doneCount}/{owned.length} done
+                        </div>
                       </div>
-                      <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-0.5 tabular-nums">
-                        {m.roleLabel || 'Developer'} · {unfinished} open / {owned.length} total
-                      </div>
+                      <StudioTooltip label={`Assign task to ${m.displayName}`} side="top">
+                        <button
+                          type="button"
+                          aria-label={`Add task for ${m.displayName}`}
+                          onClick={() => {
+                            setQuickAddKey(zoneKey);
+                            setQuickAddTitle('');
+                          }}
+                          className="studio-press p-1 rounded text-[#7C8594] hover:text-[#14171C] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </StudioTooltip>
                     </div>
-                    <StudioTooltip label={`Assign task to ${m.displayName}`} side="top">
-                      <button
-                        type="button"
-                        aria-label={`Add task for ${m.displayName}`}
-                        onClick={() => {
-                          setQuickAddKey(zoneKey);
-                          setQuickAddTitle('');
-                        }}
-                        className="studio-press p-1 rounded text-[#7C8594] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.06] cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </StudioTooltip>
+                    {owned.length > 0 && (
+                      <div className="h-1 w-full rounded-full bg-[#ECEEE9] dark:bg-[#1E232C] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-[width] duration-300 ease-out"
+                          style={{ width: `${donePct}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {quickAddKey === zoneKey && (

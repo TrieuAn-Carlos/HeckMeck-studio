@@ -48,6 +48,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
           { label: 'Connect Relationship', keys: ['L'] },
           { label: 'Sticky Note / Text', keys: ['N', 'T'] },
           { label: 'Fit Diagram to View', keys: [mod, '0'] },
+          { label: 'Reset Zoom to 100%', keys: [mod, '1'] },
           { label: 'Focus Mode', keys: ['\\'] },
           { label: 'Undo Last Edit', keys: [mod, 'Z'] },
         ],
@@ -55,10 +56,10 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
       {
         title: 'Writing & Specs',
         items: [
+          { label: 'Edit Document from Read Mode', keys: ['Double-click'] },
           { label: 'Slash Commands', keys: ['/'] },
-          { label: 'Link Canvas or Class', keys: ['[['] },
-          { label: 'Bold Selection', keys: [mod, 'B'] },
-          { label: 'Insert Link', keys: [mod, 'K'] },
+          { label: 'Link Class or Canvas', keys: [mod, 'L'] },
+          { label: 'Bold / Italic', keys: [mod, 'B', '/', 'I'] },
           { label: 'Save Immediately', keys: [mod, 'S'] },
           { label: 'Indent Line', keys: ['Tab'] },
         ],

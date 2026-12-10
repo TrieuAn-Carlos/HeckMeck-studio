@@ -789,6 +789,24 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     setViewport({ panX, panY, zoom });
   }, [elements]);
 
+  const handleResetZoom = useCallback(() => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect) {
+      setViewport((v) => ({ ...v, zoom: 1 }));
+      return;
+    }
+    setViewport((v) => {
+      const cx = rect.width / 2;
+      const cy = rect.height / 2;
+      const scaleChange = 1 / v.zoom;
+      return {
+        zoom: 1,
+        panX: cx - (cx - v.panX) * scaleChange,
+        panY: cy - (cy - v.panY) * scaleChange,
+      };
+    });
+  }, []);
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -821,6 +839,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         handleFitView();
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && e.key === '1') {
+        e.preventDefault();
+        handleResetZoom();
+        return;
+      }
       if (e.key === '\\') {
         e.preventDefault();
         setDistractionFree((v) => !v);
@@ -833,8 +856,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         setUmlMenuOpen(false);
         setDiagramMenuOpen(false);
         setExportMenuOpen(false);
-        setSelectedIds(new Set());
-        setSelectedEdgeId(null);
+        if (selectedIds.size > 0 || selectedEdgeId) {
+          setSelectedIds(new Set());
+          setSelectedEdgeId(null);
+        } else if (explorerOpen) {
+          setExplorerOpen(false);
+        }
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -866,13 +893,17 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     };
   }, [
     distractionFree,
+    explorerOpen,
     handleDeleteSelected,
     handleDuplicateSelected,
     handleFitView,
     handleGroupSelected,
     handleRedo,
+    handleResetZoom,
     handleUndo,
     handleUngroupSelected,
+    selectedEdgeId,
+    selectedIds.size,
   ]);
 
   // Smooth zoom toward cursor
@@ -2133,36 +2164,38 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                             >
                               <span className="truncate">{c.name}</span>
                               {activeCanvases.length > 1 && (
-                                <button
-                                  type="button"
-                                  title="Archive canvas to Trash"
-                                  onClick={async (ev) => {
-                                    ev.stopPropagation();
-                                    try {
-                                      await updateCanvasMeta(uid, c.id, { archived: true });
-                                      toast({
-                                        message: `Archived "${c.name}"`,
-                                        description: 'Moved to Workspace Trash',
-                                        action: {
-                                          label: 'Undo',
-                                          onClick: async () => {
-                                            await updateCanvasMeta(uid, c.id, { archived: false });
-                                            onSelectCanvas(c.id);
+                                <StudioTooltip label="Archive canvas to Trash" side="right">
+                                  <button
+                                    type="button"
+                                    aria-label={`Archive ${c.name}`}
+                                    onClick={async (ev) => {
+                                      ev.stopPropagation();
+                                      try {
+                                        await updateCanvasMeta(uid, c.id, { archived: true });
+                                        toast({
+                                          message: `Archived "${c.name}"`,
+                                          description: 'Moved to Workspace Trash',
+                                          action: {
+                                            label: 'Undo',
+                                            onClick: async () => {
+                                              await updateCanvasMeta(uid, c.id, { archived: false });
+                                              onSelectCanvas(c.id);
+                                            },
                                           },
-                                        },
-                                      });
-                                    } catch (err) {
-                                      toast({
-                                        message: 'Could not archive canvas',
-                                        description: getErrorMessage(err),
-                                        tone: 'error',
-                                      });
-                                    }
-                                  }}
-                                  className="opacity-0 group-hover:opacity-100 p-0.5 text-[#5B6370] hover:text-red-500 transition-colors cursor-pointer"
-                                >
-                                  <Archive className="w-3 h-3" />
-                                </button>
+                                        });
+                                      } catch (err) {
+                                        toast({
+                                          message: 'Could not archive canvas',
+                                          description: getErrorMessage(err),
+                                          tone: 'error',
+                                        });
+                                      }
+                                    }}
+                                    className="opacity-0 group-hover:opacity-100 p-0.5 text-[#5B6370] hover:text-red-500 transition-colors cursor-pointer"
+                                  >
+                                    <Archive className="w-3 h-3" />
+                                  </button>
+                                </StudioTooltip>
                               )}
                             </div>
                           ))}
@@ -2529,10 +2562,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                 <Minus className="w-3 h-3" />
               </button>
             </StudioTooltip>
-            <StudioTooltip label="Fit diagram to viewport" shortcut="Ctrl+0" side="top">
+            <StudioTooltip label="Reset zoom to 100%" shortcut="Ctrl+1" side="top">
               <button
                 type="button"
-                onClick={handleFitView}
+                onClick={handleResetZoom}
                 className="studio-press px-1.5 font-mono text-[11px] tabular-nums text-[#14171C] dark:text-[#ECEFF4] hover:text-blue-500 transition-colors cursor-pointer"
               >
                 {Math.round(viewport.zoom * 100)}%
@@ -2547,7 +2580,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                 <Plus className="w-3 h-3" />
               </button>
             </StudioTooltip>
-            <StudioTooltip label="Fit view" shortcut="Ctrl+0" side="top">
+            <StudioTooltip label="Fit diagram to viewport" shortcut="Ctrl+0" side="top">
               <button
                 type="button"
                 onClick={handleFitView}

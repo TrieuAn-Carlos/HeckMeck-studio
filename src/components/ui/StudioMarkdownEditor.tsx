@@ -26,6 +26,8 @@ import {
   toggleMarkdownTaskItem,
   type WikiLinkTarget,
 } from '../../lib/markdownMath';
+import { useStudioFeedback } from './StudioFeedback';
+import { StudioTooltip } from './StudioTooltip';
 
 export type MarkdownEditorMode = 'read' | 'split' | 'write';
 
@@ -195,6 +197,7 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
   label,
   saveState,
 }) => {
+  const { toast } = useStudioFeedback();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [expanded, setExpanded] = useState(false);
 
@@ -202,6 +205,19 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
   const [slashState, setSlashState] = useState<{ start: number; query: string } | null>(null);
   const [wikiState, setWikiState] = useState<{ start: number; query: string } | null>(null);
   const [menuIndex, setMenuIndex] = useState(0);
+
+  // Escape exits expanded full-screen notes overlay (when no inline menu is open)
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !slashState && !wikiState) {
+        e.preventDefault();
+        setExpanded(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [expanded, slashState, wikiState]);
 
   const renderedHtml = useMemo(
     () => renderStudioMarkdown(value, wikiTargets),
@@ -420,6 +436,7 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
       onCommit?.(value);
+      toast({ message: 'Saved', tone: 'success', durationMs: 1600 });
       return;
     }
     if (mod && e.key.toLowerCase() === 'b') {
@@ -437,7 +454,7 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
       applyWrap('`', '`', 'code');
       return;
     }
-    if (mod && e.key.toLowerCase() === 'k') {
+    if (mod && e.key.toLowerCase() === 'l') {
       e.preventDefault();
       triggerWikiPicker();
       return;
@@ -537,32 +554,35 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
     }
   };
 
-  const toolbarButtons = [
-    { title: 'Heading 1', icon: <Heading1 className="w-3.5 h-3.5" />, onClick: () => applyLinePrefix('# ') },
-    { title: 'Heading 2', icon: <Heading2 className="w-3.5 h-3.5" />, onClick: () => applyLinePrefix('## ') },
-    { title: 'Heading 3', icon: <Heading3 className="w-3.5 h-3.5" />, onClick: () => applyLinePrefix('### ') },
+  const toolbarButtons: Array<
+    | { divider: true }
+    | { label: string; shortcut?: string; icon: React.ReactNode; onClick: () => void }
+  > = [
+    { label: 'Heading 1', icon: <Heading1 className="w-3.5 h-3.5" />, onClick: () => applyLinePrefix('# ') },
+    { label: 'Heading 2', icon: <Heading2 className="w-3.5 h-3.5" />, onClick: () => applyLinePrefix('## ') },
+    { label: 'Heading 3', icon: <Heading3 className="w-3.5 h-3.5" />, onClick: () => applyLinePrefix('### ') },
     { divider: true },
-    { title: 'Bold (Cmd+B)', icon: <Bold className="w-3.5 h-3.5" />, onClick: () => applyWrap('**', '**', 'bold') },
-    { title: 'Italic (Cmd+I)', icon: <Italic className="w-3.5 h-3.5" />, onClick: () => applyWrap('*', '*', 'italic') },
-    { title: 'Inline code (Cmd+E)', icon: <Code className="w-3.5 h-3.5" />, onClick: () => applyWrap('`', '`', 'code') },
+    { label: 'Bold', shortcut: '⌘B', icon: <Bold className="w-3.5 h-3.5" />, onClick: () => applyWrap('**', '**', 'bold') },
+    { label: 'Italic', shortcut: '⌘I', icon: <Italic className="w-3.5 h-3.5" />, onClick: () => applyWrap('*', '*', 'italic') },
+    { label: 'Inline code', shortcut: '⌘E', icon: <Code className="w-3.5 h-3.5" />, onClick: () => applyWrap('`', '`', 'code') },
     { divider: true },
-    { title: 'Bullet list', icon: <List className="w-3.5 h-3.5" />, onClick: () => applyLinePrefix('- ') },
-    { title: 'Numbered list', icon: <ListOrdered className="w-3.5 h-3.5" />, onClick: () => applyLinePrefix('1. ') },
-    { title: 'Checklist', icon: <CheckSquare className="w-3.5 h-3.5" />, onClick: () => applyLinePrefix('- [ ] ') },
+    { label: 'Bullet list', icon: <List className="w-3.5 h-3.5" />, onClick: () => applyLinePrefix('- ') },
+    { label: 'Numbered list', icon: <ListOrdered className="w-3.5 h-3.5" />, onClick: () => applyLinePrefix('1. ') },
+    { label: 'Checklist', icon: <CheckSquare className="w-3.5 h-3.5" />, onClick: () => applyLinePrefix('- [ ] ') },
     { divider: true },
-    { title: 'Note callout', icon: <Quote className="w-3.5 h-3.5" />, onClick: () => applyBlockInsert('> [!NOTE]\n> ') },
+    { label: 'Note callout', icon: <Quote className="w-3.5 h-3.5" />, onClick: () => applyBlockInsert('> [!NOTE]\n> ') },
     {
-      title: 'Java code block',
+      label: 'Java code block',
       icon: <FileCode2 className="w-3.5 h-3.5" />,
       onClick: () => applyBlockInsert('```java\n\n```', 4),
     },
     {
-      title: 'Table',
+      label: 'Table',
       icon: <Table2 className="w-3.5 h-3.5" />,
       onClick: () => applyBlockInsert('| Column | Details |\n| --- | --- |\n|  |  |', 6),
     },
-    { title: 'Math ($…$)', icon: <Sigma className="w-3.5 h-3.5" />, onClick: () => applyWrap('$', '$', 'x + y') },
-    { title: 'Link class or canvas (Cmd+K)', icon: <Link2 className="w-3.5 h-3.5" />, onClick: triggerWikiPicker },
+    { label: 'Math ($…$)', icon: <Sigma className="w-3.5 h-3.5" />, onClick: () => applyWrap('$', '$', 'x + y') },
+    { label: 'Link class or canvas', shortcut: '⌘L', icon: <Link2 className="w-3.5 h-3.5" />, onClick: triggerWikiPicker },
   ];
 
   const editorHeightClass = expanded
@@ -574,7 +594,7 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
     : 'min-h-[420px]';
 
   const editorPane = (
-    <div className="relative flex flex-col rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] overflow-visible focus-within:border-blue-500 transition-colors">
+    <div className="relative flex flex-col rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] overflow-visible focus-within:border-[#9CA3AF] dark:focus-within:border-[#495366] transition-colors">
       {/* Compact Formatting Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1.5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-[#FBFBFA] dark:bg-[#101318] rounded-t-lg">
         <div className="flex flex-wrap items-center gap-0.5">
@@ -586,18 +606,19 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
                 aria-hidden="true"
               />
             ) : (
-              <button
-                key={btn.title}
-                type="button"
-                title={btn.title}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  btn.onClick();
-                }}
-                className="p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
-              >
-                {btn.icon}
-              </button>
+              <StudioTooltip key={btn.label} label={btn.label} shortcut={btn.shortcut} side="top">
+                <button
+                  type="button"
+                  aria-label={btn.label}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    btn.onClick();
+                  }}
+                  className="studio-press p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
+                >
+                  {btn.icon}
+                </button>
+              </StudioTooltip>
             )
           )}
         </div>
@@ -660,8 +681,8 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
                   onMouseEnter={() => setMenuIndex(idx)}
                   className={`w-full text-left px-2.5 py-1.5 rounded-md flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
                     idx === menuIndex
-                      ? 'bg-blue-500/12 text-blue-600 dark:text-blue-400'
-                      : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+                      ? 'bg-[#EFEFED] dark:bg-[#1E232D] text-[#14171C] dark:text-white'
+                      : 'text-[#3A404B] dark:text-[#CBD2DD] hover:bg-[#F5F6F3] dark:hover:bg-[#1A1F28]'
                   }`}
                 >
                   <span className="font-medium truncate">{item.label}</span>
@@ -699,8 +720,8 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
                   onMouseEnter={() => setMenuIndex(idx)}
                   className={`w-full text-left px-2.5 py-1.5 rounded-md flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
                     idx === menuIndex
-                      ? 'bg-blue-500/12 text-blue-600 dark:text-blue-400'
-                      : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+                      ? 'bg-[#EFEFED] dark:bg-[#1E232D] text-[#14171C] dark:text-white'
+                      : 'text-[#3A404B] dark:text-[#CBD2DD] hover:bg-[#F5F6F3] dark:hover:bg-[#1A1F28]'
                   }`}
                 >
                   <span className="font-mono truncate">{t.name}</span>
@@ -716,14 +737,19 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
     </div>
   );
 
+  const handleProseDoubleClick = (e: React.MouseEvent) => {
+    if (mode !== 'read' || !onModeChange) return;
+    const targetEl = e.target as HTMLElement;
+    // Ignore interactive targets or code blocks where users double-click to select identifiers
+    if (targetEl.closest('button, a, pre, code, input')) return;
+    const preferSplit = !compact && typeof window !== 'undefined' && window.innerWidth >= 1024;
+    onModeChange(preferSplit ? 'split' : 'write');
+  };
+
   const previewPane = (
     <div
       onClick={handleProseClick}
-      onDoubleClick={() => {
-        if (!value.trim() && mode === 'read' && onModeChange) {
-          onModeChange('write');
-        }
-      }}
+      onDoubleClick={handleProseDoubleClick}
       className={
         mode === 'split'
           ? `rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] p-5 overflow-y-auto ${editorHeightClass}`
@@ -738,9 +764,21 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
           dangerouslySetInnerHTML={{ __html: renderedHtml }}
         />
       ) : (
-        <p className="text-sm text-[#5B6370] dark:text-[#8E98A8] opacity-75">
-          {emptyHint}
-        </p>
+        <div className="flex flex-col items-start gap-2.5 py-2">
+          <p className="text-sm text-[#5B6370] dark:text-[#8E98A8] opacity-80">
+            {emptyHint}
+          </p>
+          {mode === 'read' && onModeChange && (
+            <button
+              type="button"
+              onClick={() => onModeChange(compact ? 'write' : 'split')}
+              className="studio-btn-secondary px-3 py-1.5 text-xs"
+            >
+              <PenLine className="w-3.5 h-3.5" />
+              Start Writing
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -769,14 +807,20 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
             {onModeChange && (
               <StudioMarkdownModeSwitch mode={mode} onChange={onModeChange} compact />
             )}
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              title={expanded ? 'Exit expanded view' : 'Expand notes editor'}
-              className="p-1 rounded border border-[#DFE1DC] dark:border-[#252A34] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
+            <StudioTooltip
+              label={expanded ? 'Exit expanded view' : 'Expand notes editor'}
+              shortcut={expanded ? 'Esc' : undefined}
+              side="bottom"
             >
-              {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            </button>
+              <button
+                type="button"
+                aria-label={expanded ? 'Exit expanded view' : 'Expand notes editor'}
+                onClick={() => setExpanded((v) => !v)}
+                className="studio-btn-ghost p-1.5"
+              >
+                {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              </button>
+            </StudioTooltip>
           </div>
         </div>
       )}

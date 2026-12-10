@@ -13,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  X,
 } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { stringArraysEqual } from '../../lib/katexCache';
@@ -101,6 +102,19 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
   const [addingUnder, setAddingUnder] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [newKind, setNewKind] = useState<ArchNodeKind>('class');
+
+  useEffect(() => {
+    if (addingUnder === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setAddingUnder(null);
+        setNewName('');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [addingUnder]);
 
   // Local editable drafts (save on blur or quiet debounce for notes)
   const [nameDraft, setNameDraft] = useState('');
@@ -528,24 +542,26 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 Move inside
               </span>
             ) : (
-              <button
-                type="button"
-                title={`Add child inside ${node.name}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setAddingUnder(node.id);
-                  setNewKind(
-                    node.kind === 'layer'
-                      ? 'package'
-                      : node.kind === 'package' || node.kind === 'folder' || node.kind === 'module'
-                      ? 'class'
-                      : 'class'
-                  );
-                }}
-                className="opacity-0 group-hover:opacity-100 p-0.5 text-[#5B6370] hover:text-blue-500 cursor-pointer"
-              >
-                <Plus className="w-3 h-3" />
-              </button>
+              <StudioTooltip label={`Add inside ${node.name}`} side="right">
+                <button
+                  type="button"
+                  aria-label={`Add child inside ${node.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setAddingUnder(node.id);
+                    setNewKind(
+                      node.kind === 'layer'
+                        ? 'package'
+                        : node.kind === 'package' || node.kind === 'folder' || node.kind === 'module'
+                        ? 'class'
+                        : 'class'
+                    );
+                  }}
+                  className="opacity-0 group-hover:opacity-100 p-0.5 text-[#5B6370] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </StudioTooltip>
             )}
           </div>
           {!isClosed && sub.length > 0 && renderTree(node.id, depth + 1)}
@@ -599,14 +615,24 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
 
           <div className="px-2.5 py-2 border-b border-[#DFE1DC] dark:border-[#252A34]">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#5B6370]" />
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#5B6370] pointer-events-none" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filter classes, packages…"
-                className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
+                className="w-full pl-8 pr-7 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
               />
+              {search && (
+                <button
+                  type="button"
+                  aria-label="Clear filter"
+                  onClick={() => setSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7C8594] hover:text-[#14171C] dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -695,11 +721,33 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
             }}
           >
             {renderTree('', 0)}
-            {activeNodes.length === 0 && (
-              <div className="p-4 text-xs text-[#5B6370] dark:text-[#8E98A8]">
-                Add an architectural layer or load the Heckmeck draft starter from Workspace settings.
+            {activeNodes.length === 0 ? (
+              <div className="p-4 space-y-2.5 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                <p>No Java layers or classes yet.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddingUnder('__root__');
+                    setNewKind('layer');
+                  }}
+                  className="studio-btn-secondary px-2.5 py-1.5 text-xs"
+                >
+                  <Plus className="w-3 h-3" />
+                  Add First Layer
+                </button>
               </div>
-            )}
+            ) : search.trim() && (childrenByParent.get('') || []).length === 0 ? (
+              <div className="p-4 text-center space-y-2 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                <p>No matching classes or packages.</p>
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="studio-btn-ghost px-2.5 py-1 text-xs"
+                >
+                  Clear filter
+                </button>
+              </div>
+            ) : null}
           </div>
         </aside>
       )}
@@ -842,8 +890,26 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
             </div>
           </div>
         ) : !selected ? (
-          <div className="flex-1 flex items-center justify-center text-sm text-[#5B6370] dark:text-[#8E98A8]">
-            Select an entity from the Java hierarchy tree.
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-[#5B6370] dark:text-[#8E98A8]">
+            <p>
+              {activeNodes.length === 0
+                ? 'Start mapping your Heckmeck Java packages, classes, and interfaces.'
+                : 'Select an entity from the Java hierarchy tree.'}
+            </p>
+            {activeNodes.length === 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTreeOpen(true);
+                  setAddingUnder('__root__');
+                  setNewKind('layer');
+                }}
+                className="studio-btn-primary px-3.5 py-2 text-xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add First Layer
+              </button>
+            )}
           </div>
         ) : (
           /* Clean Technical Entity Specification Sheet */

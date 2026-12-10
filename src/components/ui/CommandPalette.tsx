@@ -275,7 +275,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return allItems.slice(0, 28);
+    if (!q) {
+      const caps: Record<string, number> = {
+        Rooms: 6,
+        'Design Canvases': 4,
+        'Java Architecture': 4,
+        'Work Division': 3,
+        Notebook: 2,
+        'Game Design': 2,
+        Actions: 6,
+      };
+      const counts: Record<string, number> = {};
+      return allItems.filter((item) => {
+        const cap = caps[item.section] ?? 3;
+        const n = counts[item.section] || 0;
+        if (n >= cap) return false;
+        counts[item.section] = n + 1;
+        return true;
+      });
+    }
     const terms = q.split(/\s+/).filter(Boolean);
     return allItems
       .filter((item) => {
