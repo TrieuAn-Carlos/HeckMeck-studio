@@ -212,6 +212,67 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["label", "notes", "counts", "createdBy", "createdAt"]
+    },
+    "McpGrant": {
+      "title": "McpGrant",
+      "description": "Owner-only MCP OAuth/PAT grant metadata and revocation status (never stores raw tokens).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 120 },
+        "kind": { "type": "string", "enum": ["oauth", "pat"] },
+        "scopes": { "type": "array" },
+        "clientName": { "type": "string", "maxLength": 80 },
+        "revoked": { "type": "boolean" },
+        "revokedAt": { "type": "string", "format": "date-time" },
+        "lastUsedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "label", "kind", "scopes", "revoked", "createdAt", "updatedAt"]
+    },
+    "McpProposal": {
+      "title": "McpProposal",
+      "description": "Owner-only staged MCP changeset proposal awaiting explicit interactive human approval.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "applied", "stale"] },
+        "changesetHash": { "type": "string", "maxLength": 128 },
+        "operationsJson": { "type": "string", "maxLength": 200000 },
+        "expectedRevisionsJson": { "type": "string", "maxLength": 50000 },
+        "approvedHash": { "type": "string", "maxLength": 128 },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "appliedAt": { "type": "string", "format": "date-time" },
+        "appliedAuditId": { "type": "string", "maxLength": 128 },
+        "errorMessage": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "title", "summary", "status", "changesetHash", "operationsJson", "expectedRevisionsJson", "createdAt", "updatedAt"]
+    },
+    "McpAuditLog": {
+      "title": "McpAuditLog",
+      "description": "Owner-only bounded MCP audit trail and concurrency-safe rollback record.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "source": { "type": "string", "enum": ["mcp", "human"] },
+        "changesetId": { "type": "string", "maxLength": 128 },
+        "changesetHash": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "result": { "type": "string", "enum": ["applied", "partial_rollback", "rolled_back", "failed"] },
+        "entriesJson": { "type": "string", "maxLength": 200000 },
+        "affectedCount": { "type": "number" },
+        "rolledBackAt": { "type": "string", "format": "date-time" },
+        "rollbackSummary": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "source", "changesetId", "changesetHash", "title", "result", "entriesJson", "affectedCount", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -258,6 +319,18 @@
     "/workspaces/{workspaceId}/snapshots/{snapshotId}": {
       "schema": { "$ref": "#/entities/WorkspaceSnapshot" },
       "description": "Saved workspace checkpoint records."
+    },
+    "/workspaces/{workspaceId}/mcpGrants/{grantId}": {
+      "schema": { "$ref": "#/entities/McpGrant" },
+      "description": "Owner-only MCP OAuth/PAT grant metadata and revocation records."
+    },
+    "/workspaces/{workspaceId}/mcpProposals/{proposalId}": {
+      "schema": { "$ref": "#/entities/McpProposal" },
+      "description": "Owner-only staged MCP changeset proposals awaiting human approval."
+    },
+    "/workspaces/{workspaceId}/mcpAuditLogs/{auditId}": {
+      "schema": { "$ref": "#/entities/McpAuditLog" },
+      "description": "Owner-only bounded MCP audit trail and rollback history."
     }
   }
 }

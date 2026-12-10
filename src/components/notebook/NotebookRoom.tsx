@@ -33,6 +33,7 @@ import {
   type MarkdownEditorMode,
 } from '../ui/StudioMarkdownEditor';
 import { StudioSelect } from '../ui/StudioSelect';
+import { StudioTooltip } from '../ui/StudioTooltip';
 import { EngineeringCalculatorDrawer } from './EngineeringCalculatorDrawer';
 
 interface NotebookRoomProps {
@@ -63,7 +64,7 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
   onSelectedIdChange,
   practiceMode = false,
 }) => {
-  const { toast } = useStudioFeedback();
+  const { toast, registerDirtyDraft } = useStudioFeedback();
   const [pages, setPages] = useState<NotebookPage[]>(() =>
     practiceMode ? getTutorialSandboxState()?.notebookPages || [] : getCachedNotebookPages()
   );
@@ -163,6 +164,12 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
           message: 'Could not save notebook page',
           description: getErrorMessage(err),
           tone: 'error',
+          action: {
+            label: 'Retry',
+            onClick: async () => {
+              await commit(page, patch);
+            },
+          },
         });
         return false;
       } finally {
@@ -180,10 +187,31 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
   useEffect(() => {
     if (!selected || contentDraft === selected.content) return;
     const timer = window.setTimeout(() => {
-      commit(selected, { content: contentDraft });
+      void commit(selected, { content: contentDraft });
     }, 1200);
     return () => window.clearTimeout(timer);
   }, [contentDraft, selected, commit]);
+
+  // Register dirty draft flush handler so room switching or tab close never loses recent typing
+  const flushDraftRef = useRef<() => Promise<void>>(async () => {});
+  flushDraftRef.current = async () => {
+    if (!selected) return;
+    const patch: Partial<NotebookPage> = {};
+    if (titleDraft.trim() && titleDraft.trim() !== selected.title) {
+      patch.title = titleDraft.trim();
+    }
+    if (contentDraft !== selected.content) {
+      patch.content = contentDraft;
+    }
+    if (Object.keys(patch).length > 0) {
+      await commit(selected, patch);
+    }
+  };
+
+  useEffect(() => {
+    if (!isDirty) return;
+    return registerDirtyDraft('notebook-draft', () => flushDraftRef.current());
+  }, [isDirty, registerDirtyDraft]);
 
   const handleSelectPage = (nextId: string) => {
     if (selected && selected.id !== nextId) {
@@ -487,14 +515,16 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <header className="h-12 px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen((v) => !v)}
-              className="p-1.5 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] cursor-pointer"
-              title="Toggle folders"
-            >
-              <PanelLeft className="w-4 h-4" />
-            </button>
+            <StudioTooltip label={sidebarOpen ? 'Hide folders' : 'Show folders'} side="bottom">
+              <button
+                type="button"
+                aria-label="Toggle folders"
+                onClick={() => setSidebarOpen((v) => !v)}
+                className="studio-press p-1.5 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] cursor-pointer"
+              >
+                <PanelLeft className="w-4 h-4" />
+              </button>
+            </StudioTooltip>
             {selected && <StudioMarkdownModeSwitch mode={mode} onChange={setMode} />}
           </div>
 
@@ -507,28 +537,31 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                 alwaysVisible={mode === 'split'}
               />
             )}
-            <button
-              type="button"
-              onClick={() => setCalcOpen((v) => !v)}
-              title="Toggle math & probability calculator (Alt+M)"
-              className={`studio-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap ${
-                calcOpen
-                  ? 'border-blue-500 text-blue-600 dark:text-blue-400 bg-blue-500/10'
-                  : 'border-[#DFE1DC] dark:border-[#252A34] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
-              }`}
-            >
-              <Calculator className="w-3.5 h-3.5" />
-              Calculator
-            </button>
-            {selected && (
+            <StudioTooltip label="Math & Probability Calculator" shortcut="Alt+M" side="bottom">
               <button
                 type="button"
-                onClick={() => handleArchiveSelected(selected)}
-                className="p-1.5 text-[#5B6370] hover:text-red-500 transition-colors cursor-pointer"
-                title="Archive page to Trash"
+                onClick={() => setCalcOpen((v) => !v)}
+                className={`studio-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                  calcOpen
+                    ? 'border-blue-500 text-blue-600 dark:text-blue-400 bg-blue-500/10'
+                    : 'border-[#DFE1DC] dark:border-[#252A34] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
+                }`}
               >
-                <Archive className="w-3.5 h-3.5" />
+                <Calculator className="w-3.5 h-3.5" />
+                Calculator
               </button>
+            </StudioTooltip>
+            {selected && (
+              <StudioTooltip label="Archive page to Trash" side="bottom">
+                <button
+                  type="button"
+                  aria-label="Archive notebook page"
+                  onClick={() => handleArchiveSelected(selected)}
+                  className="studio-press p-1.5 rounded text-[#5B6370] hover:text-red-500 transition-colors cursor-pointer"
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                </button>
+              </StudioTooltip>
             )}
           </div>
         </header>

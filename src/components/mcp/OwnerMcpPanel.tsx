@@ -18,6 +18,7 @@ import {
   type ChangesetPreviewData,
 } from './VisualChangesetPreview';
 import { useStudioFeedback } from '../ui/StudioFeedback';
+import { StudioTooltip } from '../ui/StudioTooltip';
 
 interface GrantSummary {
   id: string;
@@ -94,7 +95,7 @@ interface OwnerMcpPanelProps {
 type ClientTab = 'claude-code' | 'codex' | 'cursor' | 'gemini-cli' | 'chatgpt';
 
 export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClose }) => {
-  const { toast } = useStudioFeedback();
+  const { toast, confirm } = useStudioFeedback();
   const [tab, setTab] = useState<'connect' | 'proposals' | 'audit'>('connect');
   const [clientTab, setClientTab] = useState<ClientTab>('claude-code');
   const [loading, setLoading] = useState(false);
@@ -184,6 +185,18 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
     }
   }, [open, loadStatus]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   const copyText = (key: string, text: string) => {
     navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedId(key);
@@ -224,13 +237,21 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
     }
   };
 
-  const handleRevokeGrant = async (grantId: string) => {
+  const handleRevokeGrant = async (grant: GrantSummary) => {
+    const accepted = await confirm({
+      title: 'Revoke MCP access grant?',
+      description: `"${grant.label}" will immediately lose access to the Heckmeck Studio MCP endpoint.`,
+      confirmLabel: 'Revoke Grant',
+      destructive: true,
+    });
+    if (!accepted) return;
     setActionBusy(true);
     setError(null);
     try {
-      await authFetch(`/api/mcp-admin/grants/${encodeURIComponent(grantId)}/revoke`, {
+      await authFetch(`/api/mcp-admin/grants/${encodeURIComponent(grant.id)}/revoke`, {
         method: 'POST',
       });
+      toast({ message: `Revoked "${grant.label}"`, tone: 'neutral' });
       await loadStatus();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to revoke grant.');
@@ -276,8 +297,10 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
           { method: 'POST' }
         )) as { appliedCount: number; auditId: string };
         setActionNotice(`Approved and applied ${applied.appliedCount} change(s) atomically (Audit ${applied.auditId}).`);
+        toast({ message: `Applied ${applied.appliedCount} change(s)`, tone: 'success' });
       } else {
         setActionNotice('Changeset approved and bound to SHA-256 hash. AI client may now call apply_changes.');
+        toast({ message: 'Changeset approved', tone: 'success' });
       }
       await loadStatus();
       await handleSelectProposal(previewData.proposalId);
@@ -299,6 +322,7 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
         { method: 'POST' }
       )) as { appliedCount: number; auditId: string };
       setActionNotice(`Applied ${applied.appliedCount} change(s) atomically (Audit ${applied.auditId}).`);
+      toast({ message: `Applied ${applied.appliedCount} change(s)`, tone: 'success' });
       await loadStatus();
       await handleSelectProposal(previewData.proposalId);
     } catch (err) {
@@ -318,6 +342,7 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
         { method: 'POST' }
       );
       setActionNotice('Proposal rejected.');
+      toast({ message: 'Proposal rejected', tone: 'neutral' });
       await loadStatus();
       await handleSelectProposal(previewData.proposalId);
     } catch (err) {
@@ -355,6 +380,7 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
         }
       )) as { rolledBackCount: number; result: string };
       setActionNotice(`Rollback complete (${res.result}): restored ${res.rolledBackCount} entity(ies).`);
+      toast({ message: `Restored ${res.rolledBackCount} entity(ies)`, tone: 'success' });
       setRollbackCheck(null);
       await loadStatus();
     } catch (err) {
@@ -426,12 +452,16 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
 
   return (
     <div
+      onClick={onClose}
       className="studio-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label="Owner MCP Console"
     >
-      <div className="studio-modal-in w-full max-w-6xl h-[90vh] flex flex-col rounded-[16px] border border-[#DFE1DC] dark:border-[#262C36] bg-[#F6F6F4] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4] shadow-2xl overflow-hidden">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="studio-modal-in w-full max-w-6xl h-[90vh] flex flex-col rounded-[16px] border border-[#DFE1DC] dark:border-[#262C36] bg-[#F6F6F4] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4] shadow-2xl overflow-hidden"
+      >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#DFE1DC] dark:border-[#222730] bg-white dark:bg-[#13161B]">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -446,18 +476,21 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
               type="button"
               onClick={loadStatus}
               disabled={loading}
-              className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+              className="studio-press inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded p-1 text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <StudioTooltip label="Close" shortcut="Esc" side="bottom">
+              <button
+                type="button"
+                aria-label="Close MCP console"
+                onClick={onClose}
+                className="studio-press rounded p-1 text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </StudioTooltip>
           </div>
         </div>
 
@@ -505,8 +538,17 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
         {(error || actionNotice) && (
           <div className="px-5 pt-3 space-y-2">
             {error && (
-              <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
-                {error}
+              <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
+                <span className="min-w-0 break-words">{error}</span>
+                <button
+                  type="button"
+                  onClick={loadStatus}
+                  disabled={loading}
+                  className="studio-press shrink-0 inline-flex items-center gap-1 font-medium underline cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+                  Retry
+                </button>
               </div>
             )}
             {actionNotice && (
@@ -530,6 +572,18 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
                       <p className="font-semibold">Set MCP_MASTER_KEY for Cold-Start Persistence</p>
                       <p className="text-[11px] mt-0.5">
                         Add a 32+ character secret named <code className="font-mono">MCP_MASTER_KEY</code> in AI Studio Secrets so issued OAuth grants and Personal Access Tokens survive Cloud Run restarts.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/^https?:\/\/ais-(dev|pre)-/i.test(mcpUrl) && (
+                  <div className="rounded-md border border-amber-500/50 bg-amber-500/12 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <div>
+                      <p className="font-semibold">Private Preview URL — Publish to Cloud Run First</p>
+                      <p className="text-[11px] mt-0.5 leading-relaxed">
+                        This <code className="font-mono">ais-dev-</code> / <code className="font-mono">ais-pre-</code> URL sits behind Google AI Studio&apos;s cookie login gateway, which redirects external CLIs (Claude Code, Codex, Cursor) to an HTML page (<code className="font-mono">JSON Parse error: Unrecognized token &apos;&lt;&apos;</code>). Publish the app to Cloud Run and use your published <code className="font-mono">https://&lt;your-app&gt;.run.app/api/mcp</code> URL instead.
                       </p>
                     </div>
                   </div>
@@ -683,9 +737,9 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
                           {!g.revoked && (
                             <button
                               type="button"
-                              onClick={() => handleRevokeGrant(g.id)}
+                              onClick={() => handleRevokeGrant(g)}
                               disabled={actionBusy}
-                              className="shrink-0 inline-flex items-center gap-1 rounded border border-red-500/40 px-2 py-1 text-[11px] text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                              className="studio-press shrink-0 inline-flex items-center gap-1 rounded border border-red-500/40 px-2 py-1 text-[11px] text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                               Revoke

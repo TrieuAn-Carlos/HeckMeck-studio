@@ -43,6 +43,7 @@ import {
   type WorkspaceSnapshot,
 } from '../types/studio';
 import { getErrorMessage, useStudioFeedback } from './ui/StudioFeedback';
+import { StudioTooltip } from './ui/StudioTooltip';
 
 interface WorkspaceSettingsModalProps {
   open: boolean;
@@ -82,6 +83,8 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
   const [notebookPages, setNotebookPages] = useState<NotebookPage[]>([]);
   const [snapshots, setSnapshots] = useState<WorkspaceSnapshot[]>([]);
+  const [loadingAux, setLoadingAux] = useState(false);
+  const [auxError, setAuxError] = useState<string | null>(null);
 
   const me = members.find((m) => m.uid === uid);
   const [displayName, setDisplayName] = useState(me?.displayName || '');
@@ -97,6 +100,8 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
   }, [open, me?.uid, me?.displayName, me?.roleLabel, me?.color]);
 
   const loadAuxData = useCallback(async () => {
+    setLoadingAux(true);
+    setAuxError(null);
     try {
       const [snapsRes, gddRes, workRes, nbRes] = await Promise.all([
         getDocs(query(collection(db, 'workspaces', WORKSPACE_ID, 'snapshots'), limit(30))),
@@ -108,16 +113,31 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
       setGameDocs(gddRes.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<GameDesignDoc, 'id'>) })));
       setWorkItems(workRes.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkItem, 'id'>) })));
       setNotebookPages(nbRes.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NotebookPage, 'id'>) })));
-    } catch {
-      // ignore transient offline/cache errors
+    } catch (err) {
+      setAuxError(getErrorMessage(err, 'Could not load checkpoints and archived items.'));
+    } finally {
+      setLoadingAux(false);
     }
   }, []);
 
   useEffect(() => {
     if (open) {
-      loadAuxData();
+      void loadAuxData();
     }
   }, [open, loadAuxData]);
+
+  // Escape closes settings modal cleanly
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -343,17 +363,32 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
               ))}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
-            aria-label="Close workspace settings"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <StudioTooltip label="Close" shortcut="Esc" side="bottom">
+            <button
+              type="button"
+              onClick={onClose}
+              className="studio-press p-1 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
+              aria-label="Close workspace settings"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </StudioTooltip>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
+          {auxError && (tab === 'backup' || tab === 'trash') && (
+            <div className="rounded-md border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
+              <span className="truncate">{auxError}</span>
+              <button
+                type="button"
+                onClick={() => void loadAuxData()}
+                className="studio-press shrink-0 inline-flex items-center gap-1 font-medium underline cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Retry
+              </button>
+            </div>
+          )}
           {tab === 'team' && (
             <>
               <div>
@@ -394,22 +429,23 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={handleCopyCode}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                    className="studio-press inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
                   >
                     {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
                     {copied ? 'Copied' : 'Copy'}
                   </button>
                   {isOwner && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={handleRotateCode}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
-                      title="Generate new code"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      Rotate
-                    </button>
+                    <StudioTooltip label="Generate a new invite code" side="top">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={handleRotateCode}
+                        className="studio-press inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Rotate
+                      </button>
+                    </StudioTooltip>
                   )}
                 </div>
               </div>
@@ -595,13 +631,18 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
                 />
               </form>
 
-              {snapshots.length > 0 && (
+              {loadingAux && snapshots.length === 0 ? (
+                <div className="space-y-2" aria-busy="true">
+                  <div className="h-12 rounded-md bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
+                  <div className="h-12 rounded-md bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
+                </div>
+              ) : snapshots.length > 0 && (
                 <div className="divide-y divide-[#DFE1DC] dark:divide-[#252A34] border border-[#DFE1DC] dark:border-[#252A34] rounded-md">
                   {snapshots.map((s) => (
                     <div key={s.id} className="px-3.5 py-2.5 text-xs">
                       <div className="font-medium">{s.label}</div>
                       {s.notes && <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-0.5">{s.notes}</div>}
-                      <div className="text-[11px] font-mono text-[#5B6370] dark:text-[#8E98A8] mt-1">
+                      <div className="text-[11px] font-mono tabular-nums text-[#5B6370] dark:text-[#8E98A8] mt-1">
                         {s.counts.canvases} canvases · {s.counts.architectureNodes} arch · {s.counts.gameDesignDocs} specs · {s.counts.workItems} work · {s.counts.notebookPages} pages
                       </div>
                     </div>
@@ -613,7 +654,12 @@ export const WorkspaceSettingsModal: React.FC<WorkspaceSettingsModalProps> = ({
 
           {tab === 'trash' && (
             <div className="space-y-4">
-              {totalArchived === 0 ? (
+              {loadingAux && totalArchived === 0 ? (
+                <div className="space-y-2" aria-busy="true">
+                  <div className="h-9 rounded-md bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
+                  <div className="h-9 rounded-md bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
+                </div>
+              ) : totalArchived === 0 ? (
                 <p className="text-xs text-[#5B6370] dark:text-[#8E98A8]">
                   Trash is empty. Archived canvases, entities, specs, and notes appear here for recovery.
                 </p>

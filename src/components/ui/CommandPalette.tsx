@@ -8,6 +8,7 @@ import {
   FolderKanban,
   GraduationCap,
   Home,
+  Keyboard,
   Moon,
   PenTool,
   Search,
@@ -45,6 +46,7 @@ interface CommandPaletteProps {
   onToggleTheme: () => void;
   onStartTutorial: () => void;
   onOpenSettings: () => void;
+  onOpenShortcuts?: () => void;
   onOpenMcpConsole?: () => void;
 }
 
@@ -77,6 +79,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleTheme,
   onStartTutorial,
   onOpenSettings,
+  onOpenShortcuts,
   onOpenMcpConsole,
 }) => {
   const [query, setQuery] = useState('');
@@ -197,6 +200,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       });
 
     // 7. Quick Actions
+    if (onOpenShortcuts) {
+      items.push({
+        id: 'action-shortcuts',
+        section: 'Actions',
+        title: 'Keyboard Shortcuts Guide',
+        shortcut: '?',
+        keywords: 'keyboard shortcuts hotkeys help keys cheatsheet guide',
+        icon: <Keyboard className="w-3.5 h-3.5 text-blue-500" />,
+        run: onOpenShortcuts,
+      });
+    }
     items.push({
       id: 'action-theme',
       section: 'Actions',
@@ -255,6 +269,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onToggleTheme,
     onStartTutorial,
     onOpenSettings,
+    onOpenShortcuts,
     onOpenMcpConsole,
   ]);
 

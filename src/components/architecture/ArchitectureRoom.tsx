@@ -32,6 +32,7 @@ import { FloatingTocRail, TocOutlineButton } from '../ui/FloatingTocOutline';
 import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
 import { StudioMarkdownEditor, type MarkdownEditorMode } from '../ui/StudioMarkdownEditor';
 import { StudioSelect } from '../ui/StudioSelect';
+import { StudioTooltip } from '../ui/StudioTooltip';
 
 interface ArchitectureRoomProps {
   uid: string;
@@ -83,7 +84,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
   onOpenCanvas,
   practiceMode = false,
 }) => {
-  const { toast } = useStudioFeedback();
+  const { toast, registerDirtyDraft } = useStudioFeedback();
   const activeNodes = useMemo(() => nodes.filter((n) => !n.archived), [nodes]);
   const nodeMap = useMemo(() => new Map(activeNodes.map((n) => [n.id, n])), [activeNodes]);
   const selected = (selectedNodeId ? nodeMap.get(selectedNodeId) : null) || activeNodes[0] || null;
@@ -238,6 +239,12 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
           message: 'Could not save architecture change',
           description: getErrorMessage(err),
           tone: 'error',
+          action: {
+            label: 'Retry',
+            onClick: async () => {
+              await commitUpdate(node, patch);
+            },
+          },
         });
         return false;
       } finally {
@@ -246,6 +253,39 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
     },
     [uid, toast]
   );
+
+  // Build pending patch across all draft fields so room switches or tab closes never drop edits
+  const buildPendingPatch = useCallback((): Partial<ArchitectureNode> | null => {
+    if (!selected) return null;
+    const patch: Partial<ArchitectureNode> = {};
+    const trimmedName = nameDraft.trim();
+    if (trimmedName && trimmedName !== selected.name) patch.name = trimmedName;
+    if (purposeDraft !== selected.purpose) patch.purpose = purposeDraft;
+    const nextResp = respText.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (!stringArraysEqual(nextResp, selected.responsibilities)) patch.responsibilities = nextResp;
+    const nextFields = fieldsText.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (!stringArraysEqual(nextFields, selected.fields)) patch.fields = nextFields;
+    const nextMethods = methodsText.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (!stringArraysEqual(nextMethods, selected.methods)) patch.methods = nextMethods;
+    if (notesDraft !== selected.designNotes) patch.designNotes = notesDraft;
+    return Object.keys(patch).length > 0 ? patch : null;
+  }, [selected, nameDraft, purposeDraft, respText, fieldsText, methodsText, notesDraft]);
+
+  const hasUnsavedDraft = useMemo(() => buildPendingPatch() !== null, [buildPendingPatch]);
+
+  const flushPendingRef = useRef<() => Promise<void>>(async () => {});
+  flushPendingRef.current = async () => {
+    if (!selected) return;
+    const patch = buildPendingPatch();
+    if (patch) {
+      await commitUpdate(selected, patch);
+    }
+  };
+
+  useEffect(() => {
+    if (!hasUnsavedDraft) return;
+    return registerDirtyDraft('architecture-spec-draft', () => flushPendingRef.current());
+  }, [hasUnsavedDraft, registerDirtyDraft]);
 
   // Quiet debounced autosave for Design Notes
   useEffect(() => {
@@ -257,8 +297,11 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
   }, [notesDraft, selected, commitUpdate]);
 
   const handleSelectEntity = (nextId: string) => {
-    if (selected && selected.id !== nextId && notesDraft !== selected.designNotes) {
-      void commitUpdate(selected, { designNotes: notesDraft });
+    if (selected && selected.id !== nextId) {
+      const patch = buildPendingPatch();
+      if (patch) {
+        void commitUpdate(selected, patch);
+      }
     }
     onSelectNode(nextId);
     setViewMode('spec');
@@ -540,17 +583,18 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
             <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
               Java Architecture
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                setAddingUnder('__root__');
-                setNewKind('layer');
-              }}
-              title="Add top-level layer or module"
-              className="studio-press inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
-            >
-              <Plus className="w-3 h-3" /> Layer
-            </button>
+            <StudioTooltip label="Add top-level layer or module" side="bottom">
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingUnder('__root__');
+                  setNewKind('layer');
+                }}
+                className="studio-press inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#DFE1DC] dark:border-[#252A34] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
+              >
+                <Plus className="w-3 h-3" /> Layer
+              </button>
+            </StudioTooltip>
           </div>
 
           <div className="px-2.5 py-2 border-b border-[#DFE1DC] dark:border-[#252A34]">
@@ -664,14 +708,15 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <header className="h-12 px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setTreeOpen((v) => !v)}
-              className="p-1.5 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] cursor-pointer"
-              title="Toggle hierarchy tree"
-            >
-              <PanelLeft className="w-4 h-4" />
-            </button>
+            <StudioTooltip label={treeOpen ? 'Hide hierarchy tree' : 'Show hierarchy tree'} side="bottom">
+              <button
+                type="button"
+                onClick={() => setTreeOpen((v) => !v)}
+                className="studio-press p-1.5 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] transition-colors cursor-pointer"
+              >
+                <PanelLeft className="w-4 h-4" />
+              </button>
+            </StudioTooltip>
             <div className="flex items-center gap-1 p-0.5 rounded-md bg-[#F6F6F4] dark:bg-[#0D0F12] border border-[#DFE1DC] dark:border-[#252A34]">
               <button
                 type="button"
@@ -858,15 +903,16 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                       maxLength={120}
                       className="flex-1 text-xl font-semibold font-mono tracking-tight bg-transparent text-[#14171C] dark:text-[#ECEFF4] focus:outline-none focus:border-b focus:border-blue-500"
                     />
-                    <button
-                      type="button"
-                      onClick={() => handleArchiveSelected(selected)}
-                      title="Archive to Trash"
-                      className="studio-press inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-[#5B6370] hover:text-red-500 rounded transition-colors cursor-pointer"
-                    >
-                      <Archive className="w-3.5 h-3.5" />
-                      Archive
-                    </button>
+                    <StudioTooltip label="Move entity to Workspace Trash" side="bottom">
+                      <button
+                        type="button"
+                        onClick={() => handleArchiveSelected(selected)}
+                        className="studio-press inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-[#5B6370] hover:text-red-500 rounded transition-colors cursor-pointer"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                        Archive
+                      </button>
+                    </StudioTooltip>
                   </div>
 
                   {/* Metadata row — clean unboxed typography & unified StudioSelect controls */}
@@ -1141,7 +1187,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                     wikiTargets={wikiTargets}
                     onOpenArchEntity={(id) => handleSelectEntity(id)}
                     onOpenCanvas={onOpenCanvas}
-                    maxLength={8000}
+                    maxLength={5000}
                     placeholder="Document trade-offs, invariants, Java snippets, or open questions — type / for commands or [[ to link classes…"
                     emptyHint="No design notes yet — switch to Write or Split to document invariants, trade-offs, or Java snippets."
                   />

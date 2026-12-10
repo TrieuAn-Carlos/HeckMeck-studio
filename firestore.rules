@@ -71,6 +71,7 @@ service cloud.firestore {
 
     function isAuthorizedMcpOwner(workspaceId) {
       return isWorkspaceOwner(workspaceId) &&
+        'email' in request.auth.token &&
         request.auth.token.email is string &&
         request.auth.token.email.lower() == 'trieuan0505@gmail.com';
     }
@@ -334,6 +335,75 @@ service cloud.firestore {
         isValidSnapshotCounts(data.counts) &&
         isValidId(data.createdBy) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidMcpGrant(data) {
+      return data.keys().hasAll(['ownerUid', 'label', 'kind', 'scopes', 'revoked', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerUid', 'label', 'kind', 'scopes', 'clientName',
+          'revoked', 'revokedAt', 'lastUsedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        isBoundedString(data.label, 1, 120) &&
+        data.kind in ['oauth', 'pat'] &&
+        isBoundedStringList(data.scopes, 10) &&
+        (!('clientName' in data) || isBoundedString(data.clientName, 0, 80)) &&
+        data.revoked is bool &&
+        (!('revokedAt' in data) || data.revokedAt is timestamp) &&
+        (!('lastUsedAt' in data) || data.lastUsedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMcpProposal(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'title', 'summary', 'status', 'changesetHash',
+          'operationsJson', 'expectedRevisionsJson', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'title', 'summary', 'status', 'changesetHash', 'operationsJson',
+          'expectedRevisionsJson', 'approvedHash', 'approvedByUid', 'approvedAt',
+          'appliedAt', 'appliedAuditId', 'errorMessage', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        isBoundedString(data.title, 1, 160) &&
+        isBoundedString(data.summary, 0, 2000) &&
+        data.status in ['pending', 'approved', 'rejected', 'applied', 'stale'] &&
+        isBoundedString(data.changesetHash, 32, 128) &&
+        isBoundedString(data.operationsJson, 2, 200000) &&
+        isBoundedString(data.expectedRevisionsJson, 2, 50000) &&
+        (!('approvedHash' in data) || isBoundedString(data.approvedHash, 32, 128)) &&
+        (!('approvedByUid' in data) || isValidId(data.approvedByUid)) &&
+        (!('approvedAt' in data) || data.approvedAt is timestamp) &&
+        (!('appliedAt' in data) || data.appliedAt is timestamp) &&
+        (!('appliedAuditId' in data) || isValidId(data.appliedAuditId)) &&
+        (!('errorMessage' in data) || isBoundedString(data.errorMessage, 0, 2000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMcpAuditLog(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'source', 'changesetId', 'changesetHash', 'title',
+          'result', 'entriesJson', 'affectedCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'source', 'changesetId', 'changesetHash', 'title',
+          'result', 'entriesJson', 'affectedCount', 'rolledBackAt', 'rollbackSummary',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        data.source in ['mcp', 'human'] &&
+        isBoundedString(data.changesetId, 1, 128) &&
+        isBoundedString(data.changesetHash, 32, 128) &&
+        isBoundedString(data.title, 1, 160) &&
+        data.result in ['applied', 'partial_rollback', 'rolled_back', 'failed'] &&
+        isBoundedString(data.entriesJson, 2, 200000) &&
+        data.affectedCount is number &&
+        (!('rolledBackAt' in data) || data.rolledBackAt is timestamp) &&
+        (!('rollbackSummary' in data) || isBoundedString(data.rollbackSummary, 0, 1000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     // --- Collection Rules ---
@@ -684,20 +754,17 @@ service cloud.firestore {
 
       // MCP grant & revocation records (NO raw tokens or secrets stored)
       match /mcpGrants/{grantId} {
-        allow get, list: if isValidId(workspaceId) && isAuthorizedMcpOwner(workspaceId);
+        allow get: if isValidId(workspaceId) && isValidId(grantId) && isAuthorizedMcpOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isAuthorizedMcpOwner(workspaceId);
         allow create: if isValidId(workspaceId) && isValidId(grantId) &&
           isAuthorizedMcpOwner(workspaceId) &&
-          incoming().keys().hasAll(['ownerUid', 'label', 'kind', 'scopes', 'revoked', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['ownerUid', 'label', 'kind', 'scopes', 'clientName', 'revoked', 'revokedAt', 'lastUsedAt', 'createdAt', 'updatedAt']) &&
+          isValidMcpGrant(incoming()) &&
           incoming().ownerUid == request.auth.uid &&
-          isBoundedString(incoming().label, 1, 120) &&
-          incoming().kind in ['oauth', 'pat'] &&
-          isBoundedStringList(incoming().scopes, 10) &&
-          incoming().revoked is bool &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
         allow update: if isValidId(workspaceId) && isValidId(grantId) &&
           isAuthorizedMcpOwner(workspaceId) &&
+          isValidMcpGrant(incoming()) &&
           incoming().ownerUid == existing().ownerUid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
@@ -707,30 +774,20 @@ service cloud.firestore {
 
       // Staged MCP changeset proposals (AI proposes; ONLY interactive owner UI approves)
       match /mcpProposals/{proposalId} {
-        allow get, list: if isValidId(workspaceId) && isAuthorizedMcpOwner(workspaceId);
+        allow get: if isValidId(workspaceId) && isValidId(proposalId) && isAuthorizedMcpOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isAuthorizedMcpOwner(workspaceId);
         allow create: if isValidId(workspaceId) && isValidId(proposalId) &&
           isAuthorizedMcpOwner(workspaceId) &&
-          incoming().keys().hasAll(['ownerUid', 'title', 'summary', 'status', 'changesetHash', 'operationsJson', 'expectedRevisionsJson', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly([
-            'ownerUid', 'title', 'summary', 'status', 'changesetHash', 'operationsJson',
-            'expectedRevisionsJson', 'approvedHash', 'approvedByUid', 'approvedAt',
-            'appliedAt', 'appliedAuditId', 'errorMessage', 'createdAt', 'updatedAt'
-          ]) &&
+          isValidMcpProposal(incoming()) &&
           incoming().ownerUid == request.auth.uid &&
-          isBoundedString(incoming().title, 1, 160) &&
-          isBoundedString(incoming().summary, 0, 2000) &&
-          incoming().status in ['pending', 'approved', 'rejected', 'applied', 'stale'] &&
-          isBoundedString(incoming().changesetHash, 32, 128) &&
-          isBoundedString(incoming().operationsJson, 2, 200000) &&
-          isBoundedString(incoming().expectedRevisionsJson, 2, 50000) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
         allow update: if isValidId(workspaceId) && isValidId(proposalId) &&
           isAuthorizedMcpOwner(workspaceId) &&
+          isValidMcpProposal(incoming()) &&
           incoming().ownerUid == existing().ownerUid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().status in ['pending', 'approved', 'rejected', 'applied', 'stale'] &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'approvedHash', 'approvedByUid', 'approvedAt',
             'appliedAt', 'appliedAuditId', 'errorMessage', 'updatedAt'
@@ -740,30 +797,17 @@ service cloud.firestore {
 
       // Bounded MCP audit trail & recoverable patches (NO tokens or secrets stored)
       match /mcpAuditLogs/{auditId} {
-        allow get, list: if isValidId(workspaceId) && isAuthorizedMcpOwner(workspaceId);
+        allow get: if isValidId(workspaceId) && isValidId(auditId) && isAuthorizedMcpOwner(workspaceId);
+        allow list: if isValidId(workspaceId) && isAuthorizedMcpOwner(workspaceId);
         allow create: if isValidId(workspaceId) && isValidId(auditId) &&
           isAuthorizedMcpOwner(workspaceId) &&
-          incoming().keys().hasAll([
-            'ownerUid', 'source', 'changesetId', 'changesetHash', 'title',
-            'result', 'entriesJson', 'affectedCount', 'createdAt', 'updatedAt'
-          ]) &&
-          incoming().keys().hasOnly([
-            'ownerUid', 'source', 'changesetId', 'changesetHash', 'title',
-            'result', 'entriesJson', 'affectedCount', 'rolledBackAt', 'rollbackSummary',
-            'createdAt', 'updatedAt'
-          ]) &&
+          isValidMcpAuditLog(incoming()) &&
           incoming().ownerUid == request.auth.uid &&
-          incoming().source in ['mcp', 'human'] &&
-          isBoundedString(incoming().changesetId, 1, 128) &&
-          isBoundedString(incoming().changesetHash, 32, 128) &&
-          isBoundedString(incoming().title, 1, 160) &&
-          incoming().result in ['applied', 'partial_rollback', 'rolled_back', 'failed'] &&
-          isBoundedString(incoming().entriesJson, 2, 200000) &&
-          incoming().affectedCount is number &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
         allow update: if isValidId(workspaceId) && isValidId(auditId) &&
           isAuthorizedMcpOwner(workspaceId) &&
+          isValidMcpAuditLog(incoming()) &&
           incoming().ownerUid == existing().ownerUid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&

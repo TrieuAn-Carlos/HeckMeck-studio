@@ -8,6 +8,7 @@ import {
   FolderKanban,
   GraduationCap,
   Home,
+  Keyboard,
   LogOut,
   Moon,
   PenTool,
@@ -65,6 +66,8 @@ import { CanvasWorkspace } from './components/canvas/CanvasWorkspace';
 import { OverviewDashboard } from './components/OverviewDashboard';
 import { StudioFeedbackProvider, useStudioFeedback } from './components/ui/StudioFeedback';
 import { CommandPalette } from './components/ui/CommandPalette';
+import { StudioTooltip } from './components/ui/StudioTooltip';
+import { KeyboardShortcutsModal } from './components/ui/KeyboardShortcutsModal';
 
 const loadArchitectureRoom = () =>
   import('./components/architecture/ArchitectureRoom').then((m) => ({ default: m.ArchitectureRoom }));
@@ -147,8 +150,9 @@ function StudioApp() {
   const [mcpConsoleOpen, setMcpConsoleOpen] = useState(false);
   const [unsyncedSignOutPrompt, setUnsyncedSignOutPrompt] = useState(false);
 
-  const { toast, setToastOffsetBottom } = useStudioFeedback();
+  const { toast, setToastOffsetBottom, flushDirtyDrafts } = useStudioFeedback();
   const [commandOpen, setCommandOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [canvasMenuOpen, setCanvasMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isDark, setIsDark] = useState<boolean>(() =>
@@ -202,17 +206,42 @@ function StudioApp() {
     setToastOffsetBottom(activeRoom === 'canvas' ? 56 : 18);
   }, [activeRoom, setToastOffsetBottom]);
 
-  // Global Cmd+K / Ctrl+K Quick-Jump Palette shortcut
+  // Global Cmd+K / Ctrl+K Quick-Jump Palette & ? Keyboard Shortcuts Guide
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setShortcutsOpen(false);
         setCommandOpen((v) => !v);
+        return;
+      }
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+          return;
+        }
+        e.preventDefault();
+        setCommandOpen(false);
+        setShortcutsOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', onGlobalKey);
     return () => window.removeEventListener('keydown', onGlobalKey);
   }, []);
+
+  // Escape dismisses floating Canvas Studio menu
+  useEffect(() => {
+    if (!canvasMenuOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setCanvasMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [canvasMenuOpen]);
 
   // Live browser online/offline recovery listener with calm reconnect sync toast
   useEffect(() => {
@@ -420,6 +449,17 @@ function StudioApp() {
     return () => globalThis.clearTimeout(timer);
   }, [isMember]);
 
+  const navigateToRoom = useCallback(
+    (room: StudioRoom) => {
+      if (room !== activeRoom) {
+        void flushDirtyDrafts();
+      }
+      setActiveRoom(room);
+      setCanvasMenuOpen(false);
+    },
+    [activeRoom, flushDirtyDrafts]
+  );
+
   // Quick keyboard room switching Alt+0..5
   useEffect(() => {
     if (!isMember) return;
@@ -435,56 +475,65 @@ function StudioApp() {
       };
       if (map[e.key]) {
         e.preventDefault();
-        setActiveRoom(map[e.key]);
-        setCanvasMenuOpen(false);
+        navigateToRoom(map[e.key]);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isMember, practiceMode]);
+  }, [isMember, practiceMode, navigateToRoom]);
 
-  const handleOpenCanvas = useCallback((canvasId: string) => {
-    setActiveCanvasId(canvasId);
-    setActiveRoom('canvas');
-    setCanvasMenuOpen(false);
-  }, []);
+  const handleOpenCanvas = useCallback(
+    (canvasId: string) => {
+      setActiveCanvasId(canvasId);
+      navigateToRoom('canvas');
+    },
+    [navigateToRoom]
+  );
 
-  const handleOpenArchEntity = useCallback((archId: string) => {
-    setSelectedArchId(archId);
-    setActiveRoom('architecture');
-    setCanvasMenuOpen(false);
-  }, []);
+  const handleOpenArchEntity = useCallback(
+    (archId: string) => {
+      setSelectedArchId(archId);
+      navigateToRoom('architecture');
+    },
+    [navigateToRoom]
+  );
 
-  const handleOpenWorkItem = useCallback((itemId: string) => {
-    setSelectedWorkItemId(itemId);
-    setActiveRoom('work');
-    setCanvasMenuOpen(false);
-  }, []);
+  const handleOpenWorkItem = useCallback(
+    (itemId: string) => {
+      setSelectedWorkItemId(itemId);
+      navigateToRoom('work');
+    },
+    [navigateToRoom]
+  );
 
-  const handleOpenGameDoc = useCallback((docId: string) => {
-    setSelectedGameDocId(docId);
-    setActiveRoom('game-design');
-    setCanvasMenuOpen(false);
-  }, []);
+  const handleOpenGameDoc = useCallback(
+    (docId: string) => {
+      setSelectedGameDocId(docId);
+      navigateToRoom('game-design');
+    },
+    [navigateToRoom]
+  );
 
-  const handleOpenNotebookPage = useCallback((pageId: string) => {
-    setSelectedNotebookId(pageId);
-    setActiveRoom('notebook');
-    setCanvasMenuOpen(false);
-  }, []);
+  const handleOpenNotebookPage = useCallback(
+    (pageId: string) => {
+      setSelectedNotebookId(pageId);
+      navigateToRoom('notebook');
+    },
+    [navigateToRoom]
+  );
 
   const handleResumeLast = useCallback(() => {
     if (!savedResume || savedResume.room === 'overview') {
-      setActiveRoom('canvas');
+      navigateToRoom('canvas');
       return;
     }
-    setActiveRoom(savedResume.room);
     if (savedResume.canvasId) setActiveCanvasId(savedResume.canvasId);
     if (savedResume.archId) setSelectedArchId(savedResume.archId);
     if (savedResume.gameDocId) setSelectedGameDocId(savedResume.gameDocId);
     if (savedResume.workItemId) setSelectedWorkItemId(savedResume.workItemId);
     if (savedResume.notebookPageId) setSelectedNotebookId(savedResume.notebookPageId);
-  }, [savedResume]);
+    navigateToRoom(savedResume.room);
+  }, [savedResume, navigateToRoom]);
 
   const handleToggleCanvasMenu = useCallback(() => {
     setCanvasMenuOpen((v) => !v);
@@ -565,6 +614,7 @@ function StudioApp() {
 
   const handleSafeSignOut = useCallback(
     async (force = false) => {
+      await flushDirtyDrafts();
       stopTutorialSandbox();
       setUnsyncedSignOutPrompt(false);
       const uid = user?.uid;
@@ -580,7 +630,7 @@ function StudioApp() {
         setUnsyncedSignOutPrompt(true);
       }
     },
-    [user?.uid]
+    [user?.uid, flushDirtyDrafts]
   );
 
   if (!authReady || !user || !isMember || !workspace) {
@@ -625,92 +675,128 @@ function StudioApp() {
           aria-label="Studio navigation"
           className="w-12 shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col items-center py-2.5 justify-between z-20"
         >
-          <div className="flex flex-col items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setCommandOpen(true)}
-              title="Quick Jump & Commands (⌘K / Ctrl+K)"
-              className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer mb-1"
-            >
-              <Search className="w-4 h-4" />
-            </button>
+          <div className="flex flex-col items-center gap-1 w-full">
+            <StudioTooltip label="Quick Jump & Commands" shortcut="⌘K" side="right">
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                aria-label="Quick Jump and Commands"
+                className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer mb-1"
+              >
+                <Search className="w-4 h-4" />
+              </button>
+            </StudioTooltip>
             {visibleRooms.map((room) => {
               const Icon = room.icon;
               const active = activeRoom === room.id;
               return (
-                <button
-                  key={room.id}
-                  type="button"
-                  onMouseEnter={() => preloadRoomChunk(room.id)}
-                  onFocus={() => preloadRoomChunk(room.id)}
-                  onClick={() => setActiveRoom(room.id)}
-                  title={room.shortcut ? `${room.label} (${room.shortcut})` : room.label}
-                  className={`studio-press w-9 h-9 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                      : 'text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                </button>
+                <div key={room.id} className="relative w-full flex justify-center">
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-[2.5px] rounded-r-full bg-blue-600 dark:bg-blue-400"
+                    />
+                  )}
+                  <StudioTooltip label={room.label} shortcut={room.shortcut} side="right">
+                    <button
+                      type="button"
+                      aria-label={room.label}
+                      aria-current={active ? 'page' : undefined}
+                      onMouseEnter={() => preloadRoomChunk(room.id)}
+                      onFocus={() => preloadRoomChunk(room.id)}
+                      onClick={() => navigateToRoom(room.id)}
+                      className={`studio-press w-9 h-9 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                          : 'text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </button>
+                  </StudioTooltip>
+                </div>
               );
             })}
           </div>
 
           <div className="flex flex-col items-center gap-1">
-            {!practiceMode && (
+            <StudioTooltip label="Keyboard Shortcuts" shortcut="?" side="right">
               <button
                 type="button"
-                onMouseEnter={() => loadGameTutorialOverlay()}
-                onClick={handleStartPractice}
-                title="Hướng dẫn thực hành trực tiếp (Tiếng Việt)"
-                className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                onClick={() => setShortcutsOpen(true)}
+                aria-label="Keyboard Shortcuts"
+                className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
               >
-                <GraduationCap className="w-4 h-4" />
+                <Keyboard className="w-4 h-4" />
               </button>
+            </StudioTooltip>
+
+            {!practiceMode && (
+              <StudioTooltip label="Hướng dẫn thực hành trực tiếp (Tiếng Việt)" side="right">
+                <button
+                  type="button"
+                  onMouseEnter={() => loadGameTutorialOverlay()}
+                  onClick={handleStartPractice}
+                  aria-label="Hướng dẫn thực hành trực tiếp"
+                  className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                >
+                  <GraduationCap className="w-4 h-4" />
+                </button>
+              </StudioTooltip>
             )}
 
             {/* Owner-Only MCP Entry — NEVER rendered for other accounts or inside Practice Mode */}
             {!practiceMode && isMcpOwner && (
-              <button
-                type="button"
-                onMouseEnter={() => loadOwnerMcpPanel()}
-                onClick={() => setMcpConsoleOpen(true)}
-                title="Owner MCP Console"
-                className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-blue-600 dark:text-blue-400 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
-              >
-                <Terminal className="w-4 h-4" />
-              </button>
+              <StudioTooltip label="Owner MCP Console" side="right">
+                <button
+                  type="button"
+                  onMouseEnter={() => loadOwnerMcpPanel()}
+                  onClick={() => setMcpConsoleOpen(true)}
+                  aria-label="Owner MCP Console"
+                  className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-blue-600 dark:text-blue-400 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                >
+                  <Terminal className="w-4 h-4" />
+                </button>
+              </StudioTooltip>
             )}
 
-            <button
-              type="button"
-              onClick={toggleTheme}
-              title={isDark ? 'Switch to light architectural paper' : 'Switch to dark drafting studio'}
-              className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+            <StudioTooltip
+              label={isDark ? 'Switch to Light Paper' : 'Switch to Dark Studio'}
+              side="right"
             >
-              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-            {!practiceMode && (
               <button
                 type="button"
-                onMouseEnter={() => loadSettingsModal()}
-                onClick={() => setSettingsOpen(true)}
-                title="Workspace access, backup & trash"
+                onClick={toggleTheme}
+                aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
                 className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
               >
-                <Settings className="w-4 h-4" />
+                {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
               </button>
+            </StudioTooltip>
+            {!practiceMode && (
+              <StudioTooltip label="Workspace Settings & Backup" side="right">
+                <button
+                  type="button"
+                  onMouseEnter={() => loadSettingsModal()}
+                  onClick={() => setSettingsOpen(true)}
+                  aria-label="Workspace settings, backup and trash"
+                  className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+              </StudioTooltip>
             )}
             {!practiceMode && (
-              <button
-                type="button"
-                onClick={() => handleSafeSignOut(false)}
-                title="Sign out"
-                className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:text-red-500 cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
+              <StudioTooltip label="Sign Out" side="right">
+                <button
+                  type="button"
+                  onClick={() => handleSafeSignOut(false)}
+                  aria-label="Sign out"
+                  className="studio-press w-9 h-9 rounded-md flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:text-red-500 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </StudioTooltip>
             )}
           </div>
         </nav>
@@ -738,10 +824,11 @@ function StudioApp() {
               tutorialDone={tutorialDone}
               isMcpOwner={isMcpOwner}
               onResumeLast={handleResumeLast}
-              onOpenRoom={setActiveRoom}
+              onOpenRoom={navigateToRoom}
               onOpenCanvas={handleOpenCanvas}
               onOpenArchEntity={handleOpenArchEntity}
               onOpenWorkItem={handleOpenWorkItem}
+              onOpenCommandPalette={() => setCommandOpen(true)}
               onStartTutorial={handleStartPractice}
               onOpenMcpConsole={isMcpOwner ? () => setMcpConsoleOpen(true) : undefined}
             />
@@ -894,6 +981,20 @@ function StudioApp() {
                 </span>
                 <kbd className="font-mono text-[10px] text-[#7C8594]">⌘K</kbd>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCanvasMenuOpen(false);
+                  setShortcutsOpen(true);
+                }}
+                className="w-full flex items-center justify-between px-3 py-2 text-[#14171C] dark:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Keyboard className="w-3.5 h-3.5 text-[#5B6370] dark:text-[#8E98A8]" />
+                  Keyboard Shortcuts
+                </span>
+                <kbd className="font-mono text-[10px] text-[#7C8594]">?</kbd>
+              </button>
               <div className="my-1 border-t border-black/8 dark:border-white/8" />
               {visibleRooms.map((room) => {
                 const Icon = room.icon;
@@ -902,10 +1003,7 @@ function StudioApp() {
                     key={room.id}
                     type="button"
                     onMouseEnter={() => preloadRoomChunk(room.id)}
-                    onClick={() => {
-                      setActiveRoom(room.id);
-                      setCanvasMenuOpen(false);
-                    }}
+                    onClick={() => navigateToRoom(room.id)}
                     className={`w-full flex items-center justify-between px-3 py-2 hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer ${
                       activeRoom === room.id ? 'text-blue-600 dark:text-blue-400 font-medium' : ''
                     }`}
@@ -1049,7 +1147,7 @@ function StudioApp() {
         isDark={isDark}
         isMcpOwner={isMcpOwner}
         practiceMode={practiceMode}
-        onOpenRoom={(room) => setActiveRoom(room)}
+        onOpenRoom={navigateToRoom}
         onOpenCanvas={handleOpenCanvas}
         onOpenArchEntity={handleOpenArchEntity}
         onOpenWorkItem={handleOpenWorkItem}
@@ -1058,8 +1156,12 @@ function StudioApp() {
         onToggleTheme={toggleTheme}
         onStartTutorial={handleStartPractice}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenMcpConsole={isMcpOwner ? () => setMcpConsoleOpen(true) : undefined}
       />
+
+      {/* Global Keyboard Shortcuts Guide Modal (? key) */}
+      <KeyboardShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 }

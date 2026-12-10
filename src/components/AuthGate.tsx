@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowRight, KeyRound, Lock, LogOut, ShieldCheck } from 'lucide-react';
+import { ArrowRight, KeyRound, Loader2, Lock, LogOut, ShieldCheck } from 'lucide-react';
 import { signInWithGoogle, signOutUser } from '../lib/firebase';
 import {
   createWorkspace,
@@ -94,8 +94,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   if (!authReady || (user && !workspaceChecked)) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-[#F6F6F4] dark:bg-[#0D0F12]">
-        <div className="text-xs font-mono text-[#5B6370] dark:text-[#8E98A8] tracking-wide">
-          Connecting to Heckmeck Studio…
+        <div className="inline-flex items-center gap-2 text-xs font-mono text-[#5B6370] dark:text-[#8E98A8] tracking-wide">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
+          <span>Connecting to Heckmeck Studio…</span>
         </div>
       </div>
     );
@@ -107,7 +108,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   return (
     <div className="flex h-screen w-screen items-center justify-center bg-[#F6F6F4] dark:bg-[#0D0F12] px-6">
-      <div className="w-full max-w-[400px] border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] rounded-lg p-7">
+      <div className="studio-modal-in w-full max-w-[400px] border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] rounded-[14px] shadow-[0_18px_48px_rgba(0,0,0,0.14)] p-7">
         <div className="mb-6">
           <div className="flex items-center justify-between mb-2">
             <h1 className="text-lg font-semibold tracking-tight text-[#14171C] dark:text-[#ECEFF4]">
@@ -132,10 +133,19 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               type="button"
               disabled={busy}
               onClick={handleGoogleSignIn}
-              className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-medium rounded-md bg-[#14171C] text-white dark:bg-[#ECEFF4] dark:text-[#0D0F12] hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer"
+              className="studio-press group w-full flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-medium rounded-md bg-[#14171C] text-white dark:bg-[#ECEFF4] dark:text-[#0D0F12] hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer"
             >
-              <span>Continue with Google</span>
-              <ArrowRight className="w-4 h-4" />
+              {busy ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Signing in…</span>
+                </>
+              ) : (
+                <>
+                  <span>Continue with Google</span>
+                  <ArrowRight className="w-4 h-4 studio-chevron-nudge" />
+                </>
+              )}
             </button>
           </div>
         ) : !workspace ? (
@@ -225,9 +235,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={handleAllowlistJoin}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50 transition-colors cursor-pointer"
+                  className="studio-press w-full flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50 transition-colors cursor-pointer"
                 >
-                  Enter Workspace ({workspace.memberUids.length}/3 members)
+                  {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Enter Workspace ({workspace.memberUids.length}/3 members)</span>
                 </button>
               </div>
             ) : isFull ? (
@@ -251,8 +262,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   <button
                     type="submit"
                     disabled={busy || !inviteCode.trim()}
-                    className="px-3.5 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 transition-colors cursor-pointer"
+                    className="studio-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 transition-colors cursor-pointer"
                   >
+                    {busy && <Loader2 className="w-3 h-3 animate-spin" />}
                     Join
                   </button>
                 </div>

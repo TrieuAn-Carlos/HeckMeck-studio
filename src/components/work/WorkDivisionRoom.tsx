@@ -1,6 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
-import { Archive, ArrowRight, ArrowUpRight, Plus, X } from 'lucide-react';
+import {
+  Archive,
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  GripVertical,
+  Plus,
+  Search,
+  UserCheck,
+  X,
+} from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { getCachedWorkItems, setCachedWorkItems } from '../../lib/studioCache';
 import { getTutorialSandboxState, subscribeTutorialSandbox } from '../../lib/tutorialSandboxStore';
@@ -15,6 +25,7 @@ import {
 } from '../../types/studio';
 import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
 import { StudioSelect } from '../ui/StudioSelect';
+import { StudioTooltip } from '../ui/StudioTooltip';
 
 interface WorkDivisionRoomProps {
   uid: string;
@@ -36,6 +47,14 @@ const COLUMNS: { id: WorkItemStatus; label: string }[] = [
   { id: 'done', label: 'Done' },
 ];
 
+const STATUS_LABEL_MAP: Record<WorkItemStatus, string> = {
+  unassigned: 'Unassigned',
+  planned: 'Planned',
+  'in-progress': 'In Progress',
+  review: 'Review',
+  done: 'Done',
+};
+
 export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
   uid,
   members,
@@ -47,11 +66,22 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
   onSelectedIdChange,
   practiceMode = false,
 }) => {
-  const { toast } = useStudioFeedback();
+  const { toast, registerDirtyDraft } = useStudioFeedback();
   const [items, setItems] = useState<WorkItem[]>(() =>
     practiceMode ? getTutorialSandboxState()?.workItems || [] : getCachedWorkItems()
   );
+  const [optimisticPatches, setOptimisticPatches] = useState<Record<string, Partial<WorkItem>>>({});
   const [saving, setSaving] = useState(false);
+
+  // Quick filter & drag-and-drop state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [onlyMine, setOnlyMine] = useState(false);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropZoneKey, setDropZoneKey] = useState<string | null>(null);
+
+  // Per-column inline quick-add state
+  const [quickAddKey, setQuickAddKey] = useState<string | null>(null);
+  const [quickAddTitle, setQuickAddTitle] = useState('');
 
   // Lazy room-scoped Firestore subscription: bypassed completely in Practice Mode
   useEffect(() => {
@@ -74,11 +104,34 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
     return unsub;
   }, [practiceMode]);
 
-  const activeItems = useMemo(() => items.filter((i) => !i.archived), [items]);
+  const effectiveItems = useMemo(
+    () =>
+      items.map((item) => {
+        const patch = optimisticPatches[item.id];
+        return patch ? { ...item, ...patch } : item;
+      }),
+    [items, optimisticPatches]
+  );
+
+  const activeItems = useMemo(() => effectiveItems.filter((i) => !i.archived), [effectiveItems]);
   const memberMap = useMemo(() => new Map(members.map((m) => [m.uid, m])), [members]);
   const archMap = useMemo(() => new Map(archNodes.map((a) => [a.id, a])), [archNodes]);
   const canvasMap = useMemo(() => new Map(canvases.map((c) => [c.id, c])), [canvases]);
   const itemMap = useMemo(() => new Map(activeItems.map((i) => [i.id, i])), [activeItems]);
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return activeItems.filter((item) => {
+      if (onlyMine && item.ownerUid !== uid) return false;
+      if (!q) return true;
+      const ownerName = item.ownerUid ? memberMap.get(item.ownerUid)?.displayName || '' : 'unassigned';
+      const linkedArchNames = item.linkedArchIds
+        .map((id) => archMap.get(id)?.name || '')
+        .join(' ');
+      const haystack = `${item.title} ${item.description} ${ownerName} ${item.status} ${linkedArchNames}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [activeItems, onlyMine, uid, searchQuery, memberMap, archMap]);
 
   const [view, setView] = useState<'board' | 'members' | 'deps'>('board');
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
@@ -99,6 +152,12 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
   // Slide-over drawer drafts
   const [titleDraft, setTitleDraft] = useState('');
   const [descDraft, setDescDraft] = useState('');
+  const selectedRef = useRef<WorkItem | null>(selected);
+  const titleDraftRef = useRef(titleDraft);
+  const descDraftRef = useRef(descDraft);
+  selectedRef.current = selected;
+  titleDraftRef.current = titleDraft;
+  descDraftRef.current = descDraft;
 
   useEffect(() => {
     if (selected) {
@@ -107,26 +166,120 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
     }
   }, [selected?.id, selected?.rev]);
 
-  const commit = async (item: WorkItem, patch: Partial<WorkItem>): Promise<boolean> => {
-    setSaving(true);
-    try {
-      await updateWorkItem(uid, item.id, { ...patch, rev: item.rev + 1 });
-      return true;
-    } catch (err) {
-      toast({
-        message: 'Could not update work item',
-        description: getErrorMessage(err),
-        tone: 'error',
-      });
-      return false;
-    } finally {
-      setSaving(false);
+  const clearOptimistic = useCallback((itemId: string) => {
+    setOptimisticPatches((prev) => {
+      if (!(itemId in prev)) return prev;
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+  }, []);
+
+  const commit = useCallback(
+    async (
+      item: WorkItem,
+      patch: Partial<WorkItem>,
+      opts?: { optimistic?: boolean }
+    ): Promise<boolean> => {
+      if (opts?.optimistic) {
+        setOptimisticPatches((prev) => ({
+          ...prev,
+          [item.id]: { ...(prev[item.id] || {}), ...patch },
+        }));
+      }
+      setSaving(true);
+      try {
+        await updateWorkItem(uid, item.id, { ...patch, rev: item.rev + 1 });
+        clearOptimistic(item.id);
+        return true;
+      } catch (err) {
+        if (opts?.optimistic) {
+          clearOptimistic(item.id);
+        }
+        toast({
+          message: 'Could not update work item',
+          description: getErrorMessage(err),
+          tone: 'error',
+          action: {
+            label: 'Retry',
+            onClick: async () => {
+              await commit(item, patch, opts);
+            },
+          },
+        });
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [uid, clearOptimistic, toast]
+  );
+
+  // Flush any unsaved drawer title/description edits immediately
+  const flushDrawerDraft = useCallback(async () => {
+    const cur = selectedRef.current;
+    if (!cur) return;
+    const trimmedTitle = titleDraftRef.current.trim();
+    const patch: Partial<WorkItem> = {};
+    if (trimmedTitle && trimmedTitle !== cur.title) {
+      patch.title = trimmedTitle;
     }
-  };
+    if (descDraftRef.current !== cur.description) {
+      patch.description = descDraftRef.current;
+    }
+    if (Object.keys(patch).length > 0) {
+      await commit(cur, patch, { optimistic: true });
+    }
+  }, [commit]);
+
+  const isDrawerDirty = Boolean(
+    selected &&
+      ((titleDraft.trim() && titleDraft.trim() !== selected.title) ||
+        descDraft !== selected.description)
+  );
+
+  useEffect(() => {
+    if (!isDrawerDirty) return;
+    return registerDirtyDraft('work-division-drawer', flushDrawerDraft);
+  }, [isDrawerDirty, registerDirtyDraft, flushDrawerDraft]);
+
+  const selectItem = useCallback(
+    (nextId: string | null) => {
+      if (nextId !== selectedId) {
+        void flushDrawerDraft();
+      }
+      setSelectedId(nextId);
+    },
+    [selectedId, flushDrawerDraft]
+  );
+
+  // Escape closes slide-over detail drawer or inline creation bars cleanly
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (quickAddKey) {
+        e.preventDefault();
+        setQuickAddKey(null);
+        setQuickAddTitle('');
+        return;
+      }
+      if (adding) {
+        e.preventDefault();
+        setAdding(false);
+        return;
+      }
+      if (selectedId) {
+        e.preventDefault();
+        selectItem(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [quickAddKey, adding, selectedId, selectItem]);
 
   const handleArchiveSelected = async (item: WorkItem) => {
     setSelectedId(null);
-    const ok = await commit(item, { archived: true });
+    const ok = await commit(item, { archived: true }, { optimistic: true });
     if (ok) {
       toast({
         message: `Archived "${item.title}"`,
@@ -134,7 +287,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
         action: {
           label: 'Undo',
           onClick: async () => {
-            await commit({ ...item, rev: item.rev + 1 }, { archived: false });
+            await commit({ ...item, rev: item.rev + 1 }, { archived: false }, { optimistic: true });
             setSelectedId(item.id);
           },
         },
@@ -146,12 +299,13 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
     e.preventDefault();
     const trimmed = newTitle.trim();
     if (!trimmed) return;
+    const ownerSnapshot = newOwner;
     try {
       const id = await createWorkItem(uid, {
         title: trimmed,
         description: '',
-        ownerUid: newOwner,
-        status: newOwner ? 'planned' : 'unassigned',
+        ownerUid: ownerSnapshot,
+        status: ownerSnapshot ? 'planned' : 'unassigned',
         dependencyItemIds: [],
         linkedArchIds: [],
         linkedCanvasIds: [],
@@ -160,12 +314,145 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
       setNewOwner('');
       setAdding(false);
       setSelectedId(id);
-      toast({ message: `Assigned "${trimmed}"`, tone: 'success' });
+      toast({ message: `Created "${trimmed}"`, tone: 'success' });
     } catch (err) {
       toast({
         message: 'Could not create work item',
         description: getErrorMessage(err),
         tone: 'error',
+        action: {
+          label: 'Retry',
+          onClick: async () => {
+            const id = await createWorkItem(uid, {
+              title: trimmed,
+              description: '',
+              ownerUid: ownerSnapshot,
+              status: ownerSnapshot ? 'planned' : 'unassigned',
+              dependencyItemIds: [],
+              linkedArchIds: [],
+              linkedCanvasIds: [],
+            });
+            setSelectedId(id);
+            toast({ message: `Created "${trimmed}"`, tone: 'success' });
+          },
+        },
+      });
+    }
+  };
+
+  const handleQuickAddSubmit = async (
+    e: React.FormEvent,
+    defaults: { status: WorkItemStatus; ownerUid: string }
+  ) => {
+    e.preventDefault();
+    const trimmed = quickAddTitle.trim();
+    if (!trimmed) return;
+    setQuickAddTitle('');
+    setQuickAddKey(null);
+    try {
+      await createWorkItem(uid, {
+        title: trimmed,
+        description: '',
+        ownerUid: defaults.ownerUid,
+        status: defaults.status,
+        dependencyItemIds: [],
+        linkedArchIds: [],
+        linkedCanvasIds: [],
+      });
+      toast({ message: `Added "${trimmed}"`, tone: 'success' });
+    } catch (err) {
+      toast({
+        message: 'Could not add work item',
+        description: getErrorMessage(err),
+        tone: 'error',
+        action: {
+          label: 'Retry',
+          onClick: async () => {
+            await createWorkItem(uid, {
+              title: trimmed,
+              description: '',
+              ownerUid: defaults.ownerUid,
+              status: defaults.status,
+              dependencyItemIds: [],
+              linkedArchIds: [],
+              linkedCanvasIds: [],
+            });
+            toast({ message: `Added "${trimmed}"`, tone: 'success' });
+          },
+        },
+      });
+    }
+  };
+
+  const handleQuickToggleDone = async (e: React.MouseEvent, item: WorkItem) => {
+    e.stopPropagation();
+    const prevStatus = item.status;
+    const nextStatus: WorkItemStatus = item.status === 'done' ? 'in-progress' : 'done';
+    const ok = await commit(item, { status: nextStatus }, { optimistic: true });
+    if (ok) {
+      toast({
+        message:
+          nextStatus === 'done' ? `Completed "${item.title}"` : `Reopened "${item.title}"`,
+        tone: nextStatus === 'done' ? 'success' : 'neutral',
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            await commit({ ...item, rev: item.rev + 1 }, { status: prevStatus }, { optimistic: true });
+          },
+        },
+      });
+    }
+  };
+
+  const handleDropToStatus = async (targetStatus: WorkItemStatus, draggedItemId: string) => {
+    const item = itemMap.get(draggedItemId);
+    if (!item || item.status === targetStatus) return;
+    const prevStatus = item.status;
+    const ok = await commit(item, { status: targetStatus }, { optimistic: true });
+    if (ok) {
+      toast({
+        message: `Moved "${item.title}" to ${STATUS_LABEL_MAP[targetStatus]}`,
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            await commit({ ...item, rev: item.rev + 1 }, { status: prevStatus }, { optimistic: true });
+          },
+        },
+      });
+    }
+  };
+
+  const handleDropToMember = async (targetOwnerUid: string, draggedItemId: string) => {
+    const item = itemMap.get(draggedItemId);
+    if (!item || item.ownerUid === targetOwnerUid) return;
+    const prevOwnerUid = item.ownerUid;
+    const prevStatus = item.status;
+    const nextStatus: WorkItemStatus =
+      targetOwnerUid && item.status === 'unassigned' ? 'planned' : item.status;
+    const patch: Partial<WorkItem> =
+      nextStatus !== item.status
+        ? { ownerUid: targetOwnerUid, status: nextStatus }
+        : { ownerUid: targetOwnerUid };
+
+    const ok = await commit(item, patch, { optimistic: true });
+    if (ok) {
+      const targetName = targetOwnerUid
+        ? memberMap.get(targetOwnerUid)?.displayName || 'teammate'
+        : 'Unassigned';
+      toast({
+        message: targetOwnerUid
+          ? `Assigned "${item.title}" to ${targetName}`
+          : `Unassigned "${item.title}"`,
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            await commit(
+              { ...item, rev: item.rev + 1 },
+              { ownerUid: prevOwnerUid, status: prevStatus },
+              { optimistic: true }
+            );
+          },
+        },
       });
     }
   };
@@ -173,7 +460,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
   // Cross-teammate dependency edges
   const teammateDeps = useMemo(() => {
     const pairs: { item: WorkItem; dep: WorkItem; fromOwner?: WorkspaceMember; toOwner?: WorkspaceMember }[] = [];
-    activeItems.forEach((item) => {
+    filteredItems.forEach((item) => {
       item.dependencyItemIds.forEach((depId) => {
         const dep = itemMap.get(depId);
         if (dep) {
@@ -187,7 +474,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
       });
     });
     return pairs;
-  }, [activeItems, itemMap, memberMap]);
+  }, [filteredItems, itemMap, memberMap]);
 
   const renderCard = (item: WorkItem) => {
     const owner = item.ownerUid ? memberMap.get(item.ownerUid) : undefined;
@@ -196,40 +483,91 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
       const d = itemMap.get(id);
       return d && d.status !== 'done';
     }).length;
+    const isDone = item.status === 'done';
+    const isDragging = draggingId === item.id;
 
     return (
-      <button
+      <div
         key={item.id}
-        type="button"
+        draggable
         data-tour={item.ownerUid === uid ? 'work-task-mine' : undefined}
-        onClick={() => setSelectedId(item.id)}
-        className={`w-full text-left p-3 rounded-md border bg-white dark:bg-[#13161B] transition-[border-color,box-shadow,transform] duration-150 cursor-pointer ${
+        onDragStart={(e) => {
+          setDraggingId(item.id);
+          e.dataTransfer.setData('text/plain', item.id);
+          e.dataTransfer.effectAllowed = 'move';
+        }}
+        onDragEnd={() => {
+          setDraggingId(null);
+          setDropZoneKey(null);
+        }}
+        onClick={() => selectItem(item.id)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            selectItem(item.id);
+          }
+        }}
+        className={`group studio-card-hover w-full text-left p-3 rounded-md border bg-white dark:bg-[#13161B] cursor-pointer select-none ${
+          isDragging ? 'opacity-45 scale-[0.98]' : ''
+        } ${
           selected?.id === item.id
             ? 'border-blue-500 shadow-[0_0_0_1px_rgba(37,99,235,0.22)]'
             : 'border-[#DFE1DC] dark:border-[#252A34] hover:border-[#B5B9B0] dark:hover:border-[#394150] hover:shadow-sm'
         }`}
       >
-        <div className="text-xs font-medium text-[#14171C] dark:text-[#ECEFF4] leading-snug">
-          {item.title}
+        <div className="flex items-start gap-2">
+          <StudioTooltip label={isDone ? 'Reopen to In Progress' : 'Mark as Done'} side="top">
+            <button
+              type="button"
+              aria-label={isDone ? `Reopen ${item.title}` : `Complete ${item.title}`}
+              onClick={(e) => handleQuickToggleDone(e, item)}
+              className={`studio-press mt-0.5 w-4 h-4 rounded-full border shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
+                isDone
+                  ? 'bg-emerald-600 border-emerald-600 text-white'
+                  : 'border-[#C6CBD2] dark:border-[#3B4352] text-transparent hover:border-blue-500 hover:text-blue-500/60'
+              }`}
+            >
+              <Check className="w-2.5 h-2.5 stroke-[2.5]" />
+            </button>
+          </StudioTooltip>
+
+          <div className="min-w-0 flex-1">
+            <div
+              className={`text-xs font-medium leading-snug ${
+                isDone
+                  ? 'line-through text-[#7C8594] dark:text-[#7E8899]'
+                  : 'text-[#14171C] dark:text-[#ECEFF4]'
+              }`}
+            >
+              {item.title}
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
+              <span>{owner ? owner.displayName : 'Unassigned'}</span>
+              {firstArch && (
+                <>
+                  <span>·</span>
+                  <span className="font-mono truncate max-w-[130px]">{firstArch.name}</span>
+                </>
+              )}
+              {blockingCount > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="text-amber-600 dark:text-amber-400 tabular-nums">
+                    waiting on {blockingCount}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <GripVertical
+            aria-hidden="true"
+            className="w-3.5 h-3.5 shrink-0 text-[#9CA3AF] opacity-0 group-hover:opacity-65 transition-opacity mt-0.5 cursor-grab"
+          />
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
-          <span>{owner ? owner.displayName : 'Unassigned'}</span>
-          {firstArch && (
-            <>
-              <span>·</span>
-              <span className="font-mono truncate max-w-[140px]">{firstArch.name}</span>
-            </>
-          )}
-          {blockingCount > 0 && (
-            <>
-              <span>·</span>
-              <span className="text-amber-600 dark:text-amber-400">
-                waiting on {blockingCount}
-              </span>
-            </>
-          )}
-        </div>
-      </button>
+      </div>
     );
   };
 
@@ -237,8 +575,8 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
     <div className="relative flex flex-col h-full w-full bg-[#F6F6F4] dark:bg-[#0D0F12] overflow-hidden">
       {/* Focused Single-Row Header */}
       <header className="h-12 px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3">
-          <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] shrink-0">
             Work Division
           </span>
           <div className="flex items-center gap-1 p-0.5 rounded-md bg-[#F6F6F4] dark:bg-[#0D0F12] border border-[#DFE1DC] dark:border-[#252A34]">
@@ -253,10 +591,10 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                 key={v.id}
                 type="button"
                 onClick={() => setView(v.id)}
-                className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer whitespace-nowrap ${
+                className={`studio-press px-2.5 py-1 text-xs font-medium rounded cursor-pointer whitespace-nowrap ${
                   view === v.id
-                    ? 'bg-white dark:bg-[#191D24] text-[#14171C] dark:text-[#ECEFF4]'
-                    : 'text-[#5B6370] dark:text-[#8E98A8]'
+                    ? 'bg-white dark:bg-[#191D24] text-[#14171C] dark:text-[#ECEFF4] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                    : 'text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
                 }`}
               >
                 {v.label}
@@ -265,13 +603,13 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 shrink-0">
           {saving && (
             <span className="text-xs text-[#5B6370] dark:text-[#8E98A8]">Saving…</span>
           )}
           <button
             type="button"
-            onClick={() => setAdding(true)}
+            onClick={() => setAdding((v) => !v)}
             className="studio-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-500 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -280,11 +618,62 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
         </div>
       </header>
 
+      {/* Slim Search & Filter Utility Strip */}
+      <div className="px-5 py-2 border-b border-[#DFE1DC] dark:border-[#252A34] bg-[#FBFBFA] dark:bg-[#101318] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 flex-1 min-w-[200px] max-w-sm">
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 text-[#7C8594] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter tasks, owners, or Java classes…"
+              className="w-full pl-8 pr-7 py-1 text-xs rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] text-[#14171C] dark:text-[#ECEFF4] placeholder:text-[#8E96A4] focus:outline-none focus:border-blue-500"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Clear filter"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7C8594] hover:text-[#14171C] dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setOnlyMine((v) => !v)}
+            aria-pressed={onlyMine}
+            className={`studio-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              onlyMine
+                ? 'border-blue-500/50 bg-blue-500/12 text-blue-600 dark:text-blue-400'
+                : 'border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
+            }`}
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            My Tasks
+          </button>
+        </div>
+
+        <div className="flex items-center gap-3 text-[11px] text-[#5B6370] dark:text-[#8E98A8] tabular-nums">
+          <span>
+            Showing {filteredItems.length} of {activeItems.length}
+          </span>
+          {(view === 'board' || view === 'members') && (
+            <span className="hidden sm:inline text-[#7C8594] dark:text-[#7E8899]">
+              Drag cards across columns to update
+            </span>
+          )}
+        </div>
+      </div>
+
       {/* Inline Creation Bar */}
       {adding && (
         <form
           onSubmit={handleCreate}
-          className="studio-popover-in px-5 py-3 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-wrap items-center gap-2"
+          className="studio-popover-in px-5 py-3 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-wrap items-center gap-2 shrink-0"
         >
           <input
             autoFocus
@@ -327,21 +716,109 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
       {/* Primary View Surface */}
       <div className="flex-1 overflow-auto p-5">
         {view === 'board' && (
-          <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4 min-w-[820px]">
+          <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4 min-w-[820px] items-start">
             {COLUMNS.map((col) => {
-              const colItems = activeItems.filter((i) => i.status === col.id);
+              const colItems = filteredItems.filter((i) => i.status === col.id);
+              const zoneKey = `status:${col.id}`;
+              const isDropTarget = dropZoneKey === zoneKey;
               return (
-                <div key={col.id} className="space-y-2.5">
+                <div
+                  key={col.id}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dropZoneKey !== zoneKey) setDropZoneKey(zoneKey);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDropZoneKey((cur) => (cur === zoneKey ? null : cur));
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const dragged = e.dataTransfer.getData('text/plain') || draggingId;
+                    setDropZoneKey(null);
+                    setDraggingId(null);
+                    if (dragged) void handleDropToStatus(col.id, dragged);
+                  }}
+                  className={`rounded-lg p-2 -m-2 transition-colors min-h-[160px] space-y-2.5 ${
+                    isDropTarget
+                      ? 'bg-blue-500/[0.06] ring-1 ring-blue-500/45'
+                      : ''
+                  }`}
+                >
                   <div className="flex items-center justify-between px-1 pb-1.5 border-b border-[#DFE1DC] dark:border-[#252A34]">
                     <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
                       {col.label}
                     </span>
-                    <span className="text-[11px] font-mono tabular-nums text-[#5B6370] dark:text-[#8E98A8]">
-                      {colItems.length}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-mono tabular-nums text-[#5B6370] dark:text-[#8E98A8]">
+                        {colItems.length}
+                      </span>
+                      <StudioTooltip label={`Quick add to ${col.label}`} side="top">
+                        <button
+                          type="button"
+                          aria-label={`Quick add task to ${col.label}`}
+                          onClick={() => {
+                            setQuickAddKey(zoneKey);
+                            setQuickAddTitle('');
+                          }}
+                          className="studio-press p-0.5 rounded text-[#7C8594] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.06] cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </StudioTooltip>
+                    </div>
                   </div>
+
+                  {quickAddKey === zoneKey && (
+                    <form
+                      onSubmit={(e) =>
+                        handleQuickAddSubmit(e, {
+                          status: col.id,
+                          ownerUid: onlyMine ? uid : '',
+                        })
+                      }
+                      className="studio-popover-in rounded-md border border-blue-500/50 bg-white dark:bg-[#13161B] p-2 space-y-1.5 shadow-sm"
+                    >
+                      <input
+                        autoFocus
+                        type="text"
+                        value={quickAddTitle}
+                        onChange={(e) => setQuickAddTitle(e.target.value)}
+                        placeholder={`Add to ${col.label}…`}
+                        maxLength={140}
+                        className="w-full text-xs bg-transparent text-[#14171C] dark:text-[#ECEFF4] placeholder:text-[#8E96A4] focus:outline-none"
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickAddKey(null);
+                            setQuickAddTitle('');
+                          }}
+                          className="px-2 py-0.5 text-[11px] text-[#5B6370] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={!quickAddTitle.trim()}
+                          className="studio-press px-2 py-0.5 text-[11px] font-medium rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+                        >
+                          Add
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
                   <div className="space-y-2">
                     {colItems.map(renderCard)}
+                    {colItems.length === 0 && quickAddKey !== zoneKey && (
+                      <div className="rounded-md border border-dashed border-[#DFE1DC] dark:border-[#252A34] px-3 py-4 text-center text-[11px] text-[#7C8594] dark:text-[#6E7787]">
+                        {isDropTarget ? 'Drop here' : 'No items'}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -350,27 +827,107 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
         )}
 
         {view === 'members' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 max-w-6xl mx-auto">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 max-w-6xl mx-auto items-start">
             {members.map((m) => {
-              const owned = activeItems.filter((i) => i.ownerUid === m.uid);
+              const owned = filteredItems.filter((i) => i.ownerUid === m.uid);
               const unfinished = owned.filter((i) => i.status !== 'done').length;
+              const zoneKey = `member:${m.uid}`;
+              const isDropTarget = dropZoneKey === zoneKey;
               return (
-                <div key={m.uid} className="space-y-3">
-                  <div className="pb-2 border-b border-[#DFE1DC] dark:border-[#252A34]">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: m.color }} />
-                      <span className="text-sm font-semibold text-[#14171C] dark:text-[#ECEFF4]">
-                        {m.displayName}
-                      </span>
+                <div
+                  key={m.uid}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dropZoneKey !== zoneKey) setDropZoneKey(zoneKey);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDropZoneKey((cur) => (cur === zoneKey ? null : cur));
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const dragged = e.dataTransfer.getData('text/plain') || draggingId;
+                    setDropZoneKey(null);
+                    setDraggingId(null);
+                    if (dragged) void handleDropToMember(m.uid, dragged);
+                  }}
+                  className={`rounded-lg p-2.5 -m-2.5 transition-colors min-h-[180px] space-y-3 ${
+                    isDropTarget ? 'bg-blue-500/[0.06] ring-1 ring-blue-500/45' : ''
+                  }`}
+                >
+                  <div className="pb-2 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: m.color }} />
+                        <span className="text-sm font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+                          {m.displayName}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-0.5 tabular-nums">
+                        {m.roleLabel || 'Developer'} · {unfinished} open / {owned.length} total
+                      </div>
                     </div>
-                    <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-0.5 tabular-nums">
-                      {m.roleLabel || 'Developer'} · {unfinished} open / {owned.length} total
-                    </div>
+                    <StudioTooltip label={`Assign task to ${m.displayName}`} side="top">
+                      <button
+                        type="button"
+                        aria-label={`Add task for ${m.displayName}`}
+                        onClick={() => {
+                          setQuickAddKey(zoneKey);
+                          setQuickAddTitle('');
+                        }}
+                        className="studio-press p-1 rounded text-[#7C8594] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.06] cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </StudioTooltip>
                   </div>
+
+                  {quickAddKey === zoneKey && (
+                    <form
+                      onSubmit={(e) =>
+                        handleQuickAddSubmit(e, { status: 'planned', ownerUid: m.uid })
+                      }
+                      className="studio-popover-in rounded-md border border-blue-500/50 bg-white dark:bg-[#13161B] p-2 space-y-1.5 shadow-sm"
+                    >
+                      <input
+                        autoFocus
+                        type="text"
+                        value={quickAddTitle}
+                        onChange={(e) => setQuickAddTitle(e.target.value)}
+                        placeholder={`Assign to ${m.displayName}…`}
+                        maxLength={140}
+                        className="w-full text-xs bg-transparent text-[#14171C] dark:text-[#ECEFF4] placeholder:text-[#8E96A4] focus:outline-none"
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickAddKey(null);
+                            setQuickAddTitle('');
+                          }}
+                          className="px-2 py-0.5 text-[11px] text-[#5B6370] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={!quickAddTitle.trim()}
+                          className="studio-press px-2 py-0.5 text-[11px] font-medium rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+                        >
+                          Add
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
                   <div className="space-y-2">
                     {owned.map(renderCard)}
-                    {owned.length === 0 && (
-                      <p className="text-xs text-[#5B6370] dark:text-[#8E98A8]">No assigned items.</p>
+                    {owned.length === 0 && quickAddKey !== zoneKey && (
+                      <div className="rounded-md border border-dashed border-[#DFE1DC] dark:border-[#252A34] px-3 py-4 text-center text-[11px] text-[#7C8594] dark:text-[#6E7787]">
+                        {isDropTarget ? `Drop to assign to ${m.displayName}` : 'No assigned items.'}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -378,19 +935,52 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
             })}
 
             {/* Unassigned bucket */}
-            <div className="space-y-3">
-              <div className="pb-2 border-b border-[#DFE1DC] dark:border-[#252A34]">
-                <div className="text-sm font-semibold text-[#5B6370] dark:text-[#8E98A8]">
-                  Unassigned
+            {(() => {
+              const unassignedItems = filteredItems.filter((i) => !i.ownerUid);
+              const zoneKey = 'member:unassigned';
+              const isDropTarget = dropZoneKey === zoneKey;
+              return (
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dropZoneKey !== zoneKey) setDropZoneKey(zoneKey);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDropZoneKey((cur) => (cur === zoneKey ? null : cur));
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const dragged = e.dataTransfer.getData('text/plain') || draggingId;
+                    setDropZoneKey(null);
+                    setDraggingId(null);
+                    if (dragged) void handleDropToMember('', dragged);
+                  }}
+                  className={`rounded-lg p-2.5 -m-2.5 transition-colors min-h-[180px] space-y-3 ${
+                    isDropTarget ? 'bg-blue-500/[0.06] ring-1 ring-blue-500/45' : ''
+                  }`}
+                >
+                  <div className="pb-2 border-b border-[#DFE1DC] dark:border-[#252A34]">
+                    <div className="text-sm font-semibold text-[#5B6370] dark:text-[#8E98A8]">
+                      Unassigned
+                    </div>
+                    <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-0.5 tabular-nums">
+                      {unassignedItems.length} items available
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    {unassignedItems.map(renderCard)}
+                    {unassignedItems.length === 0 && (
+                      <div className="rounded-md border border-dashed border-[#DFE1DC] dark:border-[#252A34] px-3 py-4 text-center text-[11px] text-[#7C8594] dark:text-[#6E7787]">
+                        {isDropTarget ? 'Drop to unassign' : 'Everything assigned'}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-0.5 tabular-nums">
-                  {activeItems.filter((i) => !i.ownerUid).length} items available
-                </div>
-              </div>
-              <div className="space-y-2">
-                {activeItems.filter((i) => !i.ownerUid).map(renderCard)}
-              </div>
-            </div>
+              );
+            })()}
           </div>
         )}
 
@@ -412,7 +1002,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() => setSelectedId(item.id)}
+                      onClick={() => selectItem(item.id)}
                       className="text-left hover:text-blue-500 cursor-pointer"
                     >
                       <div className="font-medium text-[#14171C] dark:text-[#ECEFF4]">{item.title}</div>
@@ -428,7 +1018,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => setSelectedId(dep.id)}
+                      onClick={() => selectItem(dep.id)}
                       className="text-right hover:text-blue-500 cursor-pointer"
                     >
                       <div className="font-medium text-[#14171C] dark:text-[#ECEFF4]">{dep.title}</div>
@@ -452,25 +1042,40 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
 
       {/* Progressive-Disclosure Slide-Over Detail Drawer (only when a work item is clicked) */}
       {selected && (
-        <aside className={`studio-drawer-right-in fixed ${practiceMode ? 'top-[84px]' : 'top-12'} right-0 bottom-0 w-full max-w-[380px] z-30 border-l border-[#DFE1DC] dark:border-[#252A34] bg-white/98 dark:bg-[#13161B]/98 backdrop-blur-xl flex flex-col shadow-xl`}>
+        <aside
+          aria-label="Work item details"
+          className={`studio-drawer-right-in fixed ${practiceMode ? 'top-[84px]' : 'top-12'} right-0 bottom-0 w-full max-w-[380px] z-30 border-l border-[#DFE1DC] dark:border-[#252A34] bg-white/98 dark:bg-[#13161B]/98 backdrop-blur-xl flex flex-col shadow-xl`}
+        >
           <div className="flex items-center justify-between px-4 py-3 border-b border-[#DFE1DC] dark:border-[#252A34]">
-            <span className="text-xs font-semibold">Work Item</span>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleArchiveSelected(selected)}
-                title="Archive to Trash"
-                className="p-1 text-[#5B6370] hover:text-red-500 transition-colors cursor-pointer"
-              >
-                <Archive className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedId(null)}
-                className="p-1 text-[#5B6370] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <span className="text-xs font-semibold">Work Item</span>
+              {isDrawerDirty && (
+                <span className="text-[10.5px] font-mono text-blue-600 dark:text-blue-400">
+                  unsaved
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <StudioTooltip label="Archive to Trash" side="bottom">
+                <button
+                  type="button"
+                  aria-label="Archive work item"
+                  onClick={() => handleArchiveSelected(selected)}
+                  className="studio-press p-1 rounded text-[#5B6370] hover:text-red-500 transition-colors cursor-pointer"
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                </button>
+              </StudioTooltip>
+              <StudioTooltip label="Close drawer" shortcut="Esc" side="bottom">
+                <button
+                  type="button"
+                  aria-label="Close detail drawer"
+                  onClick={() => selectItem(null)}
+                  className="studio-press p-1 rounded text-[#5B6370] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </StudioTooltip>
             </div>
           </div>
 
@@ -483,7 +1088,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                 onChange={(e) => setTitleDraft(e.target.value)}
                 onBlur={() => {
                   if (titleDraft.trim() && titleDraft.trim() !== selected.title) {
-                    commit(selected, { title: titleDraft.trim() });
+                    void commit(selected, { title: titleDraft.trim() }, { optimistic: true });
                   }
                 }}
                 maxLength={140}
@@ -496,7 +1101,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                 <label className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1">Owner</label>
                 <StudioSelect
                   value={selected.ownerUid}
-                  onChange={(val) => commit(selected, { ownerUid: val })}
+                  onChange={(val) => commit(selected, { ownerUid: val }, { optimistic: true })}
                   size="sm"
                   ariaLabel="Work item owner"
                   options={[
@@ -510,7 +1115,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                 <StudioSelect<WorkItemStatus>
                   dataTour="work-status-select"
                   value={selected.status}
-                  onChange={(val) => commit(selected, { status: val })}
+                  onChange={(val) => commit(selected, { status: val }, { optimistic: true })}
                   size="sm"
                   ariaLabel="Work item status"
                   options={COLUMNS.map((c) => ({ value: c.id, label: c.label }))}
@@ -526,7 +1131,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                 onChange={(e) => setDescDraft(e.target.value)}
                 onBlur={() => {
                   if (descDraft !== selected.description) {
-                    commit(selected, { description: descDraft });
+                    void commit(selected, { description: descDraft }, { optimistic: true });
                   }
                 }}
                 maxLength={4000}
@@ -545,13 +1150,14 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                     <div key={depId} className="flex items-center justify-between py-1">
                       <button
                         type="button"
-                        onClick={() => setSelectedId(depId)}
+                        onClick={() => selectItem(depId)}
                         className="text-blue-600 dark:text-blue-400 hover:underline truncate cursor-pointer"
                       >
                         {dep.title} ({dep.status})
                       </button>
                       <button
                         type="button"
+                        aria-label={`Remove dependency ${dep.title}`}
                         onClick={() =>
                           commit(selected, {
                             dependencyItemIds: selected.dependencyItemIds.filter((id) => id !== depId),
@@ -603,6 +1209,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                       </button>
                       <button
                         type="button"
+                        aria-label={`Unlink ${node.name}`}
                         onClick={() =>
                           commit(selected, {
                             linkedArchIds: selected.linkedArchIds.filter((id) => id !== aid),
@@ -654,6 +1261,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                       </button>
                       <button
                         type="button"
+                        aria-label={`Unlink ${cvs.name}`}
                         onClick={() =>
                           commit(selected, {
                             linkedCanvasIds: selected.linkedCanvasIds.filter((id) => id !== cid),

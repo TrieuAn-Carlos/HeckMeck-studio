@@ -288,15 +288,31 @@ export class FirestoreRestClient {
     pageSize = 200
   ): Promise<(T & { id: string; _updateTime?: string })[]> {
     const bounded = Math.max(1, Math.min(300, pageSize));
-    const url = `${this.baseUrl}/${collectionRelPath.replace(/^\/+/, '')}?pageSize=${bounded}`;
-    const res = await fetch(url, { headers: this.headers() });
+    const segments = collectionRelPath.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+    if (segments.length === 0) return [];
+    const collectionId = segments[segments.length - 1];
+    const parentPath = segments.slice(0, -1).join('/');
+    const url = parentPath ? `${this.baseUrl}/${parentPath}:runQuery` : `${this.baseUrl}:runQuery`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId, allDescendants: false }],
+          limit: bounded,
+        },
+      }),
+    });
     if (res.status === 404) return [];
     if (!res.ok) {
       const txt = await res.text();
-      throw new FirestoreRestError(res.status, `Firestore LIST ${collectionRelPath} failed: ${txt}`);
+      throw new FirestoreRestError(res.status, `Firestore RUN_QUERY ${collectionRelPath} failed: ${txt}`);
     }
-    const body = (await res.json()) as { documents?: FsRawDoc[] };
-    return (body.documents || []).map((d) => parseFsDoc<T>(d));
+    const rows = (await res.json()) as Array<{ document?: FsRawDoc }>;
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .filter((row): row is { document: FsRawDoc } => Boolean(row && row.document))
+      .map((row) => parseFsDoc<T>(row.document));
   }
 
   /**

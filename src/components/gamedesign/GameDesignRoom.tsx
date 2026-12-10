@@ -32,6 +32,7 @@ import {
   type MarkdownEditorMode,
 } from '../ui/StudioMarkdownEditor';
 import { StudioSelect } from '../ui/StudioSelect';
+import { StudioTooltip } from '../ui/StudioTooltip';
 
 interface GameDesignRoomProps {
   uid: string;
@@ -64,7 +65,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
   onSelectedIdChange,
   practiceMode = false,
 }) => {
-  const { toast } = useStudioFeedback();
+  const { toast, registerDirtyDraft } = useStudioFeedback();
   const [docs, setDocs] = useState<GameDesignDoc[]>(() =>
     practiceMode ? getTutorialSandboxState()?.gameDocs || [] : getCachedGameDocs()
   );
@@ -147,6 +148,12 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
           message: 'Could not save design specification',
           description: getErrorMessage(err),
           tone: 'error',
+          action: {
+            label: 'Retry',
+            onClick: async () => {
+              await commit(docItem, patch);
+            },
+          },
         });
         return false;
       } finally {
@@ -164,10 +171,31 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
   useEffect(() => {
     if (!selected || contentDraft === selected.content) return;
     const timer = window.setTimeout(() => {
-      commit(selected, { content: contentDraft });
+      void commit(selected, { content: contentDraft });
     }, 1200);
     return () => window.clearTimeout(timer);
   }, [contentDraft, selected, commit]);
+
+  // Register dirty draft flush handler so room switching or tab close never loses recent typing
+  const flushDraftRef = useRef<() => Promise<void>>(async () => {});
+  flushDraftRef.current = async () => {
+    if (!selected) return;
+    const patch: Partial<GameDesignDoc> = {};
+    if (titleDraft.trim() && titleDraft.trim() !== selected.title) {
+      patch.title = titleDraft.trim();
+    }
+    if (contentDraft !== selected.content) {
+      patch.content = contentDraft;
+    }
+    if (Object.keys(patch).length > 0) {
+      await commit(selected, patch);
+    }
+  };
+
+  useEffect(() => {
+    if (!isDirty) return;
+    return registerDirtyDraft('game-design-draft', () => flushDraftRef.current());
+  }, [isDirty, registerDirtyDraft]);
 
   const handleSelectDoc = (nextId: string) => {
     if (selected && selected.id !== nextId) {
@@ -420,14 +448,16 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <header className="h-12 px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setOutlineOpen((v) => !v)}
-              className="p-1.5 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] cursor-pointer"
-              title="Toggle section outline"
-            >
-              <PanelLeft className="w-4 h-4" />
-            </button>
+            <StudioTooltip label={outlineOpen ? 'Hide section outline' : 'Show section outline'} side="bottom">
+              <button
+                type="button"
+                aria-label="Toggle section outline"
+                onClick={() => setOutlineOpen((v) => !v)}
+                className="studio-press p-1.5 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] cursor-pointer"
+              >
+                <PanelLeft className="w-4 h-4" />
+              </button>
+            </StudioTooltip>
             {selected && <StudioMarkdownModeSwitch mode={mode} onChange={setMode} />}
           </div>
 
@@ -441,14 +471,16 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
               />
             )}
             {selected && (
-              <button
-                type="button"
-                onClick={() => handleArchiveSelected(selected)}
-                className="p-1.5 hover:text-red-500 transition-colors cursor-pointer"
-                title="Archive document to Trash"
-              >
-                <Archive className="w-3.5 h-3.5" />
-              </button>
+              <StudioTooltip label="Archive specification to Trash" side="bottom">
+                <button
+                  type="button"
+                  aria-label="Archive specification"
+                  onClick={() => handleArchiveSelected(selected)}
+                  className="studio-press p-1.5 rounded hover:text-red-500 transition-colors cursor-pointer"
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                </button>
+              </StudioTooltip>
             )}
           </div>
         </header>

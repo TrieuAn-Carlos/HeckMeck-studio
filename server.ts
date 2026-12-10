@@ -58,6 +58,8 @@ export function createApiApp(): express.Express {
   app.get('/.well-known/oauth-protected-resource', handleProtectedResourceMetadata);
   app.get('/.well-known/oauth-protected-resource/api/mcp', handleProtectedResourceMetadata);
   app.get('/.well-known/oauth-authorization-server', handleAuthServerMetadata);
+  app.get('/.well-known/oauth-authorization-server/api/mcp', handleAuthServerMetadata);
+  app.get('/.well-known/openid-configuration', handleAuthServerMetadata);
 
   app.post('/oauth/register', (req, res) => {
     const rate = oauthLimiter.check(req.ip || 'global');
@@ -343,6 +345,11 @@ export function createApiApp(): express.Express {
     }
   });
 
+  // Never let unmatched API, OAuth, or well-known routes fall through to SPA index.html
+  app.use(['/api', '/oauth', '/.well-known'], (_req, res) => {
+    res.status(404).json({ error: 'Not found.' });
+  });
+
   return app;
 }
 
@@ -354,7 +361,7 @@ async function startServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

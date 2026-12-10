@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
 
 export type ToastTone = 'neutral' | 'success' | 'warning' | 'error';
 
@@ -35,11 +35,16 @@ interface PendingConfirm extends ConfirmOptions {
   resolve: (accepted: boolean) => void;
 }
 
+export type DirtyFlushFn = () => Promise<void> | void;
+
 interface StudioFeedbackContextValue {
   toast: (opts: ToastOptions) => string;
   dismissToast: (id: string) => void;
   confirm: (opts: ConfirmOptions) => Promise<boolean>;
   setToastOffsetBottom: (px: number) => void;
+  registerDirtyDraft: (id: string, flush: DirtyFlushFn) => () => void;
+  flushDirtyDrafts: () => Promise<void>;
+  hasDirtyDrafts: boolean;
 }
 
 const StudioFeedbackContext = createContext<StudioFeedbackContextValue | null>(null);
@@ -67,9 +72,50 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const [bottomOffset, setBottomOffset] = useState<number>(18);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+  const [dirtyCount, setDirtyCount] = useState<number>(0);
 
   const timersRef = useRef<Map<string, number>>(new Map());
   const pausedRef = useRef<Set<string>>(new Set());
+  const dirtyFlushersRef = useRef<Map<string, DirtyFlushFn>>(new Map());
+
+  const registerDirtyDraft = useCallback((id: string, flush: DirtyFlushFn) => {
+    dirtyFlushersRef.current.set(id, flush);
+    setDirtyCount(dirtyFlushersRef.current.size);
+    return () => {
+      if (dirtyFlushersRef.current.get(id) === flush) {
+        dirtyFlushersRef.current.delete(id);
+        setDirtyCount(dirtyFlushersRef.current.size);
+      }
+    };
+  }, []);
+
+  const flushDirtyDrafts = useCallback(async () => {
+    const entries = Array.from(dirtyFlushersRef.current.entries());
+    if (entries.length === 0) return;
+    await Promise.allSettled(
+      entries.map(async ([id, fn]) => {
+        try {
+          await fn();
+        } finally {
+          if (dirtyFlushersRef.current.get(id) === fn) {
+            dirtyFlushersRef.current.delete(id);
+          }
+        }
+      })
+    );
+    setDirtyCount(dirtyFlushersRef.current.size);
+  }, []);
+
+  // Warn browser tab close only when an unsaved debounced draft is still pending
+  useEffect(() => {
+    if (dirtyCount <= 0) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirtyCount]);
 
   const dismissToast = useCallback((id: string) => {
     const t = timersRef.current.get(id);
@@ -100,7 +146,7 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const tone: ToastTone = opts.tone || 'neutral';
       const durationMs =
-        opts.durationMs ?? (opts.action ? 5500 : tone === 'error' ? 5200 : 3200);
+        opts.durationMs ?? (opts.action ? 6000 : tone === 'error' ? 5200 : 3200);
       const record: ToastRecord = {
         ...opts,
         id,
@@ -161,7 +207,15 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
 
   return (
     <StudioFeedbackContext.Provider
-      value={{ toast, dismissToast, confirm, setToastOffsetBottom: setBottomOffset }}
+      value={{
+        toast,
+        dismissToast,
+        confirm,
+        setToastOffsetBottom: setBottomOffset,
+        registerDirtyDraft,
+        flushDirtyDrafts,
+        hasDirtyDrafts: dirtyCount > 0,
+      }}
     >
       {children}
 
@@ -222,8 +276,13 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
                         dismissToast(item.id);
                       }
                     }}
-                    className="studio-press shrink-0 px-2.5 py-1 rounded-[7px] text-[11.5px] font-medium bg-blue-600/12 text-blue-600 dark:text-blue-400 hover:bg-blue-600/20 transition-colors cursor-pointer disabled:opacity-50"
+                    className={`studio-press shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                      item.tone === 'error'
+                        ? 'bg-red-600/12 text-red-600 dark:text-red-400 hover:bg-red-600/20'
+                        : 'bg-blue-600/12 text-blue-600 dark:text-blue-400 hover:bg-blue-600/20'
+                    }`}
                   >
+                    {actionBusyId === item.id && <Loader2 className="w-3 h-3 animate-spin" />}
                     {item.action.label}
                   </button>
                 )}
@@ -304,6 +363,9 @@ export function useStudioFeedback(): StudioFeedbackContextValue {
       dismissToast: () => {},
       confirm: async () => true,
       setToastOffsetBottom: () => {},
+      registerDirtyDraft: () => () => {},
+      flushDirtyDrafts: async () => {},
+      hasDirtyDrafts: false,
     };
   }
   return ctx;

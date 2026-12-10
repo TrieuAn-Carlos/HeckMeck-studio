@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -7,9 +7,17 @@ import {
   FolderKanban,
   GraduationCap,
   PenTool,
+  RotateCw,
+  Search,
   Terminal,
 } from 'lucide-react';
-import { getCachedWorkItems, prefetchCanvasData, setCachedWorkItems } from '../lib/studioCache';
+import {
+  getCachedGameDocs,
+  getCachedNotebookPages,
+  getCachedWorkItems,
+  prefetchCanvasData,
+  setCachedWorkItems,
+} from '../lib/studioCache';
 import { fetchWorkItemsCacheFirst } from '../lib/workspaceService';
 import type { UserResumeState } from '../lib/userSessionPrefs';
 import type {
@@ -35,6 +43,7 @@ interface OverviewDashboardProps {
   onOpenCanvas: (canvasId: string) => void;
   onOpenArchEntity: (archId: string) => void;
   onOpenWorkItem: (itemId: string) => void;
+  onOpenCommandPalette?: () => void;
   onStartTutorial: () => void;
   onOpenMcpConsole?: () => void;
 }
@@ -99,22 +108,53 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   onOpenCanvas,
   onOpenArchEntity,
   onOpenWorkItem,
+  onOpenCommandPalette,
   onStartTutorial,
   onOpenMcpConsole,
 }) => {
   // Reuse warm cache first; fetch work items once on-demand without adding a duplicate live listener
   const [workItems, setWorkItems] = useState<WorkItem[]>(() => getCachedWorkItems());
+  const [loadingWork, setLoadingWork] = useState<boolean>(() => getCachedWorkItems().length === 0);
+  const [workError, setWorkError] = useState(false);
+
+  const loadWorkItems = useCallback(() => {
+    setLoadingWork(true);
+    setWorkError(false);
+    fetchWorkItemsCacheFirst()
+      .then((items) => {
+        if (items.length > 0) {
+          setCachedWorkItems(items);
+          setWorkItems(items);
+        }
+        setLoadingWork(false);
+      })
+      .catch(() => {
+        setWorkError(true);
+        setLoadingWork(false);
+      });
+  }, []);
 
   useEffect(() => {
-    if (getCachedWorkItems().length > 0) return;
+    if (getCachedWorkItems().length > 0) {
+      setLoadingWork(false);
+      return;
+    }
     let alive = true;
-    fetchWorkItemsCacheFirst().then((items) => {
-      if (!alive) return;
-      if (items.length > 0) {
-        setCachedWorkItems(items);
-        setWorkItems(items);
-      }
-    });
+    setLoadingWork(true);
+    fetchWorkItemsCacheFirst()
+      .then((items) => {
+        if (!alive) return;
+        if (items.length > 0) {
+          setCachedWorkItems(items);
+          setWorkItems(items);
+        }
+        setLoadingWork(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setWorkError(true);
+        setLoadingWork(false);
+      });
     return () => {
       alive = false;
     };
@@ -128,6 +168,50 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const memberMap = useMemo(
     () => new Map(members.map((m) => [m.uid, m])),
     [members]
+  );
+
+  const activeCanvasCount = useMemo(
+    () => canvases.filter((c) => !c.archived).length,
+    [canvases]
+  );
+
+  const activeArchCount = useMemo(
+    () => archNodes.filter((a) => !a.archived).length,
+    [archNodes]
+  );
+
+  const openWorkCount = useMemo(
+    () => workItems.filter((w) => !w.archived && w.status !== 'done').length,
+    [workItems]
+  );
+
+  const cachedGameDocsCount = useMemo(
+    () => getCachedGameDocs().filter((d) => !d.archived).length,
+    []
+  );
+
+  const cachedNotebookCount = useMemo(
+    () => getCachedNotebookPages().filter((p) => !p.archived).length,
+    []
+  );
+
+  const roomMeta = useMemo<Record<Exclude<StudioRoom, 'overview'>, string>>(
+    () => ({
+      canvas: `${activeCanvasCount} ${activeCanvasCount === 1 ? 'diagram' : 'diagrams'}`,
+      architecture: `${activeArchCount} ${activeArchCount === 1 ? 'entity' : 'entities'}`,
+      'game-design':
+        cachedGameDocsCount > 0
+          ? `${cachedGameDocsCount} ${cachedGameDocsCount === 1 ? 'spec' : 'specs'}`
+          : 'Rules & specs',
+      work: loadingWork
+        ? 'Loading…'
+        : `${openWorkCount} open ${openWorkCount === 1 ? 'task' : 'tasks'}`,
+      notebook:
+        cachedNotebookCount > 0
+          ? `${cachedNotebookCount} ${cachedNotebookCount === 1 ? 'note' : 'notes'}`
+          : 'Notes & math',
+    }),
+    [activeCanvasCount, activeArchCount, cachedGameDocsCount, cachedNotebookCount, openWorkCount, loadingWork]
   );
 
   const recentCanvases = useMemo(
@@ -174,7 +258,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
         {/* Clean Header */}
         <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between border-b border-[#DFE1DC] dark:border-[#222730] pb-6">
           <div>
-            <p className="text-xs font-mono uppercase tracking-wider text-[#5B6370] dark:text-[#8E98A8]">
+            <p className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8]">
               {workspace.title}
             </p>
             <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[#14171C] dark:text-[#F2F4F7]">
@@ -182,17 +266,28 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                className="studio-press inline-flex items-center gap-2 rounded-md border border-[#D4D7D0] dark:border-[#2A303B] bg-white dark:bg-[#13161B] px-3 py-2 text-xs text-[#5B6370] dark:text-[#8E98A8] hover:border-blue-500/60 hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>Quick Jump</span>
+                <kbd className="font-mono text-[10px] text-[#7C8594]">⌘K</kbd>
+              </button>
+            )}
             {resumeSummary && (
               <button
                 type="button"
                 onClick={onResumeLast}
-                className="studio-press inline-flex items-center gap-2 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-500 transition-colors cursor-pointer"
+                className="studio-press group inline-flex items-center gap-2 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-500 transition-colors cursor-pointer"
               >
                 <span>
                   Continue: {resumeSummary.docLabel || resumeSummary.roomLabel}
                 </span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-3.5 h-3.5 studio-chevron-nudge" />
               </button>
             )}
             <button
@@ -211,9 +306,14 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           {/* Column 1: Recent Canvases (Where did I leave off?) */}
           <section className="lg:col-span-7 rounded-lg border border-[#DFE1DC] dark:border-[#222730] bg-white dark:bg-[#13161B] p-5">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-sm font-semibold text-[#14171C] dark:text-[#F2F4F7]">
-                Recent Canvases
-              </h2>
+              <div className="flex items-baseline gap-2">
+                <h2 className="text-sm font-semibold text-[#14171C] dark:text-[#F2F4F7]">
+                  Recent Canvases
+                </h2>
+                <span className="text-[11px] font-mono tabular-nums text-[#5B6370] dark:text-[#8E98A8]">
+                  {activeCanvasCount}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => onOpenRoom('canvas')}
@@ -231,7 +331,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenRoom('canvas')}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 cursor-pointer"
+                  className="studio-press inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 cursor-pointer"
                 >
                   <PenTool className="w-3.5 h-3.5" />
                   New Canvas
@@ -248,7 +348,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                         type="button"
                         onMouseEnter={() => prefetchCanvasData(canvas.id)}
                         onClick={() => onOpenCanvas(canvas.id)}
-                        className="w-full flex items-center justify-between gap-3 py-2.5 px-2 -mx-2 rounded-md text-left hover:bg-[#F3F4F1] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
+                        className="group w-full flex items-center justify-between gap-3 py-2.5 px-2 -mx-2 rounded-md text-left hover:bg-[#F3F4F1] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
@@ -256,7 +356,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                               {canvas.name}
                             </span>
                             {isLast && (
-                              <span className="text-[10px] font-mono text-blue-600 dark:text-blue-400">
+                              <span className="text-[10.5px] font-mono text-blue-600 dark:text-blue-400">
                                 last open
                               </span>
                             )}
@@ -266,8 +366,9 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                             {editor ? ` · ${editor.displayName}` : ''}
                           </p>
                         </div>
-                        <span className="shrink-0 text-[11px] font-mono tabular-nums text-[#5B6370] dark:text-[#8E98A8]">
-                          {formatShortTime(canvas.updatedAt)}
+                        <span className="shrink-0 inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#5B6370] dark:text-[#8E98A8]">
+                          <span>{formatShortTime(canvas.updatedAt)}</span>
+                          <ArrowRight className="w-3 h-3 opacity-0 group-hover:opacity-75 studio-chevron-nudge" />
                         </span>
                       </button>
                     </li>
@@ -293,7 +394,25 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 </button>
               </div>
 
-              {myWorkItems.length === 0 && myArchNodes.length === 0 ? (
+              {loadingWork && myArchNodes.length === 0 ? (
+                <div className="space-y-2.5 py-2" aria-busy="true" aria-label="Loading responsibilities">
+                  <div className="h-3.5 w-28 rounded bg-black/[0.06] dark:bg-white/[0.06] animate-pulse" />
+                  <div className="h-7 w-full rounded bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
+                  <div className="h-7 w-5/6 rounded bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
+                </div>
+              ) : workError && myWorkItems.length === 0 && myArchNodes.length === 0 ? (
+                <div className="py-4 flex items-center justify-between gap-3 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                  <span>Could not load assigned tasks.</span>
+                  <button
+                    type="button"
+                    onClick={loadWorkItems}
+                    className="studio-press inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    <RotateCw className="w-3 h-3" />
+                    Retry
+                  </button>
+                </div>
+              ) : myWorkItems.length === 0 && myArchNodes.length === 0 ? (
                 <p className="text-xs text-[#5B6370] dark:text-[#8E98A8] py-4">
                   Nothing is directly assigned to you yet. Open Work Division or Java Architecture to claim a module.
                 </p>
@@ -301,7 +420,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 <div className="space-y-4">
                   {myWorkItems.length > 0 && (
                     <div>
-                      <p className="text-[11px] font-mono uppercase tracking-wider text-[#5B6370] dark:text-[#8E98A8] mb-1.5">
+                      <p className="text-[11.5px] font-medium text-[#5B6370] dark:text-[#8E98A8] mb-1.5">
                         Assigned Tasks
                       </p>
                       <ul className="space-y-1">
@@ -310,7 +429,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                             <button
                               type="button"
                               onClick={() => onOpenWorkItem(item.id)}
-                              className="w-full flex items-center justify-between gap-2 py-1.5 px-2 -mx-2 rounded text-left hover:bg-[#F3F4F1] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
+                              className="group w-full flex items-center justify-between gap-2 py-1.5 px-2 -mx-2 rounded text-left hover:bg-[#F3F4F1] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
                             >
                               <span className="text-xs text-[#14171C] dark:text-[#ECEFF4] truncate">
                                 {item.title}
@@ -327,7 +446,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
                   {myArchNodes.length > 0 && (
                     <div>
-                      <p className="text-[11px] font-mono uppercase tracking-wider text-[#5B6370] dark:text-[#8E98A8] mb-1.5">
+                      <p className="text-[11.5px] font-medium text-[#5B6370] dark:text-[#8E98A8] mb-1.5">
                         Owned Java Entities
                       </p>
                       <ul className="space-y-1">
@@ -336,7 +455,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                             <button
                               type="button"
                               onClick={() => onOpenArchEntity(node.id)}
-                              className="w-full flex items-center justify-between gap-2 py-1.5 px-2 -mx-2 rounded text-left hover:bg-[#F3F4F1] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
+                              className="group w-full flex items-center justify-between gap-2 py-1.5 px-2 -mx-2 rounded text-left hover:bg-[#F3F4F1] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
                             >
                               <span className="text-xs font-mono text-[#14171C] dark:text-[#ECEFF4] truncate">
                                 {node.name}
@@ -356,7 +475,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
             {/* Compact Team Roster */}
             <div className="border-t border-[#ECEEE9] dark:border-[#1E232C] pt-3.5">
-              <p className="text-[11px] font-mono uppercase tracking-wider text-[#5B6370] dark:text-[#8E98A8] mb-2">
+              <p className="text-[11.5px] font-medium text-[#5B6370] dark:text-[#8E98A8] mb-2 tabular-nums">
                 Team ({members.length}/3)
               </p>
               <div className="flex flex-wrap gap-x-4 gap-y-1.5">
@@ -381,7 +500,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
         {/* Section 3: Where should I start? (Quick Studio Room Access) */}
         <section>
-          <h2 className="text-xs font-mono uppercase tracking-wider text-[#5B6370] dark:text-[#8E98A8] mb-3">
+          <h2 className="text-xs font-semibold text-[#5B6370] dark:text-[#8E98A8] mb-3">
             Studio Rooms
           </h2>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -392,16 +511,24 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   key={room.id}
                   type="button"
                   onClick={() => onOpenRoom(room.id)}
-                  className="studio-press flex flex-col items-start justify-between gap-3 rounded-lg border border-[#DFE1DC] dark:border-[#222730] bg-white dark:bg-[#13161B] p-4 text-left hover:border-blue-500/60 hover:shadow-sm transition-[border-color,box-shadow,transform] duration-150 cursor-pointer"
+                  className="studio-press studio-card-hover group flex flex-col items-start justify-between gap-3 rounded-lg border border-[#DFE1DC] dark:border-[#222730] bg-white dark:bg-[#13161B] p-4 text-left hover:border-blue-500/60 hover:shadow-sm cursor-pointer"
                 >
-                  <Icon className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                  <div className="w-full flex items-baseline justify-between gap-2">
-                    <span className="text-xs font-medium text-[#14171C] dark:text-[#ECEFF4]">
-                      {room.label}
-                    </span>
-                    <span className="text-[10px] font-mono text-[#5B6370] dark:text-[#8E98A8]">
+                  <div className="w-full flex items-center justify-between">
+                    <Icon className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    <span className="text-[10px] font-mono text-[#7C8594] dark:text-[#7E8899]">
                       {room.shortcut}
                     </span>
+                  </div>
+                  <div className="w-full">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-medium text-[#14171C] dark:text-[#ECEFF4] truncate">
+                        {room.label}
+                      </span>
+                      <ArrowRight className="w-3 h-3 text-[#7C8594] opacity-0 group-hover:opacity-100 studio-chevron-nudge shrink-0" />
+                    </div>
+                    <p className="mt-0.5 text-[11px] font-mono tabular-nums text-[#5B6370] dark:text-[#8E98A8] truncate">
+                      {roomMeta[room.id]}
+                    </p>
                   </div>
                 </button>
               );
@@ -436,3 +563,4 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     </div>
   );
 };
+

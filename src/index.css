@@ -141,11 +141,51 @@
 .studio-toast-in {
   animation: studio-toast-enter 185ms var(--studio-ease) both;
 }
+
+@keyframes studio-tooltip-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.studio-tooltip-in {
+  animation: studio-tooltip-enter 120ms var(--studio-ease) both;
+}
+
 .studio-press {
   transition: transform 110ms var(--studio-ease), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .studio-press:active:not(:disabled) {
   transform: scale(0.975);
+}
+
+.studio-card-hover {
+  transition: transform 160ms var(--studio-ease), border-color 150ms ease, background-color 150ms ease, box-shadow 160ms ease;
+}
+.studio-card-hover:hover {
+  transform: translate3d(0, -1px, 0);
+}
+
+.studio-chevron-nudge {
+  transition: transform 160ms var(--studio-ease), color 150ms ease, opacity 150ms ease;
+}
+.group:hover .studio-chevron-nudge {
+  transform: translate3d(2px, 0, 0);
+}
+
+/* Unified high-contrast keyboard focus ring (invisible on mouse click) */
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid rgba(37, 99, 235, 0.72);
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -156,11 +196,14 @@
   .studio-drawer-left-in,
   .studio-drawer-right-in,
   .studio-room-in,
-  .studio-toast-in {
+  .studio-toast-in,
+  .studio-tooltip-in {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
-  .studio-press:active:not(:disabled) {
+  .studio-press:active:not(:disabled),
+  .studio-card-hover:hover,
+  .group:hover .studio-chevron-nudge {
     transform: none;
   }
 }

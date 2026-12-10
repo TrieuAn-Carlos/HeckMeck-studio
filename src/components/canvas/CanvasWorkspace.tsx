@@ -97,6 +97,7 @@ import {
   UmlRelationGlyph,
 } from './StudioSelect';
 import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
+import { StudioTooltip } from '../ui/StudioTooltip';
 
 interface CanvasWorkspaceProps {
   uid: string;
@@ -522,6 +523,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           message: 'Canvas change could not be saved',
           description: getErrorMessage(err),
           tone: 'error',
+          action: {
+            label: 'Retry',
+            onClick: () => runSave(fn),
+          },
         });
       } finally {
         setSyncState('saved');
@@ -1816,72 +1821,75 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             {quickTypes.map((rel) => {
               const active = selectedEdge.relationType === rel.id;
               return (
-                <button
-                  key={rel.id}
-                  type="button"
-                  title={rel.label}
-                  onClick={() => {
-                    if (!effectiveCanvasId) return;
-                    setDefaultEdgeType(rel.id);
-                    runSave(() =>
-                      updateCanvasEdge(uid, effectiveCanvasId, selectedEdge.id, {
-                        relationType: rel.id,
-                        rev: selectedEdge.rev + 1,
-                      })
-                    );
-                  }}
-                  className={`inline-flex items-center justify-center px-1.5 py-1.5 rounded-[7px] transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-blue-600 text-white'
-                      : 'text-[#4B5563] dark:text-[#A4AEBF] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-[#14171C] dark:hover:text-white'
-                  }`}
-                >
-                  <UmlRelationGlyph type={rel.id} className="w-5 h-3" />
-                </button>
+                <StudioTooltip key={rel.id} label={rel.label} side="top">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!effectiveCanvasId) return;
+                      setDefaultEdgeType(rel.id);
+                      runSave(() =>
+                        updateCanvasEdge(uid, effectiveCanvasId, selectedEdge.id, {
+                          relationType: rel.id,
+                          rev: selectedEdge.rev + 1,
+                        })
+                      );
+                    }}
+                    className={`studio-press inline-flex items-center justify-center px-1.5 py-1.5 rounded-[7px] transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-blue-600 text-white'
+                        : 'text-[#4B5563] dark:text-[#A4AEBF] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-[#14171C] dark:hover:text-white'
+                    }`}
+                  >
+                    <UmlRelationGlyph type={rel.id} className="w-5 h-3" />
+                  </button>
+                </StudioTooltip>
               );
             })}
             <div className="w-px h-4 bg-black/10 dark:bg-white/10 mx-0.5" />
-            <button
-              type="button"
-              title="Đảo chiều mũi tên"
-              onClick={() => {
-                if (!effectiveCanvasId) return;
-                runSave(() =>
-                  updateCanvasEdge(uid, effectiveCanvasId, selectedEdge.id, {
-                    sourceId: selectedEdge.targetId,
-                    targetId: selectedEdge.sourceId,
-                    sourceAnchor: selectedEdge.targetAnchor,
-                    targetAnchor: selectedEdge.sourceAnchor,
-                    sourceMultiplicity: selectedEdge.targetMultiplicity,
-                    targetMultiplicity: selectedEdge.sourceMultiplicity,
-                    rev: selectedEdge.rev + 1,
-                  })
-                );
-              }}
-              className="p-1.5 rounded-[7px] text-[#5B6370] dark:text-[#9AA4B5] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-[#14171C] dark:hover:text-white transition-colors cursor-pointer"
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              title="Mở bảng thuộc tính chi tiết"
-              onClick={() => setInspectorOpen((v) => !v)}
-              className={`p-1.5 rounded-[7px] transition-colors cursor-pointer ${
-                inspectorOpen
-                  ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
-                  : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-[#14171C] dark:hover:text-white'
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              title="Xóa đường nối"
-              onClick={() => handleDeleteEdgeById(selectedEdge.id)}
-              className="p-1.5 rounded-[7px] text-[#5B6370] dark:text-[#9AA4B5] hover:bg-red-500/10 hover:text-red-500 transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+            <StudioTooltip label="Reverse arrow direction" side="top">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!effectiveCanvasId) return;
+                  runSave(() =>
+                    updateCanvasEdge(uid, effectiveCanvasId, selectedEdge.id, {
+                      sourceId: selectedEdge.targetId,
+                      targetId: selectedEdge.sourceId,
+                      sourceAnchor: selectedEdge.targetAnchor,
+                      targetAnchor: selectedEdge.sourceAnchor,
+                      sourceMultiplicity: selectedEdge.targetMultiplicity,
+                      targetMultiplicity: selectedEdge.sourceMultiplicity,
+                      rev: selectedEdge.rev + 1,
+                    })
+                  );
+                }}
+                className="studio-press p-1.5 rounded-[7px] text-[#5B6370] dark:text-[#9AA4B5] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-[#14171C] dark:hover:text-white transition-colors cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+              </button>
+            </StudioTooltip>
+            <StudioTooltip label="Toggle edge inspector" side="top">
+              <button
+                type="button"
+                onClick={() => setInspectorOpen((v) => !v)}
+                className={`studio-press p-1.5 rounded-[7px] transition-colors cursor-pointer ${
+                  inspectorOpen
+                    ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
+                    : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-[#14171C] dark:hover:text-white'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+              </button>
+            </StudioTooltip>
+            <StudioTooltip label="Delete connector" shortcut="Del" side="top">
+              <button
+                type="button"
+                onClick={() => handleDeleteEdgeById(selectedEdge.id)}
+                className="studio-press p-1.5 rounded-[7px] text-[#5B6370] dark:text-[#9AA4B5] hover:bg-red-500/10 hover:text-red-500 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </StudioTooltip>
           </div>
         );
       })()}
@@ -1918,16 +1926,17 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
       {/* Distraction-Free Exit Trigger */}
       {distractionFree && (
-        <button
-          type="button"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => setDistractionFree(false)}
-          className="fixed top-3 right-3 z-40 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-[#DFE1DC]/70 dark:border-[#252A34]/70 bg-white/80 dark:bg-[#13161B]/80 backdrop-blur-sm opacity-45 hover:opacity-100 transition-opacity cursor-pointer"
-          title="Exit distraction-free mode (\)"
-        >
-          <Eye className="w-3.5 h-3.5" />
-          Exit Focus
-        </button>
+        <StudioTooltip label="Exit distraction-free mode" shortcut="\" side="bottom">
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setDistractionFree(false)}
+            className="studio-press fixed top-3 right-3 z-40 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-[#DFE1DC]/70 dark:border-[#252A34]/70 bg-white/80 dark:bg-[#13161B]/80 backdrop-blur-sm opacity-45 hover:opacity-100 transition-opacity cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            Exit Focus
+          </button>
+        </StudioTooltip>
       )}
 
       {/* Minimal Top-Left Floating Canvas Bar (hidden in distraction-free mode) */}
@@ -1938,29 +1947,31 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             practiceMode ? 'top-12' : 'top-3'
           }`}
         >
-          <button
-            type="button"
-            data-tour="canvas-menu-btn"
-            onClick={onToggleStudioNav}
-            title="Switch studio room"
-            className="px-2 py-1 text-xs font-semibold tracking-tight text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] rounded cursor-pointer whitespace-nowrap"
-          >
-            Heckmeck
-          </button>
+          <StudioTooltip label="Switch studio room" side="bottom">
+            <button
+              type="button"
+              data-tour="canvas-menu-btn"
+              onClick={onToggleStudioNav}
+              className="studio-press px-2 py-1 text-xs font-semibold tracking-tight text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] rounded transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Heckmeck
+            </button>
+          </StudioTooltip>
           <span className="text-[#DFE1DC] dark:text-[#252A34]">/</span>
-          <button
-            type="button"
-            onClick={() => setExplorerOpen((v) => !v)}
-            title="Toggle canvases & Java classes drawer (B)"
-            className={`inline-flex items-center gap-1.5 px-2 py-1 text-xs rounded transition-colors cursor-pointer whitespace-nowrap ${
-              explorerOpen
-                ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
-            }`}
-          >
-            <PanelLeft className="w-3.5 h-3.5" />
-            <span className="max-w-[180px] truncate">{currentCanvas?.name || 'Canvases'}</span>
-          </button>
+          <StudioTooltip label="Canvases & Java classes" shortcut="B" side="bottom">
+            <button
+              type="button"
+              onClick={() => setExplorerOpen((v) => !v)}
+              className={`studio-press inline-flex items-center gap-1.5 px-2 py-1 text-xs rounded transition-colors cursor-pointer whitespace-nowrap ${
+                explorerOpen
+                  ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                  : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+              }`}
+            >
+              <PanelLeft className="w-3.5 h-3.5" />
+              <span className="max-w-[180px] truncate">{currentCanvas?.name || 'Canvases'}</span>
+            </button>
+          </StudioTooltip>
           {currentCanvas && (
             <span className="hidden sm:inline text-[11px] text-[#5B6370] dark:text-[#8E98A8] px-1.5 whitespace-nowrap">
               {syncState === 'saving' ? 'Saving…' : 'Saved'}
@@ -1977,35 +1988,38 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             practiceMode ? 'top-12' : 'top-3'
           }`}
         >
-          <button
-            type="button"
-            disabled={undoStack.length === 0}
-            onClick={handleUndo}
-            title="Undo (Ctrl+Z)"
-            className="p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-30 cursor-pointer"
-          >
-            <Undo2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            disabled={redoStack.length === 0}
-            onClick={handleRedo}
-            title="Redo (Ctrl+Shift+Z)"
-            className="p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-30 cursor-pointer"
-          >
-            <Redo2 className="w-3.5 h-3.5" />
-          </button>
-
-          <div className="relative">
+          <StudioTooltip label="Undo" shortcut="Ctrl+Z" side="bottom">
             <button
               type="button"
-              onClick={() => setExportMenuOpen((v) => !v)}
-              title="Export SVG or PNG"
-              className="inline-flex items-center gap-1 px-2 py-1 text-xs text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] cursor-pointer"
+              disabled={undoStack.length === 0}
+              onClick={handleUndo}
+              className="studio-press p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-30 transition-colors cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Export</span>
+              <Undo2 className="w-3.5 h-3.5" />
             </button>
+          </StudioTooltip>
+          <StudioTooltip label="Redo" shortcut="Ctrl+Shift+Z" side="bottom">
+            <button
+              type="button"
+              disabled={redoStack.length === 0}
+              onClick={handleRedo}
+              className="studio-press p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-30 transition-colors cursor-pointer"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </StudioTooltip>
+
+          <div className="relative">
+            <StudioTooltip label="Export SVG or PNG" side="bottom" disabled={exportMenuOpen}>
+              <button
+                type="button"
+                onClick={() => setExportMenuOpen((v) => !v)}
+                className="studio-press inline-flex items-center gap-1 px-2 py-1 text-xs text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Export</span>
+              </button>
+            </StudioTooltip>
             {exportMenuOpen && currentCanvas && (
               <div className="studio-popover-in absolute right-0 mt-1.5 w-44 py-1 rounded-[10px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.22)] z-40">
                 <button
@@ -2038,14 +2052,15 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setDistractionFree(true)}
-            title="Distraction-free mode (\)"
-            className="p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
-          >
-            <EyeOff className="w-3.5 h-3.5" />
-          </button>
+          <StudioTooltip label="Distraction-free mode" shortcut="\" side="bottom">
+            <button
+              type="button"
+              onClick={() => setDistractionFree(true)}
+              className="studio-press p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+            </button>
+          </StudioTooltip>
         </div>
       )}
 
@@ -2272,10 +2287,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           onPointerDown={(e) => e.stopPropagation()}
           className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/95 dark:bg-[#13161B]/95 backdrop-blur-sm"
         >
-          <ToolBtn active={tool === 'select'} onClick={() => setTool('select')} title="Select (V)" dataTour="canvas-select-btn">
+          <ToolBtn active={tool === 'select'} onClick={() => setTool('select')} label="Select" shortcut="V" dataTour="canvas-select-btn">
             <MousePointer2 className="w-3.5 h-3.5" />
           </ToolBtn>
-          <ToolBtn active={tool === 'pan'} onClick={() => setTool('pan')} title="Pan (H or Space)">
+          <ToolBtn active={tool === 'pan'} onClick={() => setTool('pan')} label="Pan canvas" shortcut="H / Space">
             <Hand className="w-3.5 h-3.5" />
           </ToolBtn>
 
@@ -2283,24 +2298,25 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
           {/* UML Types Popover */}
           <div className="relative" data-tour="canvas-uml-group">
-            <button
-              type="button"
-              data-tour="canvas-uml-btn"
-              onClick={() => {
-                setUmlMenuOpen((v) => !v);
-                setDiagramMenuOpen(false);
-              }}
-              title="UML Class / Interface / Enum (C)"
-              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
-                tool.startsWith('uml-')
-                  ? 'bg-blue-600 text-white'
-                  : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
-              }`}
-            >
-              <Box className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline font-medium">UML</span>
-              <ChevronDown className="w-3 h-3 opacity-70" />
-            </button>
+            <StudioTooltip label="UML Class / Interface / Enum" shortcut="C" side="top" disabled={umlMenuOpen}>
+              <button
+                type="button"
+                data-tour="canvas-uml-btn"
+                onClick={() => {
+                  setUmlMenuOpen((v) => !v);
+                  setDiagramMenuOpen(false);
+                }}
+                className={`studio-press inline-flex items-center gap-1 px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
+                  tool.startsWith('uml-')
+                    ? 'bg-blue-600 text-white'
+                    : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+                }`}
+              >
+                <Box className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline font-medium">UML</span>
+                <ChevronDown className="w-3 h-3 opacity-70" />
+              </button>
+            </StudioTooltip>
             {umlMenuOpen && (
               <div
                 data-tour="canvas-uml-menu"
@@ -2332,23 +2348,24 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
           {/* Diagrams & Layers Popover */}
           <div className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                setDiagramMenuOpen((v) => !v);
-                setUmlMenuOpen(false);
-              }}
-              title="Sequence, State, Activity, Layer & Flowchart"
-              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
-                ['sequence-lifeline', 'state-node', 'activity-node', 'arch-layer', 'flowchart'].includes(tool)
-                  ? 'bg-blue-600 text-white'
-                  : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline font-medium">Diagram</span>
-              <ChevronDown className="w-3 h-3 opacity-70" />
-            </button>
+            <StudioTooltip label="Sequence, State, Activity & Layer" side="top" disabled={diagramMenuOpen}>
+              <button
+                type="button"
+                onClick={() => {
+                  setDiagramMenuOpen((v) => !v);
+                  setUmlMenuOpen(false);
+                }}
+                className={`studio-press inline-flex items-center gap-1 px-2 py-1.5 rounded text-xs transition-colors cursor-pointer ${
+                  ['sequence-lifeline', 'state-node', 'activity-node', 'arch-layer', 'flowchart'].includes(tool)
+                    ? 'bg-blue-600 text-white'
+                    : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline font-medium">Diagram</span>
+                <ChevronDown className="w-3 h-3 opacity-70" />
+              </button>
+            </StudioTooltip>
             {diagramMenuOpen && (
               <div className="studio-popover-up-in absolute bottom-full mb-2 left-0 w-44 py-1 rounded-[10px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.22)]">
                 {(
@@ -2379,7 +2396,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           <ToolBtn
             active={tool === 'connect'}
             onClick={() => setTool('connect')}
-            title="UML Connector (L)"
+            label="UML Connector"
+            shortcut="L"
             dataTour="canvas-connect-btn"
           >
             <GitBranch className="w-3.5 h-3.5" />
@@ -2387,37 +2405,39 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
           <div className="w-px h-4 bg-[#DFE1DC] dark:bg-[#252A34] mx-1" />
 
-          <ToolBtn active={tool === 'sticky'} onClick={() => setTool('sticky')} title="Sticky Note (N)">
+          <ToolBtn active={tool === 'sticky'} onClick={() => setTool('sticky')} label="Sticky Note" shortcut="N">
             <StickyNote className="w-3.5 h-3.5" />
           </ToolBtn>
-          <ToolBtn active={tool === 'text'} onClick={() => setTool('text')} title="Text (T)">
+          <ToolBtn active={tool === 'text'} onClick={() => setTool('text')} label="Text Label" shortcut="T">
             <Type className="w-3.5 h-3.5" />
           </ToolBtn>
-          <ToolBtn active={tool === 'math'} onClick={() => setTool('math')} title="Math / LaTeX (M)">
+          <ToolBtn active={tool === 'math'} onClick={() => setTool('math')} label="Math / LaTeX" shortcut="M">
             <Sigma className="w-3.5 h-3.5" />
           </ToolBtn>
-          <ToolBtn active={tool === 'path'} onClick={() => setTool('path')} title="Freehand Vector (P)">
+          <ToolBtn active={tool === 'path'} onClick={() => setTool('path')} label="Freehand Vector" shortcut="P">
             <Pencil className="w-3.5 h-3.5" />
           </ToolBtn>
-          <ToolBtn active={tool === 'image'} onClick={() => setTool('image')} title="Image Reference (I)">
+          <ToolBtn active={tool === 'image'} onClick={() => setTool('image')} label="Reference Image" shortcut="I">
             <ImageIcon className="w-3.5 h-3.5" />
           </ToolBtn>
-          <ToolBtn active={tool === 'frame'} onClick={() => setTool('frame')} title="Frame (F)">
+          <ToolBtn active={tool === 'frame'} onClick={() => setTool('frame')} label="Section Frame" shortcut="F">
             <Frame className="w-3.5 h-3.5" />
           </ToolBtn>
 
           {tool === 'connect' && (
-            <div className="ml-1 w-[144px]" title="Loại quan hệ UML mặc định (giữ Shift khi thả để nối liên tiếp)">
-              <StudioSelect<EdgeRelationType>
-                ariaLabel="Default UML connector type"
-                placement="top"
-                size="xs"
-                menuMinWidth={196}
-                value={defaultEdgeType}
-                options={UML_RELATION_SELECT_OPTIONS}
-                onChange={(val) => setDefaultEdgeType(val)}
-              />
-            </div>
+            <StudioTooltip label="Default UML relation (hold Shift to chain)" side="top">
+              <div className="ml-1 w-[144px]">
+                <StudioSelect<EdgeRelationType>
+                  ariaLabel="Default UML connector type"
+                  placement="top"
+                  size="xs"
+                  menuMinWidth={196}
+                  value={defaultEdgeType}
+                  options={UML_RELATION_SELECT_OPTIONS}
+                  onChange={(val) => setDefaultEdgeType(val)}
+                />
+              </div>
+            </StudioTooltip>
           )}
         </div>
       )}
@@ -2477,59 +2497,65 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           )}
 
           <div className="flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/94 dark:bg-[#13161B]/94 backdrop-blur-sm text-xs">
-            <button
-              type="button"
-              onClick={() => setSnapToGrid((v) => !v)}
-              title="Toggle grid snapping"
-              className={`p-1 rounded cursor-pointer ${
-                snapToGrid ? 'text-blue-600 dark:text-blue-400' : 'text-[#5B6370] dark:text-[#8E98A8]'
-              }`}
-            >
-              <Grid className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setMinimapOpen((v) => !v)}
-              title="Toggle minimap"
-              className={`p-1 rounded cursor-pointer ${
-                minimapOpen ? 'text-blue-600 dark:text-blue-400' : 'text-[#5B6370] dark:text-[#8E98A8]'
-              }`}
-            >
-              <MapIcon className="w-3.5 h-3.5" />
-            </button>
+            <StudioTooltip label={snapToGrid ? 'Grid snapping on' : 'Grid snapping off'} side="top">
+              <button
+                type="button"
+                onClick={() => setSnapToGrid((v) => !v)}
+                className={`studio-press p-1 rounded transition-colors cursor-pointer ${
+                  snapToGrid ? 'text-blue-600 dark:text-blue-400' : 'text-[#5B6370] dark:text-[#8E98A8]'
+                }`}
+              >
+                <Grid className="w-3.5 h-3.5" />
+              </button>
+            </StudioTooltip>
+            <StudioTooltip label={minimapOpen ? 'Hide minimap' : 'Show minimap'} side="top">
+              <button
+                type="button"
+                onClick={() => setMinimapOpen((v) => !v)}
+                className={`studio-press p-1 rounded transition-colors cursor-pointer ${
+                  minimapOpen ? 'text-blue-600 dark:text-blue-400' : 'text-[#5B6370] dark:text-[#8E98A8]'
+                }`}
+              >
+                <MapIcon className="w-3.5 h-3.5" />
+              </button>
+            </StudioTooltip>
             <div className="w-px h-3.5 bg-[#DFE1DC] dark:bg-[#252A34] mx-0.5" />
-            <button
-              type="button"
-              onClick={() => setViewport((v) => ({ ...v, zoom: Math.max(0.2, +(v.zoom - 0.15).toFixed(2)) }))}
-              className="p-1 text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
-              title="Zoom out"
-            >
-              <Minus className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={handleFitView}
-              className="px-1.5 font-mono text-[11px] tabular-nums text-[#14171C] dark:text-[#ECEFF4] hover:text-blue-500 cursor-pointer"
-              title="Fit diagram to viewport (Ctrl+0)"
-            >
-              {Math.round(viewport.zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewport((v) => ({ ...v, zoom: Math.min(2.5, +(v.zoom + 0.15).toFixed(2)) }))}
-              className="p-1 text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
-              title="Zoom in"
-            >
-              <Plus className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={handleFitView}
-              className="p-1 text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
-              title="Fit view"
-            >
-              <Maximize2 className="w-3 h-3" />
-            </button>
+            <StudioTooltip label="Zoom out" side="top">
+              <button
+                type="button"
+                onClick={() => setViewport((v) => ({ ...v, zoom: Math.max(0.2, +(v.zoom - 0.15).toFixed(2)) }))}
+                className="studio-press p-1 text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+            </StudioTooltip>
+            <StudioTooltip label="Fit diagram to viewport" shortcut="Ctrl+0" side="top">
+              <button
+                type="button"
+                onClick={handleFitView}
+                className="studio-press px-1.5 font-mono text-[11px] tabular-nums text-[#14171C] dark:text-[#ECEFF4] hover:text-blue-500 transition-colors cursor-pointer"
+              >
+                {Math.round(viewport.zoom * 100)}%
+              </button>
+            </StudioTooltip>
+            <StudioTooltip label="Zoom in" side="top">
+              <button
+                type="button"
+                onClick={() => setViewport((v) => ({ ...v, zoom: Math.min(2.5, +(v.zoom + 0.15).toFixed(2)) }))}
+                className="studio-press p-1 text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            </StudioTooltip>
+            <StudioTooltip label="Fit view" shortcut="Ctrl+0" side="top">
+              <button
+                type="button"
+                onClick={handleFitView}
+                className="studio-press p-1 text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3 h-3" />
+              </button>
+            </StudioTooltip>
           </div>
         </div>
       )}
@@ -2540,21 +2566,23 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 const ToolBtn: React.FC<{
   active: boolean;
   onClick: () => void;
-  title: string;
+  label: string;
+  shortcut?: string;
   dataTour?: string;
   children: React.ReactNode;
-}> = ({ active, onClick, title, dataTour, children }) => (
-  <button
-    type="button"
-    data-tour={dataTour}
-    onClick={onClick}
-    title={title}
-    className={`p-1.5 rounded transition-colors cursor-pointer ${
-      active
-        ? 'bg-blue-600 text-white'
-        : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
-    }`}
-  >
-    {children}
-  </button>
+}> = ({ active, onClick, label, shortcut, dataTour, children }) => (
+  <StudioTooltip label={label} shortcut={shortcut} side="top">
+    <button
+      type="button"
+      data-tour={dataTour}
+      onClick={onClick}
+      className={`studio-press p-1.5 rounded transition-colors cursor-pointer ${
+        active
+          ? 'bg-blue-600 text-white'
+          : 'text-[#5B6370] dark:text-[#9AA4B5] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
+      }`}
+    >
+      {children}
+    </button>
+  </StudioTooltip>
 );
