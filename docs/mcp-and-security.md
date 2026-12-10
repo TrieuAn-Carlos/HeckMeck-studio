@@ -17,9 +17,17 @@ Read on demand when modifying `server.ts`, `server/*`, `src/components/mcp/*`, o
 - `server/mcpLayoutEngine.ts` — Deterministic UML/diagram layout engine that preserves human-positioned coordinates (`x`, `y`) when updating existing elements.
 - `server/mcpValidatorAndContext.ts` — Context builder and architecture validator distinguishing confirmed structural errors from advisory warnings (unlinked drafts, cycles).
 
+## MCP Tool Contract (Keep Context Small)
+- **Index → detail**: `get_project_context` returns ids and names only. Full text comes one document at a time from `get_document` (paged by `offset`). Lists return previews and page by item count and size.
+- **Bounded output**: results are compact JSON with empty fields omitted; anything over `MAX_RESULT_CHARS` returns `RESULT_TOO_LARGE` with a hint. `validate_architecture` and `preview_changes` return counts and introduced issues, while the Studio review UI keeps the full preview from `/api/mcp-admin/*`.
+- **Strict input**: every schema is `z.strictObject`, so a misspelled argument fails instead of being ignored.
+- **Nothing invalid is staged**: `findChangesetProblems` rejects unresolved `$ref`, missing or archived targets, duplicate `tempKey`s and repeated updates before a proposal is stored.
+- **Firestore quota**: read one collection with `loadCollection`; load the full snapshot only for validation. Snapshots cover `MAX_SNAPSHOT_CANVASES` canvases (Cloudflare subrequest limit) and report what they skipped.
+- **OAuth**: only signed DCR `client_id`s are accepted (no unverified CIMD), and authorization codes are single-use through the grant's `lastUsedAt`.
+
 ## Verification
 - After any change to `server.ts`, `server/*`, or `src/lib/tutorialSandboxStore.ts`, run:
   ```bash
   npx tsx scripts/verify-mcp-and-studio.ts
   ```
-- All 9 automated checks (unauthenticated 401, OAuth discovery, DCR/PKCE, tampered/non-owner/audience/self-approve rejections, MCP handshake, validator, stale-rev changesets, atomic apply/rollback, and practice sandbox isolation) must pass.
+- All automated checks (unauthenticated 401, OAuth discovery, DCR/PKCE, tampered/non-owner/audience/self-approve rejections, MCP handshake, validator, stale-rev changesets, atomic apply/rollback, and practice sandbox isolation) must pass.

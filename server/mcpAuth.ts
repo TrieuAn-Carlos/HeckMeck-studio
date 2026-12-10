@@ -196,17 +196,9 @@ export async function verifyClientIdAndRedirect(
 ): Promise<{ clientName: string } | null> {
   if (!clientId || !redirectUri || !isAllowedRedirectUri(redirectUri)) return null;
 
-  // Support Client ID Metadata Documents (CIMD: https://...) cleanly if redirectUri is valid HTTPS/loopback
-  if (/^https:\/\//i.test(clientId)) {
-    try {
-      const cimdUrl = new URL(clientId);
-      return { clientName: cimdUrl.hostname };
-    } catch {
-      return null;
-    }
-  }
-
-  // Support stateless signed DCR client_id
+  // Only signed DCR client_ids are accepted: their redirect URIs are bound by our signature.
+  // URL-based client_ids (CIMD) must stay rejected unless the metadata document is fetched and its
+  // redirect_uris verified; otherwise anyone can impersonate a known client and receive the code.
   if (clientId.startsWith('dcr_')) {
     try {
       const { payload } = await jwtVerify(clientId.slice(4), getSigningSecret(env));
@@ -533,7 +525,6 @@ export function handleAuthServerMetadata(c: ApiHonoContext): Response {
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
     scopes_supported: ALL_MCP_SCOPES,
-    client_id_metadata_document_supported: true,
   });
 }
 
@@ -651,11 +642,13 @@ export async function handleOAuthAuthorizePage(c: ApiHonoContext): Promise<Respo
     <p>Sign in with the authorized owner Google account to grant <strong class="mono">${escapeHtml(verifiedClient.clientName)}</strong> scoped access to Heckmeck Studio.</p>
     <div class="meta">
       <div>Client: <span class="mono">${escapeHtml(verifiedClient.clientName)}</span></div>
+      <div>Sends access to: <span class="mono">${escapeHtml(new URL(redirectUri).host || redirectUri)}</span></div>
       <div>Resource: <span class="mono">${escapeHtml(resource)}</span></div>
       <div>Allowed Owner: <span class="mono">${escapeHtml(AUTHORIZED_MCP_EMAIL)}</span></div>
     </div>
     <label><input type="checkbox" id="sc-read" checked disabled /> Read workspace context &amp; architecture validation (<span class="mono">mcp:read</span>)</label>
     <label><input type="checkbox" id="sc-propose" ${scope.includes('mcp:propose') ? 'checked' : ''} /> Propose staged changesets requiring manual Studio approval (<span class="mono">mcp:propose</span>)</label>
+    <p>Client names are self-reported. Continue only if you started this connection and recognize the address above.</p>
     <button id="auth-btn" class="primary">Sign in with Google &amp; Authorize</button>
     <div id="err" class="err"></div>
   </div>
@@ -791,6 +784,39 @@ export async function handleOAuthAuthorizeComplete(c: ApiHonoContext): Promise<R
   }
 }
 
+/**
+ * OAuth 2.1 codes are single-use. Each code owns one grant, so the grant's first `lastUsedAt` write,
+ * guarded by an updateTime precondition, is the atomic claim. Returns an error message when refused.
+ */
+export async function claimAuthorizationCode(
+  code: { grantId: string; uid: string; fbRefreshToken: string },
+  openStore: (idToken: string) => FirestoreRestClient = (t) => new FirestoreRestClient(t),
+  exchange: typeof exchangeRefreshTokenForOwnerIdToken = exchangeRefreshTokenForOwnerIdToken
+): Promise<string | null> {
+  try {
+    const identity = await exchange(code.grantId, code.fbRefreshToken, code.uid);
+    const fs = openStore(identity.idToken);
+    const path = `workspaces/${WORKSPACE_ID}/mcpGrants/${code.grantId}`;
+    const grant = await fs.getDoc<McpGrantDoc>(path);
+    if (!grant || grant.revoked || grant.ownerUid !== identity.uid) {
+      return 'Grant has been revoked or does not exist.';
+    }
+    if (grant.lastUsedAt) return 'Authorization code was already used.';
+    await fs.commitWrites([
+      {
+        type: 'update',
+        path,
+        data: {},
+        serverTimestampFields: ['lastUsedAt', 'updatedAt'],
+        expectedUpdateTime: grant._updateTime,
+      },
+    ]);
+    return null;
+  } catch {
+    return 'Authorization code could not be redeemed. Please reconnect.';
+  }
+}
+
 export async function handleOAuthTokenExchange(c: ApiHonoContext): Promise<Response> {
   const body = await parseOAuthTokenBody(c.req.raw, 64 * 1024);
   const grantType = body.grant_type;
@@ -859,6 +885,11 @@ export async function handleOAuthTokenExchange(c: ApiHonoContext): Promise<Respo
         { error: 'invalid_grant', error_description: 'PKCE code_verifier mismatch.' },
         400
       );
+    }
+
+    const claimError = await claimAuthorizationCode(parsed);
+    if (claimError) {
+      return c.json({ error: 'invalid_grant', error_description: claimError }, 400);
     }
 
     const resource = reqResource || parsed.resource || `${origin}/api/mcp`;

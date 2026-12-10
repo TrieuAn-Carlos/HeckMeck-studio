@@ -34,6 +34,7 @@ import {
   inspectAuditRollback,
 } from '../server/mcpChangesets';
 import { handleStatelessMcpHttpRequest } from '../server/mcpServer';
+import { claimAuthorizationCode, verifyClientIdAndRedirect } from '../server/mcpAuth';
 
 // --- In-Memory FirestoreRestClient Harness (Zero Live DB Side Effects) ---
 class InMemoryFirestoreHarness {
@@ -472,7 +473,7 @@ async function runTests() {
   assert(toolNames.includes('propose_changes'));
   assert(!toolNames.some((n) => n.includes('approve') || n.includes('delete') || n.includes('reset')));
 
-  const ctxResp = await rpc('tools/call', { name: 'get_project_context', arguments: { detail: 'compact' } }, 3);
+  const ctxResp = await rpc('tools/call', { name: 'get_project_context', arguments: {} }, 3);
   const ctxJson = JSON.parse(ctxResp.result.content[0].text);
   assert.equal(ctxJson.counts.architectureNodes, 2);
 
@@ -510,6 +511,87 @@ async function runTests() {
   assert.equal(getMcpRes.status, 405);
   assert.equal(getMcpRes.headers.get('allow'), 'POST, DELETE');
   pass('Official MCP SDK WebStandard Streamable HTTP handshake, tool list, read-only enforcement, malformed input rejection, and stateless GET 405 passed');
+
+  // --- TEST 3b: Context budget, strict input, and reference checks ---
+  const isolated = new InMemoryFirestoreHarness();
+  seedBaselineWorkspace(isolated, ownerUid);
+  const longText = 'Rule text. '.repeat(1800);
+  for (let i = 0; i < 40; i++) {
+    isolated.seed(`workspaces/${WORKSPACE_ID}/notebookPages/nb_${i}`, {
+      folder: 'ADR', title: `Note ${i}`, kind: 'adr', content: longText,
+      embeddedCanvasIds: [], linkedArchIds: [], archived: false, rev: 1,
+    });
+  }
+  const rwCtx = {
+    ...roCtx,
+    scopes: new Set<'mcp:read' | 'mcp:propose'>(['mcp:read', 'mcp:propose']),
+    fs: isolated as unknown as FirestoreRestClient,
+  };
+  const callTool = async (name: string, args: Record<string, unknown>) => {
+    const res = await handleStatelessMcpHttpRequest(
+      new Request('https://heckmeck-studio.example.workers.dev/api/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      }),
+      rwCtx
+    );
+    const { result } = (await res.json()) as { result: { isError?: boolean; content: { text: string }[] } };
+    return { isError: result.isError === true, text: result.content[0].text };
+  };
+
+  const notesList = await callTool('list_notebook_pages', { limit: 100 });
+  assert(!notesList.isError && notesList.text.length < 30_000, 'Lists must stay within the context budget');
+  let readBack = '';
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const part = JSON.parse((await callTool('get_document', { type: 'notebook', id: 'nb_1', offset })).text);
+    readBack += part.content;
+    offset = part.nextOffset;
+  }
+  assert.equal(readBack, longText, 'Paged get_document must reassemble the exact document');
+  assert((await callTool('get_document', { type: 'notebook', id: '../members/x' })).isError);
+  assert((await callTool('get_project_context', { detial: 'full' })).isError, 'Unknown arguments must be rejected');
+
+  const proposalsBefore = JSON.parse((await callTool('list_proposals', {})).text).proposals.length;
+  const badRefs = await callTool('propose_changes', {
+    title: 'Broken refs',
+    operations: [
+      { op: 'create_canvas_element', tempKey: 'dup', canvasId: 'cvs_main', kind: 'sticky', title: 'A' },
+      { op: 'create_canvas_element', tempKey: 'dup', canvasId: 'cvs_missing', kind: 'sticky', title: 'B' },
+      { op: 'create_work_item', title: 'T', linkedArchIds: ['$ref:typo'], ownerUid: 'uid_stranger' },
+      { op: 'update_architecture_node', id: 'arch_cls_grill', patch: { name: 'G1' } },
+      { op: 'update_architecture_node', id: 'arch_cls_grill', patch: { name: 'G2' } },
+    ],
+  });
+  assert(badRefs.isError);
+  for (const expected of ['duplicate tempKey', 'cvs_missing', '$ref:typo', 'uid_stranger', 'already updated by op[3]']) {
+    assert(badRefs.text.includes(expected), `Expected "${expected}" in: ${badRefs.text}`);
+  }
+  assert.equal(
+    JSON.parse((await callTool('list_proposals', {})).text).proposals.length,
+    proposalsBefore,
+    'An invalid changeset must not be stored'
+  );
+  pass('MCP context budget, paged document reads, strict input, and reference checks before staging passed');
+
+  // --- TEST 3c: OAuth client impersonation and authorization code replay ---
+  assert.equal(
+    await verifyClientIdAndRedirect('https://claude.ai/oauth/client', 'https://attacker.example/cb'),
+    null,
+    'Unverified URL client_ids must be rejected'
+  );
+  isolated.seed(`workspaces/${WORKSPACE_ID}/mcpGrants/grt_once`, { ownerUid, revoked: false, scopes: ['mcp:read'] });
+  const claim = () =>
+    claimAuthorizationCode(
+      { grantId: 'grt_once', uid: ownerUid, fbRefreshToken: 'mock' },
+      () => isolated as unknown as FirestoreRestClient,
+      async () => ({ uid: ownerUid, email: AUTHORIZED_MCP_EMAIL, emailVerified: true, idToken: 'mock' })
+    );
+  const claims = await Promise.all([claim(), claim()]);
+  assert.equal(claims.filter((c) => c === null).length, 1, 'Concurrent redemptions must yield exactly one success');
+  assert.notEqual(await claim(), null, 'A used authorization code must be rejected');
+  pass('OAuth rejects unverified URL client_ids and replayed authorization codes');
 
   // --- TEST 4: Deterministic Architecture Validation (Errors vs Advisory Warnings) ---
   const valSnap: LoadedWorkspaceSnapshot = {

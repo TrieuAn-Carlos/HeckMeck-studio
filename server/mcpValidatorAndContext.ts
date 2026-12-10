@@ -157,7 +157,7 @@ export interface LoadedWorkspaceSnapshot {
   notebookPages: NotebookPageRecord[];
 }
 
-export async function loadCoreCollections(fs: FirestoreRestClient): Promise<{
+export interface CoreCollections {
   workspace: { id: string; title: string; ownerUid: string; memberUids: string[] };
   members: WorkspaceMemberRecord[];
   canvases: CanvasMetaRecord[];
@@ -165,16 +165,38 @@ export async function loadCoreCollections(fs: FirestoreRestClient): Promise<{
   gameDocs: GameDocRecord[];
   workItems: WorkItemRecord[];
   notebookPages: NotebookPageRecord[];
-}> {
-  const base = `workspaces/${WORKSPACE_ID}`;
+}
+
+const COLLECTIONS = {
+  members: { path: 'members', max: 10 },
+  canvases: { path: 'canvases', max: 500 },
+  archNodes: { path: 'architectureNodes', max: 1000 },
+  gameDocs: { path: 'gameDesignDocs', max: 500 },
+  workItems: { path: 'workItems', max: 500 },
+  notebookPages: { path: 'notebookPages', max: 500 },
+} as const;
+export type CollectionKey = keyof typeof COLLECTIONS;
+
+const MAX_CANVAS_ITEMS = 1000;
+
+/** Loads one collection. Use this for single-room reads: every document costs Firestore quota. */
+export async function loadCollection<K extends CollectionKey>(
+  fs: FirestoreRestClient,
+  key: K
+): Promise<CoreCollections[K]> {
+  const { path, max } = COLLECTIONS[key];
+  return (await fs.listDocs(`workspaces/${WORKSPACE_ID}/${path}`, max)) as unknown as CoreCollections[K];
+}
+
+export async function loadCoreCollections(fs: FirestoreRestClient): Promise<CoreCollections> {
   const [ws, members, canvases, archNodes, gameDocs, workItems, notebookPages] = await Promise.all([
-    fs.getDoc<{ title: string; ownerUid: string; memberUids: string[] }>(base),
-    fs.listDocs<WorkspaceMemberRecord>(`${base}/members`, 10),
-    fs.listDocs<CanvasMetaRecord>(`${base}/canvases`, 100),
-    fs.listDocs<ArchNodeRecord>(`${base}/architectureNodes`, 250),
-    fs.listDocs<GameDocRecord>(`${base}/gameDesignDocs`, 100),
-    fs.listDocs<WorkItemRecord>(`${base}/workItems`, 100),
-    fs.listDocs<NotebookPageRecord>(`${base}/notebookPages`, 100),
+    fs.getDoc<{ title: string; ownerUid: string; memberUids: string[] }>(`workspaces/${WORKSPACE_ID}`),
+    loadCollection(fs, 'members'),
+    loadCollection(fs, 'canvases'),
+    loadCollection(fs, 'archNodes'),
+    loadCollection(fs, 'gameDocs'),
+    loadCollection(fs, 'workItems'),
+    loadCollection(fs, 'notebookPages'),
   ]);
 
   if (!ws) {
@@ -203,25 +225,38 @@ export async function loadCanvasContent(
 ): Promise<{ elements: CanvasElementRecord[]; edges: CanvasEdgeRecord[] }> {
   const base = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}`;
   const [elements, edges] = await Promise.all([
-    fs.listDocs<CanvasElementRecord>(`${base}/elements`, 250),
-    fs.listDocs<CanvasEdgeRecord>(`${base}/edges`, 250),
+    fs.listDocs<CanvasElementRecord>(`${base}/elements`, MAX_CANVAS_ITEMS),
+    fs.listDocs<CanvasEdgeRecord>(`${base}/edges`, MAX_CANVAS_ITEMS),
   ]);
   return { elements, edges };
 }
 
+/**
+ * Canvas contents cost two fetches each, and Cloudflare's free plan allows 50 subrequests per
+ * request. Applying a changeset needs up to 15 besides canvases (auth, core, commit, audit pruning).
+ * `priorityCanvasIds` are always loaded first so a changeset never misses the canvas it edits.
+ */
+export const MAX_SNAPSHOT_CANVASES = 16;
+
 export async function loadFullSnapshotForValidation(
   fs: FirestoreRestClient,
-  maxCanvases = 25
+  priorityCanvasIds: Iterable<string> = [],
+  preloaded?: CoreCollections
 ): Promise<LoadedWorkspaceSnapshot> {
-  const core = await loadCoreCollections(fs);
-  const activeCanvases = core.canvases.filter((c) => !c.archived).slice(0, maxCanvases);
+  const core = preloaded || (await loadCoreCollections(fs));
+  const priority = new Set(priorityCanvasIds);
+  const activeCanvases = core.canvases.filter((c) => !c.archived);
+  const selected = [
+    ...activeCanvases.filter((c) => priority.has(c.id)),
+    ...activeCanvases.filter((c) => !priority.has(c.id)),
+  ].slice(0, MAX_SNAPSHOT_CANVASES);
   const canvasContents = new Map<
     string,
     { elements: CanvasElementRecord[]; edges: CanvasEdgeRecord[] }
   >();
 
   await Promise.all(
-    activeCanvases.map(async (c) => {
+    selected.map(async (c) => {
       const content = await loadCanvasContent(fs, c.id);
       canvasContents.set(c.id, content);
     })
@@ -230,14 +265,42 @@ export async function loadFullSnapshotForValidation(
   return { ...core, canvasContents };
 }
 
+/** Names everything the snapshot could not cover, so "no errors" is never reported on partial data. */
+export function describeSnapshotGaps(snap: LoadedWorkspaceSnapshot): string[] {
+  const gaps: string[] = [];
+  const skipped = snap.canvases.filter((c) => !c.archived && !snap.canvasContents.has(c.id));
+  if (skipped.length > 0) {
+    gaps.push(`Contents not checked for ${skipped.length} canvas(es): ${skipped.map((c) => c.id).join(', ')}`);
+  }
+  for (const key of Object.keys(COLLECTIONS) as CollectionKey[]) {
+    if (key !== 'members' && snap[key].length >= COLLECTIONS[key].max) {
+      gaps.push(`Only the first ${COLLECTIONS[key].max} ${COLLECTIONS[key].path} were read.`);
+    }
+  }
+  for (const [id, content] of snap.canvasContents) {
+    if (content.elements.length >= MAX_CANVAS_ITEMS || content.edges.length >= MAX_CANVAS_ITEMS) {
+      gaps.push(`Canvas ${id} has more than ${MAX_CANVAS_ITEMS} elements or edges; the rest were not read.`);
+    }
+  }
+  return gaps;
+}
+
+/** Pages by item count AND size, so one page can never flood the model's context. */
 export function paginateList<T>(
   items: T[],
   limit = 50,
-  cursor?: string
+  cursor?: string,
+  maxChars = 24_000
 ): { items: T[]; total: number; nextCursor: string | null } {
   const safeLimit = Math.max(1, Math.min(100, limit));
   const offset = cursor ? Math.max(0, Number.parseInt(cursor, 10) || 0) : 0;
-  const page = items.slice(offset, offset + safeLimit);
+  const page: T[] = [];
+  let chars = 0;
+  for (const item of items.slice(offset, offset + safeLimit)) {
+    chars += JSON.stringify(item).length;
+    if (page.length > 0 && chars > maxChars) break;
+    page.push(item);
+  }
   const nextOffset = offset + page.length;
   return {
     items: page,
@@ -261,19 +324,15 @@ export function buildQualifiedArchPath(
   return parts.join(' / ');
 }
 
-export async function buildProjectContext(
-  fs: FirestoreRestClient,
-  detail: 'compact' | 'full' = 'compact'
-) {
+/** Compact index of the workspace: enough to pick ids, never document bodies. */
+export async function buildProjectContext(fs: FirestoreRestClient) {
   const core = await loadCoreCollections(fs);
-  const activeArch = core.archNodes.filter((a) => !a.archived);
-  const activeCanvases = core.canvases.filter((c) => !c.archived);
-  const activeGameDocs = core.gameDocs.filter((g) => !g.archived);
-  const activeWork = core.workItems.filter((w) => !w.archived);
-  const activeNotes = core.notebookPages.filter((n) => !n.archived);
-  const archMap = new Map(activeArch.map((a) => [a.id, a]));
-  const memberName = (uid: string) =>
-    core.members.find((m) => m.uid === uid)?.displayName || (uid ? uid : 'Unassigned');
+  const active = <T extends { archived: boolean }>(list: T[]) => list.filter((x) => !x.archived);
+  const arch = active(core.archNodes);
+  const canvases = active(core.canvases);
+  const gameDocs = active(core.gameDocs);
+  const workItems = active(core.workItems);
+  const notes = active(core.notebookPages);
 
   return {
     workspace: {
@@ -286,79 +345,33 @@ export async function buildProjectContext(
       })),
     },
     counts: {
-      canvases: activeCanvases.length,
-      architectureNodes: activeArch.length,
-      gameDesignDocs: activeGameDocs.length,
-      workItems: activeWork.length,
-      notebookPages: activeNotes.length,
+      canvases: canvases.length,
+      architectureNodes: arch.length,
+      gameDesignDocs: gameDocs.length,
+      workItems: workItems.length,
+      notebookPages: notes.length,
     },
-    architecture: activeArch.map((a) =>
-      detail === 'full'
-        ? {
-            id: a.id,
-            parentId: a.parentId,
-            path: buildQualifiedArchPath(a.id, archMap),
-            kind: a.kind,
-            name: a.name,
-            purpose: a.purpose,
-            status: a.status,
-            owner: memberName(a.ownerUid),
-            ownerUid: a.ownerUid,
-            fields: a.fields,
-            methods: a.methods,
-            responsibilities: a.responsibilities,
-            dependencyIds: a.dependencyIds,
-            rev: a.rev,
-          }
-        : {
-            id: a.id,
-            parentId: a.parentId,
-            kind: a.kind,
-            name: a.name,
-            status: a.status,
-            owner: memberName(a.ownerUid),
-            dependencyIds: a.dependencyIds,
-            rev: a.rev,
-          }
-    ),
-    canvases: activeCanvases.map((c) => ({
-      id: c.id,
-      name: c.name,
-      folder: c.folder,
-      updatedBy: memberName(c.updatedBy),
-      updatedAt: c.updatedAt || null,
+    architecture: arch.map((a) => ({
+      id: a.id,
+      parentId: a.parentId,
+      kind: a.kind,
+      name: a.name,
+      status: a.status,
     })),
-    gameDesignDocs: activeGameDocs.map((g) => ({
+    canvases: canvases.map((c) => ({ id: c.id, name: c.name, folder: c.folder })),
+    gameDesignDocs: gameDocs.map((g) => ({
       id: g.id,
       title: g.title,
       category: g.category,
       decisionStatus: g.decisionStatus,
-      linkedArchIds: g.linkedArchIds,
-      embeddedCanvasIds: g.embeddedCanvasIds,
-      rev: g.rev,
-      ...(detail === 'full' ? { contentPreview: g.content.slice(0, 600) } : {}),
     })),
-    workItems: activeWork.map((w) => ({
+    workItems: workItems.map((w) => ({
       id: w.id,
       title: w.title,
       status: w.status,
-      owner: memberName(w.ownerUid),
       ownerUid: w.ownerUid,
-      dependencyItemIds: w.dependencyItemIds,
-      linkedArchIds: w.linkedArchIds,
-      linkedCanvasIds: w.linkedCanvasIds,
-      rev: w.rev,
     })),
-    notebookPages: activeNotes.map((n) => ({
-      id: n.id,
-      title: n.title,
-      folder: n.folder,
-      kind: n.kind,
-      linkedArchIds: n.linkedArchIds,
-      embeddedCanvasIds: n.embeddedCanvasIds,
-      rev: n.rev,
-      ...(detail === 'full' ? { contentPreview: n.content.slice(0, 600) } : {}),
-    })),
+    notebookPages: notes.map((n) => ({ id: n.id, title: n.title, folder: n.folder, kind: n.kind })),
   };
 }
 
@@ -366,7 +379,11 @@ export async function buildEntityContext(
   fs: FirestoreRestClient,
   params: { archEntityId?: string; canvasId?: string; elementId?: string }
 ) {
-  const snap = await loadFullSnapshotForValidation(fs, 25);
+  const core = await loadCoreCollections(fs);
+  // Reject unknown ids before paying for every canvas's contents.
+  if (params.archEntityId && !core.archNodes.some((a) => a.id === params.archEntityId)) return null;
+  if (!params.archEntityId && !core.canvases.some((c) => c.id === params.canvasId && !c.archived)) return null;
+  const snap = await loadFullSnapshotForValidation(fs, params.canvasId ? [params.canvasId] : [], core);
   const archMap = new Map(snap.archNodes.map((a) => [a.id, a]));
 
   let targetArchId = params.archEntityId || '';
@@ -478,7 +495,20 @@ export async function buildEntityContext(
           rev: archNode.rev,
         }
       : null,
-    canvasElement: targetCanvasElement,
+    canvasElement: targetCanvasElement
+      ? {
+          canvasId: targetCanvasElement.canvasId,
+          id: targetCanvasElement.element.id,
+          kind: targetCanvasElement.element.kind,
+          title: targetCanvasElement.element.title,
+          body: targetCanvasElement.element.body,
+          archEntityId: targetCanvasElement.element.archEntityId,
+          umlFields: targetCanvasElement.element.umlFields,
+          umlMethods: targetCanvasElement.element.umlMethods,
+          rev: targetCanvasElement.element.rev,
+        }
+      : null,
+    coverageGaps: describeSnapshotGaps(snap),
     children,
     dependencies,
     dependents,
@@ -501,11 +531,7 @@ export async function buildEntityContext(
   };
 }
 
-export function buildArchitectureSubtree(
-  archNodes: ArchNodeRecord[],
-  rootId?: string,
-  detail: 'compact' | 'full' = 'compact'
-) {
+export function buildArchitectureSubtree(archNodes: ArchNodeRecord[], rootId?: string) {
   const active = archNodes.filter((a) => !a.archived);
   const byParent = new Map<string, ArchNodeRecord[]>();
   for (const n of active) {
@@ -525,30 +551,15 @@ export function buildArchitectureSubtree(
     }
     visited.add(n.id);
     const children = (byParent.get(n.id) || []).map((c) => buildNode(c));
-    return detail === 'full'
-      ? {
-          id: n.id,
-          kind: n.kind,
-          name: n.name,
-          purpose: n.purpose,
-          status: n.status,
-          ownerUid: n.ownerUid,
-          fields: n.fields,
-          methods: n.methods,
-          responsibilities: n.responsibilities,
-          dependencyIds: n.dependencyIds,
-          rev: n.rev,
-          children,
-        }
-      : {
-          id: n.id,
-          kind: n.kind,
-          name: n.name,
-          status: n.status,
-          dependencyIds: n.dependencyIds,
-          rev: n.rev,
-          children,
-        };
+    return {
+      id: n.id,
+      kind: n.kind,
+      name: n.name,
+      status: n.status,
+      dependencyIds: n.dependencyIds,
+      rev: n.rev,
+      children,
+    };
   };
 
   if (rootId) {
@@ -886,6 +897,18 @@ export function validateArchitectureSnapshot(
         });
       }
     }
+    for (const cId of w.linkedCanvasIds || []) {
+      if (!activeCanvasMap.has(cId)) {
+        confirmedErrors.push({
+          code: 'BROKEN_WORKITEM_CANVAS_REF',
+          severity: 'error',
+          message: `Work item "${w.title}" links to missing/archived canvas "${cId}".`,
+          entityType: 'work-item',
+          entityId: w.id,
+          relatedIds: [cId],
+        });
+      }
+    }
     for (const depId of w.dependencyItemIds || []) {
       if (!activeWorkMap.has(depId)) {
         confirmedErrors.push({
@@ -913,6 +936,18 @@ export function validateArchitectureSnapshot(
         });
       }
     }
+    for (const cId of n.embeddedCanvasIds || []) {
+      if (!activeCanvasMap.has(cId)) {
+        confirmedErrors.push({
+          code: 'BROKEN_NOTEBOOK_CANVAS_REF',
+          severity: 'error',
+          message: `Notebook page "${n.title}" embeds missing/archived canvas "${cId}".`,
+          entityType: 'notebook',
+          entityId: n.id,
+          relatedIds: [cId],
+        });
+      }
+    }
   }
 
   return {
@@ -927,4 +962,15 @@ export function validateArchitectureSnapshot(
     confirmedErrors,
     advisoryWarnings,
   };
+}
+
+/** Issues present after a change but not before it. */
+export function diffValidationIssues(
+  before: ArchitectureValidationReport,
+  after: ArchitectureValidationReport
+): ValidationIssue[] {
+  const key = (i: ValidationIssue) =>
+    [i.code, i.canvasId || '', i.entityId, ...(i.relatedIds || [])].join('|');
+  const known = new Set([...before.confirmedErrors, ...before.advisoryWarnings].map(key));
+  return [...after.confirmedErrors, ...after.advisoryWarnings].filter((i) => !known.has(key(i)));
 }

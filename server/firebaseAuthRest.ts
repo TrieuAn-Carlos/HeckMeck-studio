@@ -285,9 +285,10 @@ export class FirestoreRestClient {
 
   async listDocs<T = Record<string, unknown>>(
     collectionRelPath: string,
-    pageSize = 200
+    maxDocs = 200,
+    options: { newestFirst?: boolean } = {}
   ): Promise<(T & { id: string; _updateTime?: string })[]> {
-    const bounded = Math.max(1, Math.min(300, pageSize));
+    const bounded = Math.max(1, Math.min(1000, maxDocs));
     const segments = collectionRelPath.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
     if (segments.length === 0) return [];
     const collectionId = segments[segments.length - 1];
@@ -299,6 +300,10 @@ export class FirestoreRestClient {
       body: JSON.stringify({
         structuredQuery: {
           from: [{ collectionId, allDescendants: false }],
+          // Without this, Firestore returns the OLDEST ids first once a log exceeds maxDocs.
+          ...(options.newestFirst
+            ? { orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }] }
+            : {}),
           limit: bounded,
         },
       }),

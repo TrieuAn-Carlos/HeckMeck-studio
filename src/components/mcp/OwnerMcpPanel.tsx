@@ -88,12 +88,12 @@ interface OwnerMcpPanelProps {
   onClose: () => void;
 }
 
-type ClientTab = 'claude-code' | 'codex' | 'cursor' | 'gemini-cli' | 'chatgpt';
+type ClientTab = 'claude-desktop' | 'claude-code' | 'codex' | 'cursor' | 'gemini-cli' | 'chatgpt';
 
 export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClose }) => {
   const { toast, confirm } = useStudioFeedback();
   const [tab, setTab] = useState<'connect' | 'proposals' | 'audit'>('connect');
-  const [clientTab, setClientTab] = useState<ClientTab>('claude-code');
+  const [clientTab, setClientTab] = useState<ClientTab>('claude-desktop');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusData, setStatusData] = useState<AdminStatusResponse | null>(null);
@@ -392,6 +392,11 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
   const pendingCount = (statusData?.proposals || []).filter((p) => p.status === 'pending').length;
 
   const clientSnippets: Record<ClientTab, { title: string; authNote: string; snippet: string }> = {
+    'claude-desktop': {
+      title: 'Claude Desktop',
+      authNote: 'Add as a custom connector (OAuth 2.1). It also becomes available on claude.ai with the same account.',
+      snippet: `Settings → Connectors → Add custom connector\n\nName: Heckmeck Studio\nURL: ${mcpUrl}\n\nThen click Connect and sign in with the workspace owner account.`,
+    },
     'claude-code': {
       title: 'Claude Code',
       authNote: 'Supports remote Streamable HTTP with OAuth 2.1 login OR static Bearer header.',
@@ -441,7 +446,7 @@ export const OwnerMcpPanel: React.FC<OwnerMcpPanelProps> = ({ open, user, onClos
     chatgpt: {
       title: 'ChatGPT Custom MCP',
       authNote:
-        'Uses OAuth 2.1 (RFC 9728 + RFC 8414 + DCR/CIMD + PKCE). Requires your published HTTPS Cloud Run URL and a ChatGPT plan that supports custom MCP connectors.',
+        'Uses OAuth 2.1 (RFC 9728 + RFC 8414 + DCR + PKCE). Requires your published HTTPS Cloud Run URL and a ChatGPT plan that supports custom MCP connectors.',
       snippet: `MCP Server URL:\n${mcpUrl}\n\nAuthentication:\nOAuth 2.1 (auto-discovered via ${statusData?.oauthDiscoveryUrl || `${window.location.origin}/.well-known/oauth-protected-resource`})`,
     },
   };

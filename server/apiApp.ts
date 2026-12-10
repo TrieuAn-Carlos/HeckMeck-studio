@@ -193,9 +193,9 @@ export function createHonoApiApp(): Hono<{ Bindings: RuntimeEnv }> {
       const owner = await authenticateInteractiveOwnerBrowser(c.req.raw, body);
       const base = `workspaces/${WORKSPACE_ID}`;
       const [grants, proposals, auditLogs] = await Promise.all([
-        owner.fs.listDocs<McpGrantDoc>(`${base}/mcpGrants`, 50),
-        owner.fs.listDocs<StoredProposalDoc>(`${base}/mcpProposals`, 50),
-        owner.fs.listDocs<StoredAuditDoc>(`${base}/mcpAuditLogs`, 50),
+        owner.fs.listDocs<McpGrantDoc>(`${base}/mcpGrants`, 50, { newestFirst: true }),
+        owner.fs.listDocs<StoredProposalDoc>(`${base}/mcpProposals`, 50, { newestFirst: true }),
+        owner.fs.listDocs<StoredAuditDoc>(`${base}/mcpAuditLogs`, 50, { newestFirst: true }),
       ]);
 
       const origin = resolvePublicOrigin(c.req.raw, c.env);
@@ -318,7 +318,10 @@ export function createHonoApiApp(): Hono<{ Bindings: RuntimeEnv }> {
       const body = await readOptionalJsonBody(c);
       const owner = await authenticateInteractiveOwnerBrowser(c.req.raw, body);
       const reviewedHash =
-        typeof body?.changesetHash === 'string' ? body.changesetHash : undefined;
+        typeof body?.changesetHash === 'string' ? body.changesetHash : '';
+      if (!reviewedHash) {
+        return c.json({ error: 'changesetHash of the reviewed preview is required.' }, 400);
+      }
       const result = await approveProposalByHuman(
         owner.fs,
         owner.uid,

@@ -8,6 +8,8 @@ import {
 import type { AtomicCommitWrite, FirestoreRestClient } from './firebaseAuthRest.ts';
 import { computeDiagramLayout, pickSmartAnchors, type LayoutBoxInput, type PositionedBox } from './mcpLayoutEngine.ts';
 import {
+  MAX_SNAPSHOT_CANVASES,
+  diffValidationIssues,
   loadFullSnapshotForValidation,
   validateArchitectureSnapshot,
   type ArchNodeRecord,
@@ -18,6 +20,7 @@ import {
   type GameDocRecord,
   type LoadedWorkspaceSnapshot,
   type NotebookPageRecord,
+  type ValidationIssue,
   type WorkItemRecord,
 } from './mcpValidatorAndContext.ts';
 
@@ -27,7 +30,7 @@ const RefOrId = z.string().min(1).max(140);
 const OptionalRefOrId = z.string().max(140).optional();
 
 export const ChangesetOpSchema = z.discriminatedUnion('op', [
-  z.object({
+  z.strictObject({
     op: z.literal('create_architecture_node'),
     tempKey: z.string().min(1).max(60).optional(),
     parentId: OptionalRefOrId,
@@ -43,11 +46,11 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
     status: z.enum(['draft', 'designed', 'in-progress', 'implemented']).optional(),
     sortOrder: z.number().optional(),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('update_architecture_node'),
     id: RefOrId,
     expectedRev: z.number().int().min(1).optional(),
-    patch: z.object({
+    patch: z.strictObject({
       parentId: OptionalRefOrId,
       kind: z.enum(['layer', 'module', 'package', 'folder', 'file', 'class', 'interface', 'enum']).optional(),
       name: z.string().min(1).max(120).optional(),
@@ -62,21 +65,21 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
       sortOrder: z.number().optional(),
     }),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('create_canvas'),
     tempKey: z.string().min(1).max(60).optional(),
     name: z.string().min(1).max(100),
     folder: z.string().min(1).max(60).optional(),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('update_canvas_meta'),
     canvasId: RefOrId,
-    patch: z.object({
+    patch: z.strictObject({
       name: z.string().min(1).max(100).optional(),
       folder: z.string().min(1).max(60).optional(),
     }),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('create_canvas_element'),
     tempKey: z.string().min(1).max(60).optional(),
     canvasId: RefOrId,
@@ -105,7 +108,7 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
     height: z.number().min(20).max(4000).optional(),
     layerHint: z.number().int().min(0).max(6).optional(),
     style: z
-      .object({
+      .strictObject({
         fill: z.string().max(40).optional(),
         stroke: z.string().max(40).optional(),
         shapeVariant: z.string().max(40).optional(),
@@ -113,12 +116,12 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
       })
       .optional(),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('update_canvas_element'),
     canvasId: RefOrId,
     elementId: RefOrId,
     expectedRev: z.number().int().min(1).optional(),
-    patch: z.object({
+    patch: z.strictObject({
       title: z.string().max(160).optional(),
       body: z.string().max(4000).optional(),
       archEntityId: OptionalRefOrId,
@@ -130,7 +133,7 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
       width: z.number().min(20).max(4000).optional(),
       height: z.number().min(20).max(4000).optional(),
       style: z
-        .object({
+        .strictObject({
           fill: z.string().max(40).optional(),
           stroke: z.string().max(40).optional(),
           shapeVariant: z.string().max(40).optional(),
@@ -139,7 +142,7 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
         .optional(),
     }),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('create_canvas_edge'),
     tempKey: z.string().min(1).max(60).optional(),
     canvasId: RefOrId,
@@ -162,12 +165,12 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
     sourceMultiplicity: z.string().max(20).optional(),
     targetMultiplicity: z.string().max(20).optional(),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('update_canvas_edge'),
     canvasId: RefOrId,
     edgeId: RefOrId,
     expectedRev: z.number().int().min(1).optional(),
-    patch: z.object({
+    patch: z.strictObject({
       relationType: z
         .enum([
           'association',
@@ -186,7 +189,7 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
       targetMultiplicity: z.string().max(20).optional(),
     }),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('create_game_design_doc'),
     tempKey: z.string().min(1).max(60).optional(),
     category: z.enum(['rules', 'flow', 'states', 'interactions', 'board', 'animation', 'ui']),
@@ -196,11 +199,11 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
     embeddedCanvasIds: z.array(RefOrId).max(10).optional(),
     linkedArchIds: z.array(RefOrId).max(30).optional(),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('update_game_design_doc'),
     id: RefOrId,
     expectedRev: z.number().int().min(1).optional(),
-    patch: z.object({
+    patch: z.strictObject({
       category: z.enum(['rules', 'flow', 'states', 'interactions', 'board', 'animation', 'ui']).optional(),
       title: z.string().min(1).max(140).optional(),
       decisionStatus: z.enum(['unverified-draft', 'in-review', 'confirmed']).optional(),
@@ -209,7 +212,7 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
       linkedArchIds: z.array(RefOrId).max(30).optional(),
     }),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('create_work_item'),
     tempKey: z.string().min(1).max(60).optional(),
     title: z.string().min(1).max(140),
@@ -220,11 +223,11 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
     linkedArchIds: z.array(RefOrId).max(20).optional(),
     linkedCanvasIds: z.array(RefOrId).max(10).optional(),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('update_work_item'),
     id: RefOrId,
     expectedRev: z.number().int().min(1).optional(),
-    patch: z.object({
+    patch: z.strictObject({
       title: z.string().min(1).max(140).optional(),
       description: z.string().max(4000).optional(),
       ownerUid: z.string().max(128).optional(),
@@ -234,7 +237,7 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
       linkedCanvasIds: z.array(RefOrId).max(10).optional(),
     }),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('create_notebook_page'),
     tempKey: z.string().min(1).max(60).optional(),
     folder: z.string().min(1).max(60).optional(),
@@ -244,11 +247,11 @@ export const ChangesetOpSchema = z.discriminatedUnion('op', [
     embeddedCanvasIds: z.array(RefOrId).max(10).optional(),
     linkedArchIds: z.array(RefOrId).max(30).optional(),
   }),
-  z.object({
+  z.strictObject({
     op: z.literal('update_notebook_page'),
     id: RefOrId,
     expectedRev: z.number().int().min(1).optional(),
-    patch: z.object({
+    patch: z.strictObject({
       folder: z.string().min(1).max(60).optional(),
       title: z.string().min(1).max(140).optional(),
       kind: z.enum(['note', 'algorithm', 'calculation', 'adr']).optional(),
@@ -389,6 +392,8 @@ export interface ChangesetPreviewPayload {
   visualCanvases: VisualCanvasDiffPreview[];
   architectureDiff: ArchitectureTreeDiffItem[];
   postApplyValidation: ArchitectureValidationReport;
+  /** Subset of postApplyValidation that this changeset itself causes. */
+  introducedIssues: ValidationIssue[];
 }
 
 // --- Deterministic Reference Resolution & Simulation ---
@@ -1524,6 +1529,139 @@ export function compileChangesetPlan(
   };
 }
 
+// --- Pre-Staging Validation ---
+
+function referencedCanvasIds(ops: ChangesetOp[]): string[] {
+  return ops.flatMap((op) => ('canvasId' in op ? [op.canvasId] : []));
+}
+
+/**
+ * Finds references that do not resolve, or batches whose outcome would be ambiguous.
+ * Messages name the operation index so the calling AI can correct itself in one step.
+ */
+export function findChangesetProblems(
+  ops: ChangesetOp[],
+  snap: LoadedWorkspaceSnapshot
+): string[] {
+  const existingCanvases = new Set(referencedCanvasIds(ops).filter((id) => !id.startsWith('$ref:')));
+  if (existingCanvases.size > MAX_SNAPSHOT_CANVASES) {
+    return [
+      `changeset touches ${existingCanvases.size} existing canvases; the limit is ${MAX_SNAPSHOT_CANVASES}, so split it into smaller proposals`,
+    ];
+  }
+  const problems: string[] = [];
+  type RefKind = 'architecture' | 'canvas' | 'element' | 'edge' | 'game-doc' | 'work-item' | 'notebook';
+  const createKinds: Partial<Record<ChangesetOp['op'], RefKind>> = {
+    create_architecture_node: 'architecture',
+    create_canvas: 'canvas',
+    create_canvas_element: 'element',
+    create_canvas_edge: 'edge',
+    create_game_design_doc: 'game-doc',
+    create_work_item: 'work-item',
+    create_notebook_page: 'notebook',
+  };
+
+  const created = new Map<string, { kind: RefKind; canvasId?: string }>();
+  ops.forEach((op, idx) => {
+    const kind = createKinds[op.op];
+    if (!kind || !('tempKey' in op) || !op.tempKey) return;
+    if (created.has(op.tempKey)) problems.push(`op[${idx}]: duplicate tempKey "${op.tempKey}"`);
+    created.set(op.tempKey, { kind, canvasId: 'canvasId' in op ? op.canvasId : undefined });
+  });
+
+  const activeIds = (list: Array<{ id: string; archived: boolean }>) =>
+    new Set(list.filter((x) => !x.archived).map((x) => x.id));
+  const live: Record<Exclude<RefKind, 'element' | 'edge'>, Set<string>> = {
+    architecture: activeIds(snap.archNodes),
+    canvas: activeIds(snap.canvases),
+    'game-doc': activeIds(snap.gameDocs),
+    'work-item': activeIds(snap.workItems),
+    notebook: activeIds(snap.notebookPages),
+  };
+  const updated = new Map<string, number>();
+  const memberUids = new Set([...snap.workspace.memberUids, ...snap.members.map((m) => m.uid)]);
+
+  ops.forEach((op, idx) => {
+    const at = `op[${idx}] ${op.op}`;
+    const check = (field: string, ref: string | undefined, kind: RefKind, canvasId?: string) => {
+      if (!ref) return;
+      if (ref.startsWith('$ref:')) {
+        const target = created.get(ref.slice(5));
+        if (!target) problems.push(`${at}.${field}: no operation defines tempKey for "${ref}"`);
+        else if (target.kind !== kind) {
+          problems.push(`${at}.${field}: "${ref}" is a ${target.kind}, expected ${kind}`);
+        } else if (canvasId !== undefined && target.canvasId !== canvasId) {
+          problems.push(`${at}.${field}: "${ref}" is on a different canvas`);
+        }
+        return;
+      }
+      if (kind === 'element' || kind === 'edge') {
+        const content = snap.canvasContents.get(canvasId || '');
+        const list: Array<{ id: string }> = (kind === 'element' ? content?.elements : content?.edges) || [];
+        if (!list.some((x) => x.id === ref)) {
+          problems.push(`${at}.${field}: ${kind} "${ref}" not found on canvas "${canvasId}"`);
+        }
+      } else if (!live[kind].has(ref)) {
+        problems.push(`${at}.${field}: ${kind} "${ref}" not found or archived`);
+      }
+    };
+    const checkAll = (field: string, refs: string[] | undefined, kind: RefKind) =>
+      (refs || []).forEach((ref) => check(field, ref, kind));
+
+    const canvasId = 'canvasId' in op ? op.canvasId : undefined;
+    check('canvasId', canvasId, 'canvas');
+
+    const fields: Record<string, unknown> = 'patch' in op ? op.patch : op;
+    const list = (key: string) => fields[key] as string[] | undefined;
+    check('parentId', fields.parentId as string | undefined, 'architecture');
+    check('archEntityId', fields.archEntityId as string | undefined, 'architecture');
+    checkAll('dependencyIds', list('dependencyIds'), 'architecture');
+    checkAll('linkedArchIds', list('linkedArchIds'), 'architecture');
+    checkAll('embeddedCanvasIds', list('embeddedCanvasIds'), 'canvas');
+    checkAll('linkedCanvasIds', list('linkedCanvasIds'), 'canvas');
+    checkAll('dependencyItemIds', list('dependencyItemIds'), 'work-item');
+    const owner = fields.ownerUid as string | undefined;
+    if (owner && !memberUids.has(owner)) {
+      problems.push(`${at}.ownerUid: "${owner}" is not a workspace member uid`);
+    }
+    if (op.op === 'create_canvas_edge') {
+      check('sourceId', op.sourceId, 'element', op.canvasId);
+      check('targetId', op.targetId, 'element', op.canvasId);
+    }
+
+    if ('patch' in op) {
+      if (Object.values(op.patch).every((v) => v === undefined)) problems.push(`${at}: patch is empty`);
+      const [field, target, kind]: [string, string, RefKind] =
+        op.op === 'update_canvas_element'
+          ? ['elementId', op.elementId, 'element']
+          : op.op === 'update_canvas_edge'
+            ? ['edgeId', op.edgeId, 'edge']
+            : op.op === 'update_canvas_meta'
+              ? ['canvasId', op.canvasId, 'canvas']
+              : [
+                  'id',
+                  op.id,
+                  op.op === 'update_architecture_node'
+                    ? 'architecture'
+                    : op.op === 'update_game_design_doc'
+                      ? 'game-doc'
+                      : op.op === 'update_work_item'
+                        ? 'work-item'
+                        : 'notebook',
+                ];
+      if (target.startsWith('$ref:')) {
+        problems.push(`${at}.${field}: cannot update something created in the same changeset; put the values in its create operation`);
+      } else if (op.op !== 'update_canvas_meta') {
+        check(field, target, kind, kind === 'element' || kind === 'edge' ? canvasId : undefined);
+      }
+      const key = `${kind}:${canvasId || ''}:${target}`;
+      if (updated.has(key)) problems.push(`${at}: "${target}" is already updated by op[${updated.get(key)}]; merge the patches`);
+      else updated.set(key, idx);
+    }
+  });
+  return problems;
+}
+
 // --- Firestore-Backed Proposal Lifecycle ---
 
 export async function createStagedProposal(
@@ -1533,8 +1671,31 @@ export async function createStagedProposal(
 ): Promise<{ proposalId: string; changesetHash: string; preview: ChangesetPreviewPayload }> {
   const parsed = ProposeChangesetInputSchema.parse(rawInput);
   const proposalId = makeServerId('prop');
-  const liveSnap = await loadFullSnapshotForValidation(fs, 25);
+  const liveSnap = await loadFullSnapshotForValidation(fs, referencedCanvasIds(parsed.operations));
+  const problems = findChangesetProblems(parsed.operations, liveSnap);
+  if (problems.length > 0) {
+    throw new Error(
+      `INVALID_CHANGESET: nothing was staged. Fix and resend: ${problems.slice(0, 20).join(' | ')}${
+        problems.length > 20 ? ` | and ${problems.length - 20} more` : ''
+      }`
+    );
+  }
   const compiled = compileChangesetPlan(proposalId, ownerUid, parsed.operations, liveSnap);
+  if (compiled.staleConflicts.length > 0) {
+    throw new Error(
+      `STALE_REVISION: nothing was staged. Re-read these and resend: ${compiled.staleConflicts
+        .map((c) => `${c.label} (expected rev ${c.expectedRev}, live rev ${c.liveRev ?? 'missing'})`)
+        .join('; ')}`
+    );
+  }
+  // firestore.rules caps both JSON blobs at 200k; the audit log is only written at apply time,
+  // so check it now rather than failing after the owner has already approved.
+  if (
+    JSON.stringify(parsed.operations).length > 190_000 ||
+    JSON.stringify(compiled.auditEntries).length > 190_000
+  ) {
+    throw new Error('CHANGESET_TOO_LARGE: nothing was staged. Split it into smaller proposals.');
+  }
 
   const changesetHash = computeChangesetHash({
     proposalId,
@@ -1573,6 +1734,7 @@ export async function createStagedProposal(
     visualCanvases: compiled.visualCanvases,
     architectureDiff: compiled.architectureDiff,
     postApplyValidation,
+    introducedIssues: diffValidationIssues(validateArchitectureSnapshot(liveSnap), postApplyValidation),
   };
 
   return { proposalId, changesetHash, preview };
@@ -1590,7 +1752,7 @@ export async function buildProposalPreview(
 
   const ops = JSON.parse(proposal.operationsJson) as ChangesetOp[];
   const expectedRevs = JSON.parse(proposal.expectedRevisionsJson || '{}') as Record<string, number>;
-  const liveSnap = await loadFullSnapshotForValidation(fs, 25);
+  const liveSnap = await loadFullSnapshotForValidation(fs, referencedCanvasIds(ops));
   const compiled = compileChangesetPlan(proposal.id, ownerUid, ops, liveSnap, expectedRevs);
   const postApplyValidation = validateArchitectureSnapshot(compiled.simulatedSnapshot);
 
@@ -1614,6 +1776,7 @@ export async function buildProposalPreview(
     visualCanvases: compiled.visualCanvases,
     architectureDiff: compiled.architectureDiff,
     postApplyValidation,
+    introducedIssues: diffValidationIssues(validateArchitectureSnapshot(liveSnap), postApplyValidation),
   };
 }
 
@@ -1730,7 +1893,7 @@ export async function applyApprovedProposal(
     throw new Error('CHANGESET_TAMPERED: Stored changeset hash no longer matches approved hash.');
   }
 
-  const liveSnap = await loadFullSnapshotForValidation(fs, 25);
+  const liveSnap = await loadFullSnapshotForValidation(fs, referencedCanvasIds(ops));
   const compiled = compileChangesetPlan(proposal.id, ownerUid, ops, liveSnap, expectedRevs);
 
   if (compiled.staleConflicts.length > 0) {
