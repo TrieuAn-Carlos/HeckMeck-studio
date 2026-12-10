@@ -573,6 +573,14 @@ async function runTests() {
     proposalsBefore,
     'An invalid changeset must not be stored'
   );
+  const clearing = await callTool('propose_changes', {
+    title: 'Clear methods',
+    operations: [{ op: 'update_architecture_node', id: 'arch_cls_grill', patch: { methods: [] } }],
+  });
+  const clearingPreview = JSON.parse(
+    (await callTool('preview_changes', { proposalId: JSON.parse(clearing.text).proposalId })).text
+  );
+  assert.deepEqual(clearingPreview.diffs.items[0].after, { methods: [] }, 'Preview must show cleared fields');
   pass('MCP context budget, paged document reads, strict input, and reference checks before staging passed');
 
   // --- TEST 3c: OAuth client impersonation and authorization code replay ---

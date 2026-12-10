@@ -621,18 +621,17 @@ export function createHeckmeckMcpServer(ctx: AuthenticatedMcpContext): McpServer
           ? {}
           : { introducedIssues: limitedIssues(result.introducedIssues, 15) }),
         diffs: paginateList(
-          result.diffs.map((d) =>
-            omitEmpty({
-              index: d.index,
-              op: d.op,
-              entityId: d.entityId,
-              canvasId: d.canvasId,
-              label: d.label,
-              stale: d.stale || undefined,
-              before: clipStrings(d.before),
-              after: clipStrings(d.after),
-            })
-          ),
+          result.diffs.map((d) => ({
+            index: d.index,
+            op: d.op,
+            entityId: d.entityId,
+            canvasId: d.canvasId,
+            label: d.label,
+            stale: d.stale || undefined,
+            // Keep empty values here: clearing a field is a change the reader must see.
+            before: d.before ? clipStrings(d.before) : undefined,
+            after: clipStrings(d.after),
+          })),
           limit,
           cursor
         ),
