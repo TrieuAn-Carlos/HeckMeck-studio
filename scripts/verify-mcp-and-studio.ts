@@ -29,6 +29,7 @@ import {
 import {
   applyApprovedProposal,
   approveProposalByHuman,
+  buildProposalPreview,
   createStagedProposal,
   executeSafeRollback,
   inspectAuditRollback,
@@ -761,6 +762,15 @@ async function runTests() {
   );
 
   await approveProposalByHuman(fsClient, ownerUid, batchProp.proposalId, batchProp.changesetHash);
+  const staleProbe = `workspaces/${WORKSPACE_ID}/architectureNodes/arch_cls_grill`;
+  const staleProbeRaw = harness.getRaw(staleProbe)!;
+  harness.seed(staleProbe, { ...staleProbeRaw, rev: 99 });
+  assert.equal(
+    (await buildProposalPreview(fsClient, ownerUid, batchProp.proposalId))?.staleConflicts.length,
+    1,
+    'Real conflicts must still be reported before applying'
+  );
+  harness.seed(staleProbe, staleProbeRaw);
 
   const grillRaw = harness.getRaw(`workspaces/${WORKSPACE_ID}/architectureNodes/arch_cls_grill`)!;
   harness.seed(`workspaces/${WORKSPACE_ID}/architectureNodes/arch_cls_grill`, {
@@ -796,6 +806,12 @@ async function runTests() {
   await approveProposalByHuman(fsClient, ownerUid, prop2.proposalId, prop2.changesetHash);
   const applied = await applyApprovedProposal(fsClient, ownerUid, prop2.proposalId, 'mcp');
   assert.equal(applied.appliedCount, 2);
+
+  const appliedPreview = await buildProposalPreview(fsClient, ownerUid, prop2.proposalId);
+  assert(appliedPreview && appliedPreview.status === 'applied' && !appliedPreview.canApply);
+  assert.deepEqual(appliedPreview.staleConflicts, [], 'Applied proposals must not report their own edits as conflicts');
+  assert(!appliedPreview.postApplyValidation.confirmedErrors.some((e) => e.code === 'DUPLICATE_DEFINITION'));
+  assert.deepEqual(appliedPreview.diffs[1].before, { dependencyIds: [] }, 'Before must be the value prior to applying');
 
   const auditDoc = await harness.getDoc<Record<string, unknown>>(
     `workspaces/${WORKSPACE_ID}/mcpAuditLogs/${applied.auditId}`

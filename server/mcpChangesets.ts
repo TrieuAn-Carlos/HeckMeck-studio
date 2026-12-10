@@ -1754,6 +1754,37 @@ export async function buildProposalPreview(
   const expectedRevs = JSON.parse(proposal.expectedRevisionsJson || '{}') as Record<string, number>;
   const liveSnap = await loadFullSnapshotForValidation(fs, referencedCanvasIds(ops));
   const compiled = compileChangesetPlan(proposal.id, ownerUid, ops, liveSnap, expectedRevs);
+
+  // An applied changeset is already part of live data. Simulating it again would report its own
+  // revision bumps as conflicts and its own creations as duplicates, so describe what happened instead.
+  if (proposal.status === 'applied') {
+    const audit = proposal.appliedAuditId
+      ? await fs.getDoc<StoredAuditDoc>(`workspaces/${WORKSPACE_ID}/mcpAuditLogs/${proposal.appliedAuditId}`)
+      : null;
+    // Audit entries are written one per operation, in operation order. Old logs may be pruned.
+    const entries = audit ? (JSON.parse(audit.entriesJson) as AuditEntityEntry[]) : [];
+    return {
+      proposalId: proposal.id,
+      title: proposal.title,
+      summary: proposal.summary,
+      status: proposal.status,
+      changesetHash: proposal.changesetHash,
+      approvedHash: proposal.approvedHash || null,
+      canApply: false,
+      staleConflicts: [],
+      diffs: compiled.diffs.map((d, i) => ({
+        ...d,
+        label: entries[i]?.label ?? d.label,
+        stale: false,
+        before: entries[i]?.before ?? null,
+      })),
+      visualCanvases: [],
+      architectureDiff: [],
+      postApplyValidation: validateArchitectureSnapshot(liveSnap),
+      introducedIssues: [],
+    };
+  }
+
   const postApplyValidation = validateArchitectureSnapshot(compiled.simulatedSnapshot);
 
   const hashMatches =

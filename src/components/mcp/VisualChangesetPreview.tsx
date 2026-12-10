@@ -298,6 +298,13 @@ export const VisualChangesetPreview: React.FC<{ preview: ChangesetPreviewData }>
 
   return (
     <div className="space-y-5">
+      {preview.status === 'applied' && (
+        <div className="flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>Applied. These changes were written to the workspace. To undo them, use History &amp; Rollback.</span>
+        </div>
+      )}
+
       {/* Stale Conflict Alert */}
       {preview.staleConflicts.length > 0 && (
         <div className="rounded-md border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300 space-y-1">
@@ -442,7 +449,9 @@ export const VisualChangesetPreview: React.FC<{ preview: ChangesetPreviewData }>
       {/* Post-Apply Validation Summary */}
       <div className="rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-[#FAFBF9] dark:bg-[#101318] p-3 space-y-2 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-semibold">Simulated Post-Apply Validation</span>
+          <span className="font-semibold">
+            {preview.status === 'applied' ? 'Current Workspace Validation' : 'Simulated Post-Apply Validation'}
+          </span>
           <div className="flex items-center gap-3 font-mono text-[11px]">
             <span
               className={
