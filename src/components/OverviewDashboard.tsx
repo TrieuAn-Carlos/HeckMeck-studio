@@ -1,3 +1,4 @@
+import { ProcessStory } from './ProcessStory';
 import { ProjectDeadline } from './ProjectDeadline';
 import { TeamQueue } from './TeamQueue';
 import type { TutorialSandboxState } from '../lib/tutorialSandboxStore';
@@ -11,6 +12,7 @@ import {
   GraduationCap,
   PenTool,
   Plus,
+  Presentation,
   RotateCw,
   Search,
   Terminal,
@@ -134,6 +136,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const [workError, setWorkError] = useState(false);
 
   // Inline quick-create states (zero modal clutter)
+  const [presenting, setPresenting] = useState(false);
   const [creatingCanvas, setCreatingCanvas] = useState(false);
   const [newCanvasName, setNewCanvasName] = useState('');
   const [creatingTask, setCreatingTask] = useState(false);
@@ -343,6 +346,14 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     return { roomLabel: ROOM_LABELS[resumeState.room], docLabel: null };
   }, [resumeState, canvases, archNodes]);
 
+  if (presenting) return (
+    <div className="h-full overflow-y-auto bg-[#F6F6F4] text-[#14171C] dark:bg-[#0D0F12] dark:text-[#ECEFF4]">
+      <ProcessStory practice={practice} members={members} diagrams={canvases} nodes={archNodes} title={workspace.title}
+        close={() => setPresenting(false)} openNote={onOpenNote} openSpec={onOpenSpec}
+        openCanvas={onOpenCanvas} openNode={onOpenArchEntity} openTask={onOpenWorkItem} openDesign={() => onOpenRoom('game-design')} />
+    </div>
+  );
+
   return (
     <div className="h-full w-full overflow-y-auto bg-[#F6F6F4] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4]">
       <div className="mx-auto max-w-6xl px-4 py-6 md:px-10 md:py-8 space-y-5">
@@ -358,6 +369,9 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setPresenting(true)} className="studio-btn-primary px-3 py-2 text-xs">
+              <Presentation className="size-4" />Process story
+            </button>
             {onOpenCommandPalette && (
               <button
                 type="button"
@@ -384,9 +398,9 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
               <button
                 type="button"
                 onClick={onResumeLast}
-                className="studio-btn-primary group px-3.5 py-2 text-xs"
+                className="studio-btn-secondary group max-w-52 px-3.5 py-2 text-xs"
               >
-                <span>
+                <span className="truncate">
                   Resume {resumeSummary.docLabel || resumeSummary.roomLabel}
                 </span>
                 <ArrowRight className="w-3.5 h-3.5 studio-chevron-nudge" />
