@@ -3,7 +3,7 @@
 Read on demand when modifying workspace rooms, Firestore collections, caching, or Practice Mode.
 
 ## Workspace Rooms (`StudioRoom` in `src/types/studio.ts`)
-- `overview` — `OverviewDashboard.tsx`: workspace counts, quick navigation, recent work items.
+- `overview` — `OverviewDashboard.tsx`: team priorities, quick navigation, progress, shared deadline and [presentation export](redesign-summary.md).
 - `canvas` — `CanvasWorkspace.tsx`: StarUML-style UML/sequence/state/activity diagrams with live `archEntityId` syncing.
 - `architecture` — `ArchitectureRoom.tsx`: hierarchical Java tree (`layer` → `module`/`package`/`folder` → `file`/`class`/`interface`/`enum`), Layer Map, cycle-safe reparenting, rich Markdown `designNotes`.
 - `game-design` — `GameDesignRoom.tsx`: specs grouped by `GAME_DESIGN_CATEGORIES`, decision status (`unverified-draft` / `in-review` / `confirmed`), drag-and-drop category moves, embedded canvases & visual references.
@@ -24,7 +24,7 @@ Read on demand when modifying workspace rooms, Firestore collections, caching, o
 - Note fields (`content`, `designNotes`) commit via `1200ms` debounced autosave, `onBlur`, `Cmd/Ctrl+S`, or outgoing document flush—never per keystroke.
 
 ## Practice Mode Sandbox (`practiceMode`)
-- Driven by `src/lib/tutorialSandboxStore.ts`, `src/components/tutorial/tutorialSteps.ts`, `src/components/tutorial/useTutorialTarget.ts`, `src/components/tutorial/TutorialTransitionCard.tsx`, and `src/components/tutorial/GameTutorialOverlay.tsx`.
+- Driven by `src/lib/tutorialSandboxStore.ts`, `src/lib/practiceProject.ts`, `src/components/tutorial/tutorialSteps.ts`, `src/components/tutorial/useTutorialTarget.ts`, `src/components/tutorial/TutorialTransitionCard.tsx`, and `src/components/tutorial/GameTutorialOverlay.tsx`.
 - When `practiceMode === true`:
   - Rooms subscribe to `subscribeTutorialSandbox` instead of Firestore `onSnapshot`.
   - `workspaceService.ts` routes mutations to in-memory sandbox state—zero Firestore reads or writes.

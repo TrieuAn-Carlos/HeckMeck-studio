@@ -3,7 +3,7 @@
 Private 3-member collaborative software design workspace for a university Java adaptation of *Heckmeck am Bratwurmeck*.
 
 ## Workspace Rooms
-- **Overview** — Workspace snapshot, quick jump cards, and active tasks.
+- **Overview** — Next tasks, dependencies, shared deadline and [process story export](docs/redesign-summary.md). Try **Explore sample** in Practice.
 - **Design Canvas** — StarUML-style UML, sequence, state, and activity diagrams with smart edge routing and live Java class linking.
 - **Java Architecture** — Hierarchical package/class tree with drag-and-drop & Move menu, Layer Map, and Markdown Design Notes.
 - **Game Design Room** — Categorized specifications, decision statuses, embedded live canvases, and visual references.
@@ -15,7 +15,7 @@ Private 3-member collaborative software design workspace for a university Java a
 npm run dev                                  # Start Express + Vite dev server (port 3000)
 npm run lint                                 # TypeScript typecheck (tsc --noEmit)
 npm run build                                # Production frontend build (vite build)
-npx tsx scripts/verify-mcp-and-studio.ts     # Run all 9 MCP, security & sandbox checks
+npm run verify                               # Security, tutorial, draft sync and team workflow checks
 ```
 
 ## AI & Developer Documentation (Progressive Disclosure)
