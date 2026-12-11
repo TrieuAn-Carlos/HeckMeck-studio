@@ -30,3 +30,15 @@ export function ownerName(uid: string, members: WorkspaceMember[]) {
 export function taskStatus(task: WorkItem) {
   return task.status === 'in-progress' ? 'In progress' : task.status[0].toUpperCase() + task.status.slice(1);
 }
+
+export function deadlineInfo(content: string, now = new Date()) {
+  const iso = content.split('\n', 1)[0].trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const target = new Date(iso + 'T00:00:00Z');
+  if (!Number.isFinite(target.getTime()) || target.toISOString().slice(0, 10) !== iso) return null;
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = (target.getTime() - today) / 86400000;
+  const date = target.toLocaleDateString('en-GB', { dateStyle: 'medium', timeZone: 'UTC' });
+  const count = Math.abs(days) === 1 ? '1 day' : Math.abs(days) + ' days';
+  return { date, days, label: days === 0 ? 'Due today' : count + (days < 0 ? ' overdue' : ' left') };
+}

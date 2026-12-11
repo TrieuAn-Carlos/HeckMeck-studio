@@ -1169,6 +1169,8 @@ function StudioApp() {
               archNodes={effectiveArchNodes}
               resumeState={practiceMode ? null : savedResume}
               onExplore={() => handleStartPractice(true)}
+              onOpenNote={handleOpenNotebookPage}
+              onOpenSpec={handleOpenGameDoc}
               tutorialDone={tutorialDone}
               isMcpOwner={!practiceMode && isMcpOwner}
               onResumeLast={handleResumeLast}

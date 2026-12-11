@@ -1,3 +1,4 @@
+import { ProjectDeadline } from './ProjectDeadline';
 import { TeamQueue } from './TeamQueue';
 import type { TutorialSandboxState } from '../lib/tutorialSandboxStore';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -42,6 +43,8 @@ interface OverviewDashboardProps {
   uid: string;
   practice: TutorialSandboxState | null;
   onExplore: () => void;
+  onOpenNote: (id: string) => void;
+  onOpenSpec: (id: string) => void;
   workspace: Workspace;
   members: WorkspaceMember[];
   canvases: CanvasMeta[];
@@ -106,7 +109,7 @@ function formatShortTime(ts: unknown): string {
 }
 
 export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
-  uid, practice, onExplore,
+  uid, practice, onExplore, onOpenNote, onOpenSpec,
   workspace,
   members,
   canvases,
@@ -391,6 +394,11 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             )}
           </div>
         </header>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <ProjectDeadline uid={uid} practicePages={practice?.notebookPages} open={onOpenNote} />
+          <span className="text-xs tabular-nums text-slate-600 dark:text-slate-400">{loadingWork ? 'Loading…' : `${workStats.done} of ${workStats.total} tasks complete`}</span>
+        </div>
 
         <TeamQueue uid={uid} members={members} items={activeWorkItems} canvases={canvases} nodes={archNodes}
           loading={loadingWork} error={workError} refresh={practice ? undefined : loadWorkItems}
