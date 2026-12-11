@@ -813,9 +813,15 @@ export function compileChangesetPlan(
         beforeFields[k] = existing ? (existing as unknown as Record<string, unknown>)[k] : null;
         if (simTarget) (simTarget as unknown as Record<string, unknown>)[k] = v;
       }
-      if (!existing) {
-        staleConflicts.push({ docPath, expectedRev: 1, liveRev: null, label: `Canvas ${canvasId}` });
-      }
+      // Canvas metadata has no `rev`; its Firestore updateTime is the version token, recorded at
+      // proposal time (part of the approved hash) and compared again at apply time.
+      const liveToken = existing ? updateTimeToken(existing._updateTime) ?? 1 : null;
+      const { stale: canvasStale } = checkRevision(
+        docPath,
+        liveToken,
+        undefined,
+        `Canvas "${existing?.name || canvasId}"`
+      );
       modifiedIds.add(canvasId);
       writes.push({
         type: 'update',
@@ -834,7 +840,7 @@ export function compileChangesetPlan(
         canvasId,
         expectedRev: 1,
         liveRev: existing ? 1 : null,
-        stale: !existing,
+        stale: canvasStale,
         before: beforeFields,
         after: resolvedPatch,
       });
@@ -1890,6 +1896,21 @@ export async function rejectProposalByHuman(
  * Applies an explicitly human-approved changeset atomically with live revision checks,
  * tamper-proof hash re-verification, and bounded audit logging.
  */
+/**
+ * Firestore `updateTime` (RFC 3339 with 0-9 fractional digits) as exact integer microseconds.
+ * Firestore stores microsecond precision and current epoch microseconds are < 2^53, so the value is
+ * exact. Used as the version token for documents without a `rev` field (canvas metadata).
+ */
+export function updateTimeToken(t: string | undefined): number | null {
+  if (!t) return null;
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(t);
+  if (!m) return null;
+  const minuteMs = Date.parse(`${m[1]}:00${m[4]}`);
+  if (Number.isNaN(minuteMs)) return null;
+  const micros = Number((m[3] || '').padEnd(6, '0').slice(0, 6) || '0');
+  return minuteMs * 1000 + Number(m[2]) * 1_000_000 + micros;
+}
+
 export async function applyApprovedProposal(
   fs: FirestoreRestClient,
   ownerUid: string,

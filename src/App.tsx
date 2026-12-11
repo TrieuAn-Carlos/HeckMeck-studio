@@ -20,6 +20,7 @@ import {
   Sun,
   Terminal,
   WifiOff,
+  RefreshCw,
 } from 'lucide-react';
 import {
   auth,
@@ -78,6 +79,7 @@ import { CanvasWorkspace } from './components/canvas/CanvasWorkspace';
 import { OverviewDashboard } from './components/OverviewDashboard';
 import { StudioFeedbackProvider, useStudioFeedback } from './components/ui/StudioFeedback';
 import { CommandPalette } from './components/ui/CommandPalette';
+import { useNewVersionAvailable } from './lib/appVersion';
 import { StudioTooltip } from './components/ui/StudioTooltip';
 import { KeyboardShortcutsModal } from './components/ui/KeyboardShortcutsModal';
 import { StudioSegmentedControl } from './components/ui/StudioSegmentedControl';
@@ -176,6 +178,16 @@ function StudioApp() {
   const [unsyncedSignOutPrompt, setUnsyncedSignOutPrompt] = useState(false);
 
   const { toast, clearToasts, setToastOffsetBottom, flushDirtyDrafts } = useStudioFeedback();
+  // A newer deploy is live: this tab's bundle may write data the current rules reject.
+  const newVersionAvailable = useNewVersionAvailable();
+  const [reloadingForUpdate, setReloadingForUpdate] = useState(false);
+  const reloadForUpdate = useCallback(async () => {
+    setReloadingForUpdate(true);
+    // Try to save drafts first, but never let an offline save block the reload: unsaved drafts
+    // are also kept in this browser and restored (and merged) after the reload.
+    await Promise.race([flushDirtyDrafts(), new Promise((r) => window.setTimeout(r, 2500))]);
+    window.location.reload();
+  }, [flushDirtyDrafts]);
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandInitialQuery, setCommandInitialQuery] = useState('');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -1119,6 +1131,23 @@ function StudioApp() {
       {/* Primary Room Viewport */}
       <div className="relative flex-1 min-w-0 h-full overflow-hidden">
         {/* Quiet Offline Connectivity Notice */}
+        {newVersionAvailable && (
+          <div
+            role="status"
+            className={`studio-popover-in fixed ${offline && !practiceMode ? 'top-12' : 'top-3'} left-1/2 -translate-x-1/2 z-[60] inline-flex items-center gap-2.5 pl-3 pr-1.5 py-1.5 rounded-[8px] border border-blue-500/35 bg-white/95 dark:bg-[#121722]/95 text-[#14171C] dark:text-[#ECEFF4] backdrop-blur-md text-[11.5px] font-medium shadow-sm`}
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+            A new version of Heckmeck Studio is available
+            <button
+              type="button"
+              onClick={() => void reloadForUpdate()}
+              disabled={reloadingForUpdate}
+              className="studio-btn-primary px-2 py-0.5 text-[11px]"
+            >
+              {reloadingForUpdate ? 'Saving…' : 'Reload'}
+            </button>
+          </div>
+        )}
         {offline && !practiceMode && (
           <div className="studio-popover-in fixed top-3 left-1/2 -translate-x-1/2 z-[60] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-amber-500/35 bg-amber-50/95 dark:bg-[#231D12]/95 text-amber-800 dark:text-amber-300 backdrop-blur-md text-[11.5px] font-medium shadow-sm">
             <WifiOff className="w-3.5 h-3.5" />

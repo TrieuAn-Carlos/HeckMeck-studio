@@ -22,3 +22,4 @@
 10. **Invite Code Enumeration**: Any user running `list` on `/inviteCodes` or `/workspaces` -> rejected by `allow list: if false`.
 11. **Member Profile Hijacking**: Member A attempting to update `/members/{memberB}` -> rejected by `memberId == request.auth.uid`.
 12. **Immutable Field Mutation**: Member updating `ArchitectureNode.createdBy` or `createdAt` -> rejected by `affectedKeys().hasOnly(...)` and immutability checks.
+13. **Silent Revision Bypass**: Member updating an element, edge, architecture node, game design doc, work item or notebook page without raising `rev`, or raising it by more than 1 (which would hide the edit from an approved MCP proposal's stale check) -> rejected by `incoming().rev == existing().rev + 1`. The client always writes `rev: increment(1)`.

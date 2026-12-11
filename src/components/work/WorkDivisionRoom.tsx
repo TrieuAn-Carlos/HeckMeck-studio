@@ -18,6 +18,9 @@ import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { getCachedWorkItems, setCachedWorkItems } from '../../lib/studioCache';
 import { getTutorialSandboxState, subscribeTutorialSandbox } from '../../lib/tutorialSandboxStore';
 import { createWorkItem, updateWorkItem } from '../../lib/workspaceService';
+import { useDraftSync } from '../../lib/useDraftSync';
+import { DraftConflictNotice } from '../ui/DraftConflictNotice';
+
 import {
   WORKSPACE_ID,
   type ArchitectureNode,
@@ -31,6 +34,12 @@ import { getErrorMessage, useStudioFeedback } from '../ui/StudioFeedback';
 import { StudioSegmentedControl } from '../ui/StudioSegmentedControl';
 import { StudioSelect } from '../ui/StudioSelect';
 import { StudioTooltip } from '../ui/StudioTooltip';
+
+const WORK_DRAFT_FIELDS = {
+  title: { normalize: (v: string) => v.trim(), required: true },
+  description: {},
+};
+const WORK_DRAFT_LABELS = { title: 'Title', description: 'Description' };
 
 interface WorkDivisionRoomProps {
   uid: string;
@@ -164,21 +173,22 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
   const [newOwner, setNewOwner] = useState('');
 
   // Slide-over drawer drafts
-  const [titleDraft, setTitleDraft] = useState('');
-  const [descDraft, setDescDraft] = useState('');
-  const selectedRef = useRef<WorkItem | null>(selected);
-  const titleDraftRef = useRef(titleDraft);
-  const descDraftRef = useRef(descDraft);
-  selectedRef.current = selected;
-  titleDraftRef.current = titleDraft;
-  descDraftRef.current = descDraft;
-
-  useEffect(() => {
-    if (selected) {
-      setTitleDraft(selected.title);
-      setDescDraft(selected.description);
-    }
-  }, [selected?.id, selected?.rev]);
+  // Title & description: multiplayer-safe drafts (per-field merge, compare-and-set saves, local stash).
+  const draft = useDraftSync<WorkItem, 'title' | 'description'>({
+    scope: 'workItems',
+    uid,
+    practiceMode,
+    doc: selected,
+    allDocs: items,
+    fields: WORK_DRAFT_FIELDS,
+    fieldLabels: WORK_DRAFT_LABELS,
+    noun: 'task',
+    read: (w) => ({ title: w.title, description: w.description }),
+    label: (w) => w.title,
+    write: (id, patch, expectedRev) => updateWorkItem(uid, id, patch, { expectedRev }),
+  });
+  const titleDraft = draft.values.title;
+  const descDraft = draft.values.description;
 
   const clearOptimistic = useCallback((itemId: string) => {
     setOptimisticPatches((prev) => {
@@ -229,43 +239,12 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
     [uid, clearOptimistic, toast]
   );
 
-  // Flush any unsaved drawer title/description edits immediately
-  const flushDrawerDraft = useCallback(async () => {
-    const cur = selectedRef.current;
-    if (!cur) return;
-    const trimmedTitle = titleDraftRef.current.trim();
-    const patch: Partial<WorkItem> = {};
-    if (trimmedTitle && trimmedTitle !== cur.title) {
-      patch.title = trimmedTitle;
-    }
-    if (descDraftRef.current !== cur.description) {
-      patch.description = descDraftRef.current;
-    }
-    if (Object.keys(patch).length > 0) {
-      await commit(cur, patch, { optimistic: true });
-    }
-  }, [commit]);
+  const isDrawerDirty = draft.hasUnsavedWork;
 
-  const isDrawerDirty = Boolean(
-    selected &&
-      ((titleDraft.trim() && titleDraft.trim() !== selected.title) ||
-        descDraft !== selected.description)
-  );
-
-  useEffect(() => {
-    if (!isDrawerDirty) return;
-    return registerDirtyDraft('work-division-drawer', flushDrawerDraft);
-  }, [isDrawerDirty, registerDirtyDraft, flushDrawerDraft]);
-
-  const selectItem = useCallback(
-    (nextId: string | null) => {
-      if (nextId !== selectedId) {
-        void flushDrawerDraft();
-      }
-      setSelectedId(nextId);
-    },
-    [selectedId, flushDrawerDraft]
-  );
+  // The task being left keeps saving in the background (useDraftSync).
+  const selectItem = useCallback((nextId: string | null) => {
+    setSelectedId(nextId);
+  }, []);
 
   // Escape closes slide-over detail drawer or inline creation bars cleanly
   useEffect(() => {
@@ -1183,17 +1162,19 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+            <DraftConflictNotice
+              conflicts={draft.conflicts}
+              labels={WORK_DRAFT_LABELS}
+              mine={draft.values}
+              onResolve={draft.resolve}
+            />
             <div>
               <label className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1">Title</label>
               <input
                 type="text"
                 value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onBlur={() => {
-                  if (titleDraft.trim() && titleDraft.trim() !== selected.title) {
-                    void commit(selected, { title: titleDraft.trim() }, { optimistic: true });
-                  }
-                }}
+                onChange={(e) => draft.set('title', e.target.value)}
+                onBlur={() => void draft.flush()}
                 maxLength={140}
                 className="w-full px-2.5 py-1.5 text-sm font-medium rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
               />
@@ -1231,12 +1212,8 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
               <textarea
                 rows={4}
                 value={descDraft}
-                onChange={(e) => setDescDraft(e.target.value)}
-                onBlur={() => {
-                  if (descDraft !== selected.description) {
-                    void commit(selected, { description: descDraft }, { optimistic: true });
-                  }
-                }}
+                onChange={(e) => draft.set('description', e.target.value)}
+                onBlur={() => void draft.flush()}
                 maxLength={4000}
                 className="w-full px-2.5 py-2 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
               />

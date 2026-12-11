@@ -26,7 +26,8 @@ Stack: React 19, TypeScript, Vite 8, Tailwind CSS v4, Express (`server.ts`), Fir
 4. **Owner-Only MCP**: `/api/mcp` and MCP UI panels are locked strictly to `trieuan0505@gmail.com` (`workspace.ownerUid`). Never expose secrets or auto-apply changesets without explicit approval.
 5. **Preserve Tour Hooks**: Keep existing `data-tour="..."` attributes (`arch-name-input`, `arch-methods-input`, `notebook-add-btn`, `notebook-create-form`, etc.) intact.
 6. **Styling Guardrails**: Tailwind v4 with `@custom-variant dark (&:where(.dark, .dark *));` in `src/index.css`. Pair all Light/Dark classes. Use clean unboxed metadata (`·` / `/`, no pill clusters) and hairline borders (no thick `border-l-4` callout stripes).
-7. **Always Verify**: Run `npm run lint` and `npm run build` after edits. Run `npx tsx scripts/verify-mcp-and-studio.ts` after touching `server/` or `tutorialSandboxStore.ts`.
+7. **Always Verify**: Run `npm run lint` and `npm run build` after edits. Run `npm run verify` (MCP/security/tutorial checks + multiplayer draft-sync checks) after touching `server/`, `tutorialSandboxStore.ts`, `draftSync.ts` or any room's save path.
+8. **Multiplayer Saves**: Text fields of notebook pages, game design docs, work items and architecture entities go through `useDraftSync` (`src/lib/draftSync.ts`): per-field merge, one compare-and-set save in flight per doc, local stash. Never reset drafts from a snapshot with `useEffect([doc.rev])`. Firestore rules require every update to raise `rev` by exactly 1; the service writes it (`increment(1)` or CAS `expectedRev + 1`), callers' `rev` values are ignored.
 
 ## Progressive Disclosure (Load ONLY When Touching That Domain)
 | Task Domain | Read This File On Demand |

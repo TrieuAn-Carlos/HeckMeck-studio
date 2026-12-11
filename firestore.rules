@@ -572,6 +572,7 @@ service cloud.firestore {
             incoming().createdAt == existing().createdAt &&
             incoming().updatedBy == request.auth.uid &&
             incoming().updatedAt == request.time &&
+            incoming().rev == existing().rev + 1 &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'kind', 'x', 'y', 'width', 'height', 'zIndex', 'groupId', 'archEntityId',
               'title', 'body', 'umlFields', 'umlMethods', 'pathData', 'imageUrl', 'style',
@@ -605,6 +606,7 @@ service cloud.firestore {
             incoming().createdAt == existing().createdAt &&
             incoming().updatedBy == request.auth.uid &&
             incoming().updatedAt == request.time &&
+            incoming().rev == existing().rev + 1 &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'sourceId', 'targetId', 'sourceAnchor', 'targetAnchor', 'relationType',
               'routing', 'label', 'sourceMultiplicity', 'targetMultiplicity',
@@ -636,6 +638,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedBy == request.auth.uid &&
           incoming().updatedAt == request.time &&
+          incoming().rev == existing().rev + 1 &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'parentId', 'kind', 'name', 'purpose', 'responsibilities', 'fields',
             'methods', 'dependencyIds', 'designNotes', 'ownerUid', 'status',
@@ -666,6 +669,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedBy == request.auth.uid &&
           incoming().updatedAt == request.time &&
+          incoming().rev == existing().rev + 1 &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'category', 'title', 'decisionStatus', 'content', 'referenceImages',
             'embeddedCanvasIds', 'linkedArchIds', 'archived',
@@ -696,6 +700,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedBy == request.auth.uid &&
           incoming().updatedAt == request.time &&
+          incoming().rev == existing().rev + 1 &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'description', 'ownerUid', 'status', 'dependencyItemIds',
             'linkedArchIds', 'linkedCanvasIds', 'archived',
@@ -726,6 +731,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedBy == request.auth.uid &&
           incoming().updatedAt == request.time &&
+          incoming().rev == existing().rev + 1 &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'folder', 'title', 'kind', 'content', 'embeddedCanvasIds',
             'linkedArchIds', 'archived',

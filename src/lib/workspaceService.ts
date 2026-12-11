@@ -5,13 +5,22 @@ import {
   doc,
   getDoc,
   getDocFromCache,
+  getDocFromServer,
+  type DocumentReference,
   getDocs,
+  increment,
   limit,
+  orderBy,
+  startAfter,
+  documentId,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
   writeBatch,
+  type WriteBatch,
+  type Query,
+  type QuerySnapshot,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -331,22 +340,104 @@ export async function deleteCanvasPermanent(canvasId: string): Promise<void> {
 
   if (isPracticeId(canvasId)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}`;
+  // Deleting a parent doc does not delete its subcollections, so clear every child first,
+  // in pages that fit a batch. The canvas doc goes last: if anything fails midway it still
+  // exists and the delete can be retried.
+  const CHUNK = 400;
+  const deleteAllChildren = async (sub: 'elements' | 'edges'): Promise<number> => {
+    const col = collection(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, sub);
+    let deleted = 0;
+    let cursor: string | null = null;
+    for (;;) {
+      const q: Query = cursor
+        ? query(col, orderBy(documentId()), startAfter(cursor), limit(CHUNK))
+        : query(col, orderBy(documentId()), limit(CHUNK));
+      const snap: QuerySnapshot = await getDocs(q);
+      if (snap.empty) return deleted;
+      const batch = writeBatch(db);
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      deleted += snap.size;
+      if (snap.size < CHUNK) return deleted;
+      cursor = snap.docs[snap.size - 1].id;
+    }
+  };
   try {
-    const [els, eds] = await Promise.all([
-      getDocs(query(collection(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements'), limit(250))),
-      getDocs(query(collection(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'edges'), limit(250))),
-    ]);
-    const batch = writeBatch(db);
-    els.docs.forEach((d) => batch.delete(d.ref));
-    eds.docs.forEach((d) => batch.delete(d.ref));
-    batch.delete(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId));
-    await batch.commit();
+    // Re-check until a pass finds nothing, so children a teammate adds mid-delete are not orphaned.
+    // If they keep appearing, stop and keep the canvas: the delete can simply be retried later.
+    let clean = false;
+    for (let pass = 0; pass < 5 && !clean; pass++) {
+      const [els, eds] = await Promise.all([deleteAllChildren('elements'), deleteAllChildren('edges')]);
+      clean = els + eds === 0;
+    }
+    if (!clean) {
+      throw new Error('A teammate is still adding items to this canvas. Try deleting it again in a moment.');
+    }
+    await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 
-function sanitizeElementPayload(el: Partial<CanvasElement>) {
+/** Optional compare-and-set for text documents (see src/lib/draftSync.ts). */
+export interface CasOptions {
+  /** The rev the caller's edit was based on. The write fails if the server has moved on. */
+  expectedRev?: number;
+}
+
+/** Thrown when a compare-and-set update lost the race; `server` is null if the doc is gone. */
+export class RevisionConflictError extends Error {
+  constructor(readonly server: (Record<string, unknown> & { rev: number }) | null) {
+    super(server ? 'A teammate saved this document first.' : 'This document no longer exists.');
+    this.name = 'RevisionConflictError';
+  }
+}
+
+function casRev(opts: CasOptions) {
+  return typeof opts.expectedRev === 'number' ? opts.expectedRev + 1 : increment(1);
+}
+
+/**
+ * A rejected compare-and-set shows up as permission-denied (rules: rev == existing + 1) or
+ * not-found (deleted). Read the server copy to tell a lost race from a real permission error.
+ */
+async function throwIfRevisionConflict(
+  err: unknown,
+  opts: CasOptions,
+  ref: DocumentReference
+): Promise<void> {
+  if (typeof opts.expectedRev !== 'number') return;
+  const code = (err as { code?: string } | null)?.code;
+  if (code !== 'permission-denied' && code !== 'not-found') return;
+  let snap;
+  try {
+    snap = await getDocFromServer(ref);
+  } catch {
+    return; // cannot tell: report the original error
+  }
+  if (!snap.exists()) throw new RevisionConflictError(null);
+  const data = snap.data() as Record<string, unknown>;
+  const rev = typeof data.rev === 'number' ? data.rev : 1;
+  if (rev !== opts.expectedRev) throw new RevisionConflictError({ ...data, rev });
+}
+
+/** The exact field values Firestore will hold for an edge patch (used by conflict-aware undo). */
+export function sanitizeEdgePayload(updates: Partial<CanvasEdge>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (updates.sourceId !== undefined) out.sourceId = updates.sourceId;
+  if (updates.targetId !== undefined) out.targetId = updates.targetId;
+  if (updates.sourceAnchor !== undefined) out.sourceAnchor = updates.sourceAnchor;
+  if (updates.targetAnchor !== undefined) out.targetAnchor = updates.targetAnchor;
+  if (updates.relationType !== undefined) out.relationType = updates.relationType;
+  if (updates.routing !== undefined) out.routing = updates.routing;
+  if (updates.label !== undefined) out.label = clampStr(updates.label, 120);
+  if (updates.sourceMultiplicity !== undefined) out.sourceMultiplicity = clampStr(updates.sourceMultiplicity, 20);
+  if (updates.targetMultiplicity !== undefined) out.targetMultiplicity = clampStr(updates.targetMultiplicity, 20);
+  return out;
+}
+
+/** The exact field values Firestore will hold for an element patch (used by conflict-aware undo). */
+export function sanitizeElementPayload(el: Partial<CanvasElement>) {
   const out: Record<string, unknown> = {};
   if (el.kind !== undefined) out.kind = el.kind;
   if (el.x !== undefined) out.x = Math.round(el.x);
@@ -370,7 +461,6 @@ function sanitizeElementPayload(el: Partial<CanvasElement>) {
       collapsed: Boolean(el.style.collapsed),
     };
   }
-  if (el.rev !== undefined) out.rev = Math.max(1, el.rev);
   return out;
 }
 
@@ -435,6 +525,7 @@ export async function updateCanvasElement(
   try {
     await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', elementId), {
       ...sanitizeElementPayload(updates),
+      rev: increment(1),
       updatedBy: uid,
       updatedAt: serverTimestamp(),
     });
@@ -457,10 +548,14 @@ export async function batchUpdateCanvasElements(
   if (isPracticeId(canvasId) || items.some((item) => isPracticeId(item.id))) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/elements`;
   try {
+    // One write per element: rules require rev to rise by exactly 1 per write.
+    const merged = new Map<string, Partial<CanvasElement>>();
+    for (const item of items) merged.set(item.id, { ...merged.get(item.id), ...item.updates });
     const batch = writeBatch(db);
-    for (const item of items) {
-      batch.update(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', item.id), {
-        ...sanitizeElementPayload(item.updates),
+    for (const [id, updates] of merged) {
+      batch.update(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', id), {
+        ...sanitizeElementPayload(updates),
+        rev: increment(1),
         updatedBy: uid,
         updatedAt: serverTimestamp(),
       });
@@ -549,16 +644,9 @@ export async function updateCanvasEdge(
     updatedBy: uid,
     updatedAt: serverTimestamp(),
   };
-  if (updates.sourceId !== undefined) payload.sourceId = updates.sourceId;
-  if (updates.targetId !== undefined) payload.targetId = updates.targetId;
-  if (updates.sourceAnchor !== undefined) payload.sourceAnchor = updates.sourceAnchor;
-  if (updates.targetAnchor !== undefined) payload.targetAnchor = updates.targetAnchor;
-  if (updates.relationType !== undefined) payload.relationType = updates.relationType;
-  if (updates.routing !== undefined) payload.routing = updates.routing;
-  if (updates.label !== undefined) payload.label = clampStr(updates.label, 120);
-  if (updates.sourceMultiplicity !== undefined) payload.sourceMultiplicity = clampStr(updates.sourceMultiplicity, 20);
-  if (updates.targetMultiplicity !== undefined) payload.targetMultiplicity = clampStr(updates.targetMultiplicity, 20);
-  if (updates.rev !== undefined) payload.rev = Math.max(1, updates.rev);
+  Object.assign(payload, sanitizeEdgePayload(updates));
+  // Caller-supplied rev is ignored: Firestore bumps it so every write advances it by exactly 1.
+  payload.rev = increment(1);
   try {
     await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'edges', edgeId), payload);
   } catch (err) {
@@ -622,7 +710,8 @@ export async function createArchitectureNode(
 export async function updateArchitectureNode(
   uid: string,
   nodeId: string,
-  updates: Partial<ArchitectureNode>
+  updates: Partial<ArchitectureNode>,
+  opts: CasOptions = {}
 ): Promise<void> {
   if (isTutorialSandboxActive()) {
     tutorialSandboxApi.updateArchitectureNode(uid, nodeId, updates);
@@ -648,10 +737,13 @@ export async function updateArchitectureNode(
   if (updates.status !== undefined) payload.status = updates.status;
   if (updates.sortOrder !== undefined) payload.sortOrder = updates.sortOrder;
   if (updates.archived !== undefined) payload.archived = Boolean(updates.archived);
-  if (updates.rev !== undefined) payload.rev = Math.max(1, updates.rev);
+  // Caller-supplied rev is ignored. Plain updates bump it by 1 (rules require exactly +1);
+  // compare-and-set updates write expectedRev + 1 so a teammate's newer write makes this one fail.
+  payload.rev = casRev(opts);
   try {
     await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'architectureNodes', nodeId), payload);
   } catch (err) {
+    await throwIfRevisionConflict(err, opts, doc(db, 'workspaces', WORKSPACE_ID, 'architectureNodes', nodeId));
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -703,7 +795,8 @@ export async function createGameDesignDoc(
 export async function updateGameDesignDoc(
   uid: string,
   docId: string,
-  updates: Partial<GameDesignDoc>
+  updates: Partial<GameDesignDoc>,
+  opts: CasOptions = {}
 ): Promise<void> {
   if (isTutorialSandboxActive()) {
     tutorialSandboxApi.updateGameDesignDoc(uid, docId, updates);
@@ -724,10 +817,13 @@ export async function updateGameDesignDoc(
   if (updates.embeddedCanvasIds !== undefined) payload.embeddedCanvasIds = clampArr(updates.embeddedCanvasIds, 10, 128);
   if (updates.linkedArchIds !== undefined) payload.linkedArchIds = clampArr(updates.linkedArchIds, 30, 128);
   if (updates.archived !== undefined) payload.archived = Boolean(updates.archived);
-  if (updates.rev !== undefined) payload.rev = Math.max(1, updates.rev);
+  // Caller-supplied rev is ignored. Plain updates bump it by 1 (rules require exactly +1);
+  // compare-and-set updates write expectedRev + 1 so a teammate's newer write makes this one fail.
+  payload.rev = casRev(opts);
   try {
     await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs', docId), payload);
   } catch (err) {
+    await throwIfRevisionConflict(err, opts, doc(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs', docId));
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -779,7 +875,8 @@ export async function createWorkItem(
 export async function updateWorkItem(
   uid: string,
   itemId: string,
-  updates: Partial<WorkItem>
+  updates: Partial<WorkItem>,
+  opts: CasOptions = {}
 ): Promise<void> {
   if (isTutorialSandboxActive()) {
     tutorialSandboxApi.updateWorkItem(uid, itemId, updates);
@@ -800,10 +897,13 @@ export async function updateWorkItem(
   if (updates.linkedArchIds !== undefined) payload.linkedArchIds = clampArr(updates.linkedArchIds, 20, 128);
   if (updates.linkedCanvasIds !== undefined) payload.linkedCanvasIds = clampArr(updates.linkedCanvasIds, 10, 128);
   if (updates.archived !== undefined) payload.archived = Boolean(updates.archived);
-  if (updates.rev !== undefined) payload.rev = Math.max(1, updates.rev);
+  // Caller-supplied rev is ignored. Plain updates bump it by 1 (rules require exactly +1);
+  // compare-and-set updates write expectedRev + 1 so a teammate's newer write makes this one fail.
+  payload.rev = casRev(opts);
   try {
     await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'workItems', itemId), payload);
   } catch (err) {
+    await throwIfRevisionConflict(err, opts, doc(db, 'workspaces', WORKSPACE_ID, 'workItems', itemId));
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -854,7 +954,8 @@ export async function createNotebookPage(
 export async function updateNotebookPage(
   uid: string,
   pageId: string,
-  updates: Partial<NotebookPage>
+  updates: Partial<NotebookPage>,
+  opts: CasOptions = {}
 ): Promise<void> {
   if (isTutorialSandboxActive()) {
     tutorialSandboxApi.updateNotebookPage(uid, pageId, updates);
@@ -874,10 +975,13 @@ export async function updateNotebookPage(
   if (updates.embeddedCanvasIds !== undefined) payload.embeddedCanvasIds = clampArr(updates.embeddedCanvasIds, 10, 128);
   if (updates.linkedArchIds !== undefined) payload.linkedArchIds = clampArr(updates.linkedArchIds, 30, 128);
   if (updates.archived !== undefined) payload.archived = Boolean(updates.archived);
-  if (updates.rev !== undefined) payload.rev = Math.max(1, updates.rev);
+  // Caller-supplied rev is ignored. Plain updates bump it by 1 (rules require exactly +1);
+  // compare-and-set updates write expectedRev + 1 so a teammate's newer write makes this one fail.
+  payload.rev = casRev(opts);
   try {
     await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'notebookPages', pageId), payload);
   } catch (err) {
+    await throwIfRevisionConflict(err, opts, doc(db, 'workspaces', WORKSPACE_ID, 'notebookPages', pageId));
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -963,6 +1067,28 @@ export async function exportFullWorkspaceBackup(): Promise<Record<string, unknow
   }
 }
 
+/**
+ * Backup restore writer: creates missing docs as-is; for docs that still exist it updates them
+ * in place (keeping createdBy/createdAt, advancing rev by exactly 1) as the rules require.
+ */
+function upsertForImport(batch: WriteBatch, existing: Map<string, number>, revisioned: boolean) {
+  return (ref: DocumentReference, data: Record<string, unknown>) => {
+    const prevRev = existing.get(ref.path);
+    if (prevRev === undefined) {
+      batch.set(ref, data);
+      existing.set(ref.path, typeof data.rev === 'number' ? data.rev : 1);
+      return;
+    }
+    const rest: Record<string, unknown> = { ...data };
+    delete rest.createdBy;
+    delete rest.createdAt;
+    if (revisioned) rest.rev = prevRev + 1;
+    else delete rest.rev;
+    batch.update(ref, rest);
+    existing.set(ref.path, revisioned ? prevRev + 1 : prevRev);
+  };
+}
+
 export async function importWorkspaceBackup(uid: string, backup: Record<string, unknown>): Promise<number> {
   if (backup.format !== 'heckmeck-studio-backup-v1') {
     throw new Error('Unrecognized backup format.');
@@ -977,11 +1103,19 @@ export async function importWorkspaceBackup(uid: string, backup: Record<string, 
   const canvasList = Array.isArray(backup.canvases) ? backup.canvases : [];
 
   try {
+    // Restoring over documents that still exist must update them (rules keep createdBy/createdAt
+    // immutable and require rev to advance by exactly 1), so look up what is already there.
+    const existing = new Map<string, number>();
+    const remember = (snap: QuerySnapshot) =>
+      snap.docs.forEach((d) => existing.set(d.ref.path, typeof d.data().rev === 'number' ? d.data().rev : 1));
+    const topLevel = ['architectureNodes', 'gameDesignDocs', 'workItems', 'notebookPages'] as const;
+    (await Promise.all(topLevel.map((c) => getDocs(query(collection(db, 'workspaces', WORKSPACE_ID, c), limit(500)))))).forEach(remember);
+
     const batch = writeBatch(db);
     for (const raw of archList.slice(0, 80)) {
       const a = raw as Record<string, unknown>;
       const id = typeof a.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(a.id) ? a.id : makeId('arch');
-      batch.set(doc(db, 'workspaces', WORKSPACE_ID, 'architectureNodes', id), {
+      upsertForImport(batch, existing, true)(doc(db, 'workspaces', WORKSPACE_ID, 'architectureNodes', id), {
         parentId: clampStr(String(a.parentId ?? ''), 128),
         kind: a.kind ?? 'class',
         name: clampStr(String(a.name ?? 'Entity'), 120),
@@ -1007,7 +1141,7 @@ export async function importWorkspaceBackup(uid: string, backup: Record<string, 
     for (const raw of gddList.slice(0, 40)) {
       const g = raw as Record<string, unknown>;
       const id = typeof g.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(g.id) ? g.id : makeId('gdd');
-      batch.set(doc(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs', id), {
+      upsertForImport(batch, existing, true)(doc(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs', id), {
         category: g.category ?? 'rules',
         title: clampStr(String(g.title ?? 'Spec'), 140),
         decisionStatus: g.decisionStatus ?? 'unverified-draft',
@@ -1028,7 +1162,7 @@ export async function importWorkspaceBackup(uid: string, backup: Record<string, 
     for (const raw of workList.slice(0, 40)) {
       const w = raw as Record<string, unknown>;
       const id = typeof w.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(w.id) ? w.id : makeId('wrk');
-      batch.set(doc(db, 'workspaces', WORKSPACE_ID, 'workItems', id), {
+      upsertForImport(batch, existing, true)(doc(db, 'workspaces', WORKSPACE_ID, 'workItems', id), {
         title: clampStr(String(w.title ?? 'Work Item'), 140),
         description: clampStr(String(w.description ?? ''), 4000),
         ownerUid: clampStr(String(w.ownerUid ?? ''), 128),
@@ -1049,7 +1183,7 @@ export async function importWorkspaceBackup(uid: string, backup: Record<string, 
     for (const raw of nbList.slice(0, 40)) {
       const n = raw as Record<string, unknown>;
       const id = typeof n.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(n.id) ? n.id : makeId('nb');
-      batch.set(doc(db, 'workspaces', WORKSPACE_ID, 'notebookPages', id), {
+      upsertForImport(batch, existing, true)(doc(db, 'workspaces', WORKSPACE_ID, 'notebookPages', id), {
         folder: clampStr(String(n.folder ?? 'Design Discussions'), 60),
         title: clampStr(String(n.title ?? 'Page'), 140),
         kind: n.kind ?? 'note',
@@ -1073,8 +1207,17 @@ export async function importWorkspaceBackup(uid: string, backup: Record<string, 
       const c = rawCanvas as Record<string, unknown>;
       const cId = typeof c.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(c.id) ? c.id : makeId('cvs');
       const meta = (c.meta as Record<string, unknown>) ?? {};
+      const canvasRef = doc(db, 'workspaces', WORKSPACE_ID, 'canvases', cId);
+      const [metaSnap, elSnap, edSnap] = await Promise.all([
+        getDoc(canvasRef),
+        getDocs(query(collection(canvasRef, 'elements'), limit(500))),
+        getDocs(query(collection(canvasRef, 'edges'), limit(500))),
+      ]);
+      if (metaSnap.exists()) existing.set(metaSnap.ref.path, 1);
+      remember(elSnap);
+      remember(edSnap);
       const cBatch = writeBatch(db);
-      cBatch.set(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', cId), {
+      upsertForImport(cBatch, existing, false)(canvasRef, {
         name: clampStr(String(meta.name ?? 'Restored Canvas'), 100),
         folder: clampStr(String(meta.folder ?? 'Brainstorming'), 60),
         archived: Boolean(meta.archived),
@@ -1088,7 +1231,7 @@ export async function importWorkspaceBackup(uid: string, backup: Record<string, 
         const el = rawEl as Record<string, unknown>;
         const elId = typeof el.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(el.id) ? el.id : makeId('el');
         const st = (el.style as Record<string, unknown>) ?? {};
-        cBatch.set(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', cId, 'elements', elId), {
+        upsertForImport(cBatch, existing, true)(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', cId, 'elements', elId), {
           kind: el.kind ?? 'uml-class',
           x: typeof el.x === 'number' ? el.x : 100,
           y: typeof el.y === 'number' ? el.y : 100,
@@ -1120,7 +1263,7 @@ export async function importWorkspaceBackup(uid: string, backup: Record<string, 
       for (const rawEd of eds.slice(0, 120)) {
         const ed = rawEd as Record<string, unknown>;
         const edId = typeof ed.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(ed.id) ? ed.id : makeId('edge');
-        cBatch.set(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', cId, 'edges', edId), {
+        upsertForImport(cBatch, existing, true)(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', cId, 'edges', edId), {
           sourceId: String(ed.sourceId ?? ''),
           targetId: String(ed.targetId ?? ''),
           sourceAnchor: ed.sourceAnchor ?? 'auto',

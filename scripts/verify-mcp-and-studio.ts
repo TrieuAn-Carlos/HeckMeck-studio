@@ -34,6 +34,7 @@ import {
   createStagedProposal,
   executeSafeRollback,
   inspectAuditRollback,
+  updateTimeToken,
 } from '../server/mcpChangesets';
 import { handleStatelessMcpHttpRequest } from '../server/mcpServer';
 import { claimAuthorizationCode, verifyClientIdAndRedirect } from '../server/mcpAuth';
@@ -844,6 +845,37 @@ async function runTests() {
   assert.equal(grillAfterRollback.rev, 5);
   assert.equal(grillAfterRollback.purpose, 'Teammate newer edit that rollback must preserve!');
   pass('Atomic apply, secret-free audit log, and concurrency-safe rollback preserving teammate edits passed');
+
+  // Canvas metadata has no rev: its updateTime is the version token. An approved rename must not
+  // overwrite a teammate's rename made after approval.
+  assert.equal(
+    updateTimeToken('2026-12-09T10:00:05.123456789Z'),
+    Date.parse('2026-12-09T10:00:00Z') * 1000 + 5_123_456,
+    'updateTime token must keep microsecond precision'
+  );
+  assert.equal(updateTimeToken('2026-12-09T10:00:05Z'), Date.parse('2026-12-09T10:00:05Z') * 1000);
+  const cvsPath = `workspaces/${WORKSPACE_ID}/canvases/cvs_main`;
+  const renameProp = await createStagedProposal(fsClient, ownerUid, {
+    title: 'Rename main canvas',
+    operations: [{ op: 'update_canvas_meta', canvasId: 'cvs_main', patch: { name: 'Domain Model' } }],
+  });
+  await approveProposalByHuman(fsClient, ownerUid, renameProp.proposalId, renameProp.changesetHash);
+  const { _updateTime: _cvsTime, ...cvsData } = harness.getRaw(cvsPath)! as Record<string, unknown>;
+  void _cvsTime;
+  harness.seed(cvsPath, { ...cvsData, name: 'Teammate Rename' });
+  await assert.rejects(
+    () => applyApprovedProposal(fsClient, ownerUid, renameProp.proposalId, 'mcp'),
+    /STALE_REVISION/
+  );
+  assert.equal(harness.getRaw(cvsPath)!.name, 'Teammate Rename', 'Teammate rename must survive');
+  const renameProp2 = await createStagedProposal(fsClient, ownerUid, {
+    title: 'Rename main canvas again',
+    operations: [{ op: 'update_canvas_meta', canvasId: 'cvs_main', patch: { name: 'Domain Model' } }],
+  });
+  await approveProposalByHuman(fsClient, ownerUid, renameProp2.proposalId, renameProp2.changesetHash);
+  await applyApprovedProposal(fsClient, ownerUid, renameProp2.proposalId, 'mcp');
+  assert.equal(harness.getRaw(cvsPath)!.name, 'Domain Model', 'Uncontested canvas rename must apply');
+  pass('Canvas metadata proposals detect teammate edits made after approval (updateTime token)');
 
   // --- TEST 6: Cloudflare Workers Compatibility & AI Studio Non-Conflict Guard ---
   const workerBundleFiles = [

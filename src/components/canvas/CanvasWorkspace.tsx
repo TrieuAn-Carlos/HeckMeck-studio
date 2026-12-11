@@ -58,11 +58,14 @@ import {
   deleteCanvasEdge,
   deleteCanvasElementsAndEdges,
   makeId,
+  sanitizeEdgePayload,
+  sanitizeElementPayload,
   updateArchitectureNode,
   updateCanvasEdge,
   updateCanvasElement,
   updateCanvasMeta,
 } from '../../lib/workspaceService';
+import { requestVersionCheck } from '../../lib/appVersion';
 import {
   buildEdgePath,
   buildLiveConnectPreviewPath,
@@ -139,6 +142,28 @@ interface HistoryAction {
 }
 
 const GRID_SIZE = 16;
+
+/** Stable deep comparison for undo guards (Firestore map key order is not guaranteed). */
+function stableJson(v: unknown): string {
+  if (v === undefined) return 'null';
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  const o = v as Record<string, unknown>;
+  return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`).join(',')}}`;
+}
+
+/**
+ * Does the live value still equal what this client wrote? For style, only the sub-keys this
+ * client actually set are compared.
+ */
+function historyValueMatches(current: unknown, canonical: unknown, raw: unknown): boolean {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw) && current && typeof current === 'object') {
+    const cur = current as Record<string, unknown>;
+    const can = (canonical ?? {}) as Record<string, unknown>;
+    return Object.keys(raw as Record<string, unknown>).every((k) => stableJson(cur[k]) === stableJson(can[k]));
+  }
+  return stableJson(current) === stableJson(canonical);
+}
 
 function loadLocalViewport(canvasId: string | null): LocalViewport {
   if (!canvasId) return { panX: 60, panY: 60, zoom: 1 };
@@ -398,7 +423,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
   const stageRef = useRef<HTMLDivElement>(null);
   const activeInteractionRef = useRef<string | null>(null);
-  const editingBaseRevRef = useRef<{ id: string; rev: number } | null>(null);
+  // Text the inline editor started from: a conflict is only raised when a teammate changes this
+  // text, not when they merely move or restyle the element being edited.
+  const editingBaseRevRef = useRef<{ id: string; rev: number; title: string; body: string } | null>(null);
 
   const archMap = useMemo(() => new Map(archNodes.map((a) => [a.id, a])), [archNodes]);
 
@@ -483,11 +510,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         const next = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CanvasElement, 'id'>) }));
         // Same-object conflict check if user is currently editing a specific element
         if (editingBaseRevRef.current) {
-          const { id, rev } = editingBaseRevRef.current;
-          const remote = next.find((e) => e.id === id);
-          if (remote && remote.rev > rev && remote.updatedBy !== uid) {
+          const base = editingBaseRevRef.current;
+          const remote = next.find((e) => e.id === base.id);
+          const textChanged = remote && (remote.title !== base.title || remote.body !== base.body);
+          if (remote && remote.rev > base.rev && remote.updatedBy !== uid && textChanged) {
+            // Advance the base so the same remote change is reported once.
+            editingBaseRevRef.current = { id: base.id, rev: remote.rev, title: remote.title, body: remote.body };
             setConflict({
-              elementId: id,
+              elementId: base.id,
               elementTitle: remote.title || remote.kind,
               localDraft: {},
               remoteVersion: remote,
@@ -568,6 +598,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       try {
         await fn();
       } catch (err) {
+        requestVersionCheck(); // an outdated tab is a common cause of rejected writes
         toast({
           message: 'Canvas change could not be saved',
           description: getErrorMessage(err),
@@ -582,6 +613,130 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       }
     },
     [toast]
+  );
+
+  // ---------- Teammate-aware undo/redo ----------
+  // Undo and redo only touch fields that still hold the value this client wrote. If a teammate
+  // changed a field (or deleted the item) since, that part is skipped instead of overwritten.
+  const notifyHistorySkipped = useCallback(() => {
+    toast({
+      message: 'Part of this undo was skipped',
+      description: 'A teammate changed or removed those items after you did, so their work was kept.',
+      tone: 'warning',
+    });
+  }, [toast]);
+
+  const guardedElementWrites = useCallback(
+    async (
+      canvasId: string,
+      writes: Array<{ id: string; expect: Partial<CanvasElement>; apply: Partial<CanvasElement> }>
+    ) => {
+      const items: { id: string; updates: Partial<CanvasElement> }[] = [];
+      let skipped = false;
+      for (const w of writes) {
+        const cur = elementsRef.current.find((e) => e.id === w.id);
+        if (!cur) {
+          skipped = true;
+          continue;
+        }
+        const expect = sanitizeElementPayload(w.expect);
+        const patch: Record<string, unknown> = {};
+        for (const k of Object.keys(w.apply) as (keyof CanvasElement)[]) {
+          if (k === 'rev') continue;
+          if (k in expect && !historyValueMatches(cur[k], expect[k], (w.expect as Record<string, unknown>)[k])) {
+            skipped = true;
+            continue;
+          }
+          patch[k] = w.apply[k];
+        }
+        if (Object.keys(patch).length > 0) items.push({ id: w.id, updates: patch as Partial<CanvasElement> });
+      }
+      if (items.length === 1) await runSave(() => updateCanvasElement(uid, canvasId, items[0].id, items[0].updates));
+      else if (items.length > 1) await runSave(() => batchUpdateCanvasElements(uid, canvasId, items));
+      if (skipped) notifyHistorySkipped();
+    },
+    [notifyHistorySkipped, runSave, uid]
+  );
+
+  const guardedEdgeWrite = useCallback(
+    async (canvasId: string, id: string, expect: Partial<CanvasEdge>, apply: Partial<CanvasEdge>) => {
+      const cur = edgesRef.current.find((e) => e.id === id);
+      if (!cur) {
+        notifyHistorySkipped();
+        return;
+      }
+      const canonical = sanitizeEdgePayload(expect);
+      const patch: Record<string, unknown> = {};
+      let skipped = false;
+      for (const k of Object.keys(apply) as (keyof CanvasEdge)[]) {
+        if (k === 'rev') continue;
+        if (k in canonical && !historyValueMatches(cur[k], canonical[k], undefined)) {
+          skipped = true;
+          continue;
+        }
+        patch[k] = apply[k];
+      }
+      if (Object.keys(patch).length > 0) {
+        await runSave(() => updateCanvasEdge(uid, canvasId, id, patch as Partial<CanvasEdge>));
+      }
+      if (skipped) notifyHistorySkipped();
+    },
+    [notifyHistorySkipped, runSave, uid]
+  );
+
+  /** Delete items this client created/restored, unless a teammate has edited them since. */
+  const guardedDelete = useCallback(
+    async (canvasId: string, elementIds: string[], edgeIds: string[]) => {
+      const mine = <T extends { id: string; updatedBy?: string }>(list: T[], ids: string[]) =>
+        ids.filter((id) => {
+          const cur = list.find((x) => x.id === id);
+          return cur ? cur.updatedBy === uid : false;
+        });
+      const els = mine(elementsRef.current, elementIds);
+      const eds = mine(edgesRef.current, edgeIds);
+      const keptEls = new Set(elementIds.filter((id) => !els.includes(id)));
+      // Never leave an edge pointing at an element that stays.
+      const safeEdges = eds.filter((edId) => {
+        const ed = edgesRef.current.find((x) => x.id === edId);
+        return ed ? !keptEls.has(ed.sourceId) && !keptEls.has(ed.targetId) : false;
+      });
+      const presentEls = elementIds.filter((id) => elementsRef.current.some((x) => x.id === id));
+      const presentEds = edgeIds.filter((id) => edgesRef.current.some((x) => x.id === id));
+      if (els.length > 0 || safeEdges.length > 0) {
+        await runSave(() =>
+          els.length === 0 && safeEdges.length === 1
+            ? deleteCanvasEdge(canvasId, safeEdges[0])
+            : deleteCanvasElementsAndEdges(canvasId, els, safeEdges)
+        );
+      }
+      if (els.length < presentEls.length || safeEdges.length < presentEds.length) notifyHistorySkipped();
+    },
+    [notifyHistorySkipped, runSave, uid]
+  );
+
+  /** Re-create deleted items, skipping any that exist again or whose connector ends are gone. */
+  const guardedRestore = useCallback(
+    async (
+      canvasId: string,
+      els: Array<Omit<CanvasElement, 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'>>,
+      eds: Array<Omit<CanvasEdge, 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'>>
+    ) => {
+      const existingEls = new Set(elementsRef.current.map((e) => e.id));
+      const existingEds = new Set(edgesRef.current.map((e) => e.id));
+      const elToCreate = els.filter((e) => !existingEls.has(e.id));
+      const willExist = new Set([...existingEls, ...elToCreate.map((e) => e.id)]);
+      const edToCreate = eds.filter(
+        (e) => !existingEds.has(e.id) && willExist.has(e.sourceId) && willExist.has(e.targetId)
+      );
+      if (elToCreate.length > 0 || edToCreate.length > 0) {
+        await runSave(async () => {
+          for (const el of elToCreate) await createCanvasElement(uid, canvasId, { ...el, rev: 1 });
+          for (const ed of edToCreate) await createCanvasEdge(uid, canvasId, { ...ed, rev: 1 });
+        });
+      }
+      if (elToCreate.length < els.length || edToCreate.length < eds.length) notifyHistorySkipped();
+    },
+    [notifyHistorySkipped, runSave, uid]
   );
 
   const screenToCanvas = useCallback((clientX: number, clientY: number): Point => {
@@ -644,11 +799,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         setTool('select');
       }
       pushHistory({
-        undo: () => runSave(() => deleteCanvasElementsAndEdges(effectiveCanvasId, [id], [])),
-        redo: () => runSave(() => createCanvasElement(uid, effectiveCanvasId, newEl)),
+        undo: () => guardedDelete(effectiveCanvasId, [id], []),
+        redo: () => guardedRestore(effectiveCanvasId, [newEl], []),
       });
     },
-    [effectiveCanvasId, elements.length, pushHistory, runSave, snapToGrid, uid]
+    [effectiveCanvasId, elements.length, guardedDelete, guardedRestore, pushHistory, runSave, snapToGrid, uid]
   );
 
   // Update element with history
@@ -662,14 +817,16 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         for (const k of Object.keys(updates) as (keyof CanvasElement)[]) {
           (revert as Record<string, unknown>)[k] = prev[k];
         }
-        revert.rev = (updates.rev ?? prev.rev) + 1;
+        const applied: Partial<CanvasElement> = { ...updates };
+        delete applied.rev;
+        delete revert.rev;
         pushHistory({
-          undo: () => runSave(() => updateCanvasElement(uid, effectiveCanvasId, id, revert)),
-          redo: () => runSave(() => updateCanvasElement(uid, effectiveCanvasId, id, { ...updates, rev: (revert.rev ?? 2) + 1 })),
+          undo: () => guardedElementWrites(effectiveCanvasId, [{ id, expect: applied, apply: revert }]),
+          redo: () => guardedElementWrites(effectiveCanvasId, [{ id, expect: revert, apply: applied }]),
         });
       }
     },
-    [effectiveCanvasId, elements, pushHistory, runSave, uid]
+    [effectiveCanvasId, elements, guardedElementWrites, pushHistory, runSave, uid]
   );
 
   const handleDeleteEdgeById = useCallback(
@@ -679,10 +836,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       setSelectedEdgeId((prev) => (prev === edgeId ? null : prev));
       await runSave(() => deleteCanvasEdge(effectiveCanvasId, edgeId));
       if (targetEdge) {
-        const restore = () => runSave(() => createCanvasEdge(uid, effectiveCanvasId, targetEdge));
+        const restore = () => guardedRestore(effectiveCanvasId, [], [targetEdge]);
         pushHistory({
           undo: restore,
-          redo: () => runSave(() => deleteCanvasEdge(effectiveCanvasId, targetEdge.id)),
+          redo: () => guardedDelete(effectiveCanvasId, [], [targetEdge.id]),
         });
         toast({
           message: 'Removed UML connector',
@@ -690,7 +847,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         });
       }
     },
-    [edges, effectiveCanvasId, pushHistory, runSave, toast, uid]
+    [edges, effectiveCanvasId, guardedDelete, guardedRestore, pushHistory, runSave, toast]
   );
 
   const handleDeleteSelected = useCallback(async () => {
@@ -706,19 +863,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     const edgeIds = connectedEdges.map((e) => e.id);
     setSelectedIds(new Set());
     await runSave(() => deleteCanvasElementsAndEdges(effectiveCanvasId, ids, edgeIds));
-    const restoreAll = async () => {
-      await runSave(async () => {
-        for (const el of removedEls) {
-          await createCanvasElement(uid, effectiveCanvasId, el);
-        }
-        for (const ed of connectedEdges) {
-          await createCanvasEdge(uid, effectiveCanvasId, ed);
-        }
-      });
-    };
+    const restoreAll = () => guardedRestore(effectiveCanvasId, removedEls, connectedEdges);
     pushHistory({
       undo: restoreAll,
-      redo: () => runSave(() => deleteCanvasElementsAndEdges(effectiveCanvasId, ids, edgeIds)),
+      redo: () => guardedDelete(effectiveCanvasId, ids, edgeIds),
     });
     toast({
       message:
@@ -727,7 +875,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           : `Deleted ${ids.length} canvas items`,
       action: { label: 'Undo', onClick: restoreAll },
     });
-  }, [edges, effectiveCanvasId, elements, handleDeleteEdgeById, pushHistory, runSave, selectedEdgeId, selectedIds, toast, uid]);
+  }, [edges, effectiveCanvasId, elements, guardedDelete, guardedRestore, handleDeleteEdgeById, pushHistory, runSave, selectedEdgeId, selectedIds, toast]);
 
   const handleDuplicateSelected = useCallback(async () => {
     if (!effectiveCanvasId || selectedIds.size === 0) return;
@@ -872,24 +1020,22 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     const { canvasId } = pending;
     const boxes = Array.from(pending.boxes.entries()).filter(([, b]) => b.x !== b.fromX || b.y !== b.fromY);
     if (boxes.length === 0) return;
-    const save = (target: 'from' | 'to', revOffset: number) =>
-      runSave(() =>
-        batchUpdateCanvasElements(
-          uid,
-          canvasId,
-          boxes.map(([id, b]) => ({
-            id,
-            updates: {
-              x: target === 'from' ? b.fromX : b.x,
-              y: target === 'from' ? b.fromY : b.y,
-              rev: b.rev + revOffset,
-            },
-          }))
-        )
-      );
-    void save('to', 1);
-    pushHistory({ undo: () => save('from', 2), redo: () => save('to', 3) });
-  }, [pushHistory, runSave, uid]);
+    void runSave(() =>
+      batchUpdateCanvasElements(
+        uid,
+        canvasId,
+        boxes.map(([id, b]) => ({ id, updates: { x: b.x, y: b.y } }))
+      )
+    );
+    const to = (id: string, b: { x: number; y: number }) => ({ x: b.x, y: b.y });
+    const from = (id: string, b: { fromX: number; fromY: number }) => ({ x: b.fromX, y: b.fromY });
+    pushHistory({
+      undo: () =>
+        guardedElementWrites(canvasId, boxes.map(([id, b]) => ({ id, expect: to(id, b), apply: from(id, b) }))),
+      redo: () =>
+        guardedElementWrites(canvasId, boxes.map(([id, b]) => ({ id, expect: from(id, b), apply: to(id, b) }))),
+    });
+  }, [guardedElementWrites, pushHistory, runSave, uid]);
 
   const cancelPendingNudge = useCallback((): boolean => {
     const pending = pendingNudgeRef.current;
@@ -1331,33 +1477,24 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         setGuides([]);
         if (!moved) return;
 
-        const commits = Object.entries(latestDrafts).map(([aid, box]) => {
+        const moves = Object.entries(latestDrafts).map(([aid, box]) => {
           const init = initial.get(aid)!;
-          return { id: aid, updates: { x: box.x, y: box.y, rev: init.rev + 1 } };
-        });
-        const reverts = Object.entries(latestDrafts).map(([aid]) => {
-          const init = initial.get(aid)!;
-          return { id: aid, updates: { x: init.x, y: init.y, rev: init.rev + 2 } };
+          return { id: aid, to: { x: box.x, y: box.y }, from: { x: init.x, y: init.y } };
         });
         setDraftBoxes({});
-        await runSave(() => batchUpdateCanvasElements(uid, canvasId, commits));
+        await runSave(() =>
+          batchUpdateCanvasElements(uid, canvasId, moves.map((m) => ({ id: m.id, updates: m.to })))
+        );
         pushHistory({
-          undo: () => runSave(() => batchUpdateCanvasElements(uid, canvasId, reverts)),
-          redo: () =>
-            runSave(() =>
-              batchUpdateCanvasElements(
-                uid,
-                canvasId,
-                commits.map((c) => ({ ...c, updates: { ...c.updates, rev: (c.updates.rev ?? 2) + 2 } }))
-              )
-            ),
+          undo: () => guardedElementWrites(canvasId, moves.map((m) => ({ id: m.id, expect: m.to, apply: m.from }))),
+          redo: () => guardedElementWrites(canvasId, moves.map((m) => ({ id: m.id, expect: m.from, apply: m.to }))),
         });
       };
 
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
     },
-    [pushHistory, runSave, screenToCanvas, uid]
+    [guardedElementWrites, pushHistory, runSave, screenToCanvas, uid]
   );
 
   // Resizing single element (rAF-coalesced, 0 Firestore writes during move, 1 write on pointerUp)
@@ -1410,36 +1547,18 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         window.removeEventListener('pointerup', onUp);
         setDraftBoxes({});
         if (!resized) return;
-        await runSave(() =>
-          updateCanvasElement(uid, canvasId, id, {
-            ...latest,
-            rev: orig.rev + 1,
-          })
-        );
+        const after = { ...latest };
+        const before = { x: orig.x, y: orig.y, width: orig.width, height: orig.height };
+        await runSave(() => updateCanvasElement(uid, canvasId, id, after));
         pushHistory({
-          undo: () =>
-            runSave(() =>
-              updateCanvasElement(uid, canvasId, id, {
-                x: orig.x,
-                y: orig.y,
-                width: orig.width,
-                height: orig.height,
-                rev: orig.rev + 2,
-              })
-            ),
-          redo: () =>
-            runSave(() =>
-              updateCanvasElement(uid, canvasId, id, {
-                ...latest,
-                rev: orig.rev + 3,
-              })
-            ),
+          undo: () => guardedElementWrites(canvasId, [{ id, expect: after, apply: before }]),
+          redo: () => guardedElementWrites(canvasId, [{ id, expect: before, apply: after }]),
         });
       };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
     },
-    [pushHistory, runSave, screenToCanvas, uid]
+    [guardedElementWrites, pushHistory, runSave, screenToCanvas, uid]
   );
 
   // Keep sticky click-click live magnetic preview moving with cursor
@@ -1487,10 +1606,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           curConnecting.mode === 'reattach-target'
             ? { targetId: existing.targetId, targetAnchor: existing.targetAnchor, rev: existing.rev + 2 }
             : { sourceId: existing.sourceId, sourceAnchor: existing.sourceAnchor, rev: existing.rev + 2 };
+        delete updates.rev;
+        delete revert.rev;
         await runSave(() => updateCanvasEdge(uid, canvasId, existing.id, updates));
         pushHistory({
-          undo: () => runSave(() => updateCanvasEdge(uid, canvasId, existing.id, revert)),
-          redo: () => runSave(() => updateCanvasEdge(uid, canvasId, existing.id, { ...updates, rev: existing.rev + 3 })),
+          undo: () => guardedEdgeWrite(canvasId, existing.id, updates, revert),
+          redo: () => guardedEdgeWrite(canvasId, existing.id, revert, updates),
         });
         return;
       }
@@ -1517,11 +1638,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         setTool('select');
       }
       pushHistory({
-        undo: () => runSave(() => deleteCanvasEdge(canvasId, edgeId)),
-        redo: () => runSave(() => createCanvasEdge(uid, canvasId, newEdge)),
+        undo: () => guardedDelete(canvasId, [], [edgeId]),
+        redo: () => guardedRestore(canvasId, [], [newEdge]),
       });
     },
-    [pushHistory, runSave, uid]
+    [guardedDelete, guardedEdgeWrite, guardedRestore, pushHistory, runSave, uid]
   );
 
   const handleFinishConnectRef = useRef(handleFinishConnect);
@@ -1738,7 +1859,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const stableDoubleClickElement = useCallback((id: string) => {
     const target = elementsRef.current.find((e) => e.id === id);
     if (target) {
-      editingBaseRevRef.current = { id, rev: target.rev };
+      editingBaseRevRef.current = { id, rev: target.rev, title: target.title, body: target.body };
     }
     setEditingId(id);
   }, []);

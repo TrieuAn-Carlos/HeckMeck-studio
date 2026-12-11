@@ -22,6 +22,8 @@ import { computeTreeKeyAction, isEditableTarget, type FlatTreeRow } from '../../
 import { getTutorialSandboxState, subscribeTutorialSandbox } from '../../lib/tutorialSandboxStore';
 import { extractMarkdownHeadings, type WikiLinkTarget } from '../../lib/markdownMath';
 import { createNotebookPage, updateNotebookPage } from '../../lib/workspaceService';
+import { useDraftSync } from '../../lib/useDraftSync';
+import { DraftConflictNotice } from '../ui/DraftConflictNotice';
 import {
   DEFAULT_NOTEBOOK_FOLDERS,
   WORKSPACE_ID,
@@ -58,6 +60,12 @@ interface NotebookRoomProps {
   onGoForward?: () => void;
   practiceMode?: boolean;
 }
+
+const NOTEBOOK_DRAFT_FIELDS = {
+  title: { normalize: (v: string) => v.trim(), required: true },
+  content: {},
+};
+const NOTEBOOK_DRAFT_LABELS = { title: 'Title', content: 'Content' };
 
 const KIND_LABELS: Record<NotebookPageKind, string> = {
   note: 'Technical Note',
@@ -130,8 +138,6 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
   const [mode, setMode] = useState<MarkdownEditorMode>('read');
   const [search, setSearch] = useState('');
 
-  const [titleDraft, setTitleDraft] = useState('');
-  const [contentDraft, setContentDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
 
@@ -157,13 +163,6 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
       ...canvases.filter((c) => !c.archived).map((c) => ({ id: c.id, name: c.name, type: 'canvas' as const })),
     ];
   }, [archNodes, canvases]);
-
-  useEffect(() => {
-    if (selected) {
-      setTitleDraft(selected.title);
-      setContentDraft(selected.content);
-    }
-  }, [selected?.id, selected?.rev]);
 
   // Shortcuts: Cmd/Ctrl+B sidebar, F2 rename, Alt+M calculator, Escape dismiss
   useEffect(() => {
@@ -231,53 +230,26 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
     [uid, toast]
   );
 
-  const isDirty = Boolean(
-    selected && (contentDraft !== selected.content || titleDraft.trim() !== selected.title)
-  );
+  // Title & content: multiplayer-safe drafts (per-field merge, compare-and-set saves, local stash).
+  const draft = useDraftSync<NotebookPage, 'title' | 'content'>({
+    scope: 'notebookPages',
+    uid,
+    practiceMode,
+    doc: selected,
+    allDocs: pages,
+    fields: NOTEBOOK_DRAFT_FIELDS,
+    fieldLabels: NOTEBOOK_DRAFT_LABELS,
+    noun: 'page',
+    read: (p) => ({ title: p.title, content: p.content }),
+    label: (p) => p.title,
+    write: (id, patch, expectedRev) => updateNotebookPage(uid, id, patch, { expectedRev }),
+  });
+  const titleDraft = draft.values.title;
+  const contentDraft = draft.values.content;
+  const isDirty = draft.hasUnsavedWork;
 
-  // Quiet debounced autosave while typing
-  useEffect(() => {
-    if (!selected || contentDraft === selected.content) return;
-    const timer = window.setTimeout(() => {
-      void commit(selected, { content: contentDraft });
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [contentDraft, selected, commit]);
-
-  // Register dirty draft flush handler so room switching or tab close never loses recent typing
-  const flushDraftRef = useRef<() => Promise<void>>(async () => {});
-  flushDraftRef.current = async () => {
-    if (!selected) return;
-    const patch: Partial<NotebookPage> = {};
-    if (titleDraft.trim() && titleDraft.trim() !== selected.title) {
-      patch.title = titleDraft.trim();
-    }
-    if (contentDraft !== selected.content) {
-      patch.content = contentDraft;
-    }
-    if (Object.keys(patch).length > 0) {
-      await commit(selected, patch);
-    }
-  };
-
-  useEffect(() => {
-    if (!isDirty) return;
-    return registerDirtyDraft('notebook-draft', () => flushDraftRef.current());
-  }, [isDirty, registerDirtyDraft]);
-
+  // The page being left keeps saving in the background (useDraftSync).
   const handleSelectPage = (nextId: string) => {
-    if (selected && selected.id !== nextId) {
-      const patch: Partial<NotebookPage> = {};
-      if (titleDraft.trim() && titleDraft.trim() !== selected.title) {
-        patch.title = titleDraft.trim();
-      }
-      if (contentDraft !== selected.content) {
-        patch.content = contentDraft;
-      }
-      if (Object.keys(patch).length > 0) {
-        void commit(selected, patch);
-      }
-    }
     setSelectedId(nextId);
   };
 
@@ -372,14 +344,12 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
   }, [activePages, allFolderNames, lowerSearch]);
 
   const headings = useMemo(() => extractMarkdownHeadings(contentDraft), [contentDraft]);
-  const saveLabel = saving ? 'Saving…' : isDirty ? 'Unsaved' : 'Saved';
+  const saveLabel = saving || draft.isSaving ? 'Saving…' : isDirty ? 'Unsaved' : 'Saved';
 
   const handleInsertFromCalc = async (snippet: string) => {
     if (!selected) return;
-    const next = `${contentDraft}${snippet}`;
-    setContentDraft(next);
-    const ok = await commit(selected, { content: next });
-    if (ok) {
+    draft.set('content', `${contentDraft}${snippet}`);
+    if (await draft.flush()) {
       toast({ message: `Inserted formula into "${selected.title}"`, tone: 'success' });
     }
   };
@@ -836,12 +806,8 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                     ref={titleInputRef}
                     type="text"
                     value={titleDraft}
-                    onChange={(e) => setTitleDraft(e.target.value)}
-                    onBlur={() => {
-                      if (titleDraft.trim() && titleDraft.trim() !== selected.title) {
-                        void commit(selected, { title: titleDraft.trim() });
-                      }
-                    }}
+                    onChange={(e) => draft.set('title', e.target.value)}
+                    onBlur={() => void draft.flush()}
                     maxLength={140}
                     className="w-full text-2xl font-semibold tracking-tight bg-transparent text-[#14171C] dark:text-[#ECEFF4] focus:outline-none"
                   />
@@ -878,13 +844,18 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                 </div>
 
                 {/* Shared Markdown Studio Editor */}
+                <DraftConflictNotice
+                  conflicts={draft.conflicts}
+                  labels={NOTEBOOK_DRAFT_LABELS}
+                  mine={draft.values}
+                  onResolve={draft.resolve}
+                />
                 <StudioMarkdownEditor
                   value={contentDraft}
-                  onChange={setContentDraft}
+                  onChange={(next) => draft.set('content', next)}
                   onCommit={(next) => {
-                    if (next !== selected.content) {
-                      void commit(selected, { content: next });
-                    }
+                    draft.set('content', next);
+                    void draft.flush();
                   }}
                   mode={mode}
                   onModeChange={setMode}

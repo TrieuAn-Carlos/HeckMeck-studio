@@ -20,6 +20,8 @@ import { computeTreeKeyAction, isEditableTarget, type FlatTreeRow } from '../../
 import { getTutorialSandboxState, subscribeTutorialSandbox } from '../../lib/tutorialSandboxStore';
 import { extractMarkdownHeadings, type WikiLinkTarget } from '../../lib/markdownMath';
 import { createGameDesignDoc, updateGameDesignDoc } from '../../lib/workspaceService';
+import { useDraftSync } from '../../lib/useDraftSync';
+import { DraftConflictNotice } from '../ui/DraftConflictNotice';
 import {
   GAME_DESIGN_CATEGORIES,
   WORKSPACE_ID,
@@ -56,6 +58,12 @@ interface GameDesignRoomProps {
   onGoForward?: () => void;
   practiceMode?: boolean;
 }
+
+const GDD_DRAFT_FIELDS = {
+  title: { normalize: (v: string) => v.trim(), required: true },
+  content: {},
+};
+const GDD_DRAFT_LABELS = { title: 'Title', content: 'Content' };
 
 const DECISION_OPTIONS: { id: DecisionStatus; label: string; tone: string }[] = [
   { id: 'unverified-draft', label: 'Unverified Draft', tone: 'text-amber-600 dark:text-amber-400' },
@@ -129,8 +137,6 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [mode, setMode] = useState<MarkdownEditorMode>('read');
   const [search, setSearch] = useState('');
-  const [titleDraft, setTitleDraft] = useState('');
-  const [contentDraft, setContentDraft] = useState('');
   const [newImgUrl, setNewImgUrl] = useState('');
   const [addingCat, setAddingCat] = useState<GameDesignCategory | null>(null);
   const [newDocTitle, setNewDocTitle] = useState('');
@@ -183,13 +189,6 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
     ];
   }, [archNodes, canvases]);
 
-  useEffect(() => {
-    if (selected) {
-      setTitleDraft(selected.title);
-      setContentDraft(selected.content);
-    }
-  }, [selected?.id, selected?.rev]);
-
   const commit = useCallback(
     async (docItem: GameDesignDoc, patch: Partial<GameDesignDoc>): Promise<boolean> => {
       setSaving(true);
@@ -216,53 +215,26 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
     [uid, toast]
   );
 
-  const isDirty = Boolean(
-    selected && (contentDraft !== selected.content || titleDraft.trim() !== selected.title)
-  );
+  // Title & content: multiplayer-safe drafts (per-field merge, compare-and-set saves, local stash).
+  const draft = useDraftSync<GameDesignDoc, 'title' | 'content'>({
+    scope: 'gameDesignDocs',
+    uid,
+    practiceMode,
+    doc: selected,
+    allDocs: docs,
+    fields: GDD_DRAFT_FIELDS,
+    fieldLabels: GDD_DRAFT_LABELS,
+    noun: 'design spec',
+    read: (d) => ({ title: d.title, content: d.content }),
+    label: (d) => d.title,
+    write: (id, patch, expectedRev) => updateGameDesignDoc(uid, id, patch, { expectedRev }),
+  });
+  const titleDraft = draft.values.title;
+  const contentDraft = draft.values.content;
+  const isDirty = draft.hasUnsavedWork;
 
-  // Quiet debounced autosave while typing
-  useEffect(() => {
-    if (!selected || contentDraft === selected.content) return;
-    const timer = window.setTimeout(() => {
-      void commit(selected, { content: contentDraft });
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [contentDraft, selected, commit]);
-
-  // Register dirty draft flush handler so room switching or tab close never loses recent typing
-  const flushDraftRef = useRef<() => Promise<void>>(async () => {});
-  flushDraftRef.current = async () => {
-    if (!selected) return;
-    const patch: Partial<GameDesignDoc> = {};
-    if (titleDraft.trim() && titleDraft.trim() !== selected.title) {
-      patch.title = titleDraft.trim();
-    }
-    if (contentDraft !== selected.content) {
-      patch.content = contentDraft;
-    }
-    if (Object.keys(patch).length > 0) {
-      await commit(selected, patch);
-    }
-  };
-
-  useEffect(() => {
-    if (!isDirty) return;
-    return registerDirtyDraft('game-design-draft', () => flushDraftRef.current());
-  }, [isDirty, registerDirtyDraft]);
-
+  // The spec being left keeps saving in the background (useDraftSync).
   const handleSelectDoc = (nextId: string) => {
-    if (selected && selected.id !== nextId) {
-      const patch: Partial<GameDesignDoc> = {};
-      if (titleDraft.trim() && titleDraft.trim() !== selected.title) {
-        patch.title = titleDraft.trim();
-      }
-      if (contentDraft !== selected.content) {
-        patch.content = contentDraft;
-      }
-      if (Object.keys(patch).length > 0) {
-        void commit(selected, patch);
-      }
-    }
     setSelectedId(nextId);
   };
 
@@ -331,7 +303,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
   const headings = useMemo(() => extractMarkdownHeadings(contentDraft), [contentDraft]);
   const lowerSearch = search.trim().toLowerCase();
 
-  const saveLabel = saving ? 'Saving…' : isDirty ? 'Unsaved' : 'Saved';
+  const saveLabel = saving || draft.isSaving ? 'Saving…' : isDirty ? 'Unsaved' : 'Saved';
 
   const visibleSpecRows = useMemo<FlatTreeRow[]>(() => {
     const out: FlatTreeRow[] = [];
@@ -766,12 +738,8 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                     ref={titleInputRef}
                     type="text"
                     value={titleDraft}
-                    onChange={(e) => setTitleDraft(e.target.value)}
-                    onBlur={() => {
-                      if (titleDraft.trim() && titleDraft.trim() !== selected.title) {
-                        void commit(selected, { title: titleDraft.trim() });
-                      }
-                    }}
+                    onChange={(e) => draft.set('title', e.target.value)}
+                    onBlur={() => void draft.flush()}
                     maxLength={140}
                     className="w-full text-2xl font-semibold tracking-tight bg-transparent text-[#14171C] dark:text-[#ECEFF4] focus:outline-none"
                   />
@@ -815,13 +783,18 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                 </div>
 
                 {/* Shared Markdown Studio Editor (Read / Split / Write + Toolbar + / Slash + [[ Links) */}
+                <DraftConflictNotice
+                  conflicts={draft.conflicts}
+                  labels={GDD_DRAFT_LABELS}
+                  mine={draft.values}
+                  onResolve={draft.resolve}
+                />
                 <StudioMarkdownEditor
                   value={contentDraft}
-                  onChange={setContentDraft}
+                  onChange={(next) => draft.set('content', next)}
                   onCommit={(next) => {
-                    if (next !== selected.content) {
-                      void commit(selected, { content: next });
-                    }
+                    draft.set('content', next);
+                    void draft.flush();
                   }}
                   mode={mode}
                   onModeChange={setMode}

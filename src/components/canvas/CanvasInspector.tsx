@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { resolveElementDisplay } from '../../lib/canvasGeometry';
 import { stringArraysEqual } from '../../lib/katexCache';
+import { useMergedDrafts } from '../../lib/useMergedDrafts';
+import { useStudioFeedback } from '../ui/StudioFeedback';
 import { StudioSelect, UML_RELATION_SELECT_OPTIONS, type StudioSelectOption } from './StudioSelect';
 import { useResizablePanel } from '../ui/StudioResizeHandle';
 import type {
@@ -84,32 +86,55 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
     resetWidth: resetInspectorWidth,
   } = useResizablePanel('heckmeck-canvas-inspector-w', 276, 232, 420);
 
-  const [titleVal, setTitleVal] = useState('');
-  const [bodyVal, setBodyVal] = useState('');
-  const [imageUrlVal, setImageUrlVal] = useState('');
-  const [fieldsText, setFieldsText] = useState('');
-  const [methodsText, setMethodsText] = useState('');
-  const [edgeLabel, setEdgeLabel] = useState('');
-  const [srcMult, setSrcMult] = useState('');
-  const [tgtMult, setTgtMult] = useState('');
-
-  useEffect(() => {
-    if (el && disp) {
-      setTitleVal(disp.title);
-      setBodyVal(el.body || '');
-      setImageUrlVal(el.imageUrl || '');
-      setFieldsText(disp.fields.join('\n'));
-      setMethodsText(disp.methods.join('\n'));
-    }
-  }, [el?.id, el?.rev, disp?.title, disp?.fields.length, disp?.methods.length, disp?.linkedNode?.rev]);
-
-  useEffect(() => {
-    if (selectedEdge) {
-      setEdgeLabel(selectedEdge.label || '');
-      setSrcMult(selectedEdge.sourceMultiplicity || '');
-      setTgtMult(selectedEdge.targetMultiplicity || '');
-    }
-  }, [selectedEdge?.id, selectedEdge?.rev]);
+  // Inspector inputs follow live changes (a teammate moving or editing this element) without
+  // wiping what is being typed here. Saves stay last-writer-wins per field on blur.
+  const { toast } = useStudioFeedback();
+  const clashToast = (field: string) =>
+    toast({
+      message: `A teammate also changed ${field} on this item`,
+      description: 'Your edit is kept and replaces theirs when you finish typing.',
+      tone: 'warning',
+    });
+  const [elDrafts, setElDraft] = useMergedDrafts<'title' | 'body' | 'imageUrl' | 'fields' | 'methods'>(
+    el && disp ? `${el.id}:${disp.linkedNode?.id ?? ''}` : null,
+    el && disp
+      ? {
+          title: disp.title,
+          body: el.body || '',
+          imageUrl: el.imageUrl || '',
+          fields: disp.fields.join('\n'),
+          methods: disp.methods.join('\n'),
+        }
+      : null,
+    (f) => clashToast(f === 'imageUrl' ? 'the image URL' : f)
+  );
+  const [edgeDrafts, setEdgeDraft] = useMergedDrafts<'label' | 'srcMult' | 'tgtMult'>(
+    selectedEdge ? selectedEdge.id : null,
+    selectedEdge
+      ? {
+          label: selectedEdge.label || '',
+          srcMult: selectedEdge.sourceMultiplicity || '',
+          tgtMult: selectedEdge.targetMultiplicity || '',
+        }
+      : null,
+    (f) => clashToast(f === 'label' ? 'the label' : 'a multiplicity')
+  );
+  const titleVal = elDrafts.title ?? '';
+  const bodyVal = elDrafts.body ?? '';
+  const imageUrlVal = elDrafts.imageUrl ?? '';
+  const fieldsText = elDrafts.fields ?? '';
+  const methodsText = elDrafts.methods ?? '';
+  const edgeLabel = edgeDrafts.label ?? '';
+  const srcMult = edgeDrafts.srcMult ?? '';
+  const tgtMult = edgeDrafts.tgtMult ?? '';
+  const setTitleVal = (v: string) => setElDraft('title', v);
+  const setBodyVal = (v: string) => setElDraft('body', v);
+  const setImageUrlVal = (v: string) => setElDraft('imageUrl', v);
+  const setFieldsText = (v: string) => setElDraft('fields', v);
+  const setMethodsText = (v: string) => setElDraft('methods', v);
+  const setEdgeLabel = (v: string) => setEdgeDraft('label', v);
+  const setSrcMult = (v: string) => setEdgeDraft('srcMult', v);
+  const setTgtMult = (v: string) => setEdgeDraft('tgtMult', v);
 
   if (!el && !selectedEdge && selectedElements.length <= 1) return null;
 

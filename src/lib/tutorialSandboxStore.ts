@@ -399,7 +399,8 @@ export function prepareTutorialStep(stepId: TutorialStepId): void {
  * Pure in-memory mutations invoked by workspaceService when Practice Mode is active.
  * Guarantees 0 Firestore reads and 0 Firestore writes during onboarding practice.
  */
-export const tutorialSandboxApi = {
+export // Updates mirror Firestore: rev always advances by exactly 1, whatever the caller passed.
+const tutorialSandboxApi = {
   createCanvas(uid: string, name: string, folder: string): string {
     if (!currentState) return makePracticeId('cvs');
     const id = makePracticeId('cvs');
@@ -462,6 +463,7 @@ export const tutorialSandboxApi = {
               ...el,
               ...updates,
               style: updates.style ? { ...el.style, ...updates.style } : el.style,
+              rev: (el.rev || 1) + 1,
               updatedBy: uid,
             }
           : el
@@ -483,7 +485,7 @@ export const tutorialSandboxApi = {
       [canvasId]: list.map((el) => {
         const u = patchMap.get(el.id);
         return u
-          ? { ...el, ...u, style: u.style ? { ...el.style, ...u.style } : el.style, updatedBy: uid }
+          ? { ...el, ...u, style: u.style ? { ...el.style, ...u.style } : el.style, rev: (el.rev || 1) + 1, updatedBy: uid }
           : el;
       }),
     };
@@ -533,7 +535,7 @@ export const tutorialSandboxApi = {
     const list = currentState.edgesByCanvas[canvasId] || [];
     currentState.edgesByCanvas = {
       ...currentState.edgesByCanvas,
-      [canvasId]: list.map((ed) => (ed.id === edgeId ? { ...ed, ...updates, updatedBy: uid } : ed)),
+      [canvasId]: list.map((ed) => (ed.id === edgeId ? { ...ed, ...updates, rev: (ed.rev || 1) + 1, updatedBy: uid } : ed)),
     };
     emit();
   },
@@ -572,7 +574,7 @@ export const tutorialSandboxApi = {
   updateArchitectureNode(uid: string, nodeId: string, updates: Partial<ArchitectureNode>): void {
     if (!currentState) return;
     currentState.archNodes = currentState.archNodes.map((n) =>
-      n.id === nodeId ? { ...n, ...updates, updatedBy: uid } : n
+      n.id === nodeId ? { ...n, ...updates, rev: (n.rev || 1) + 1, updatedBy: uid } : n
     );
     emit();
   },
@@ -594,7 +596,7 @@ export const tutorialSandboxApi = {
   updateGameDesignDoc(uid: string, docId: string, updates: Partial<GameDesignDoc>): void {
     if (!currentState) return;
     currentState.gameDocs = currentState.gameDocs.map((d) =>
-      d.id === docId ? { ...d, ...updates, updatedBy: uid } : d
+      d.id === docId ? { ...d, ...updates, rev: (d.rev || 1) + 1, updatedBy: uid } : d
     );
     emit();
   },
@@ -616,7 +618,7 @@ export const tutorialSandboxApi = {
   updateWorkItem(uid: string, itemId: string, updates: Partial<WorkItem>): void {
     if (!currentState) return;
     currentState.workItems = currentState.workItems.map((w) =>
-      w.id === itemId ? { ...w, ...updates, updatedBy: uid } : w
+      w.id === itemId ? { ...w, ...updates, rev: (w.rev || 1) + 1, updatedBy: uid } : w
     );
     emit();
   },
@@ -638,7 +640,7 @@ export const tutorialSandboxApi = {
   updateNotebookPage(uid: string, pageId: string, updates: Partial<NotebookPage>): void {
     if (!currentState) return;
     currentState.notebookPages = currentState.notebookPages.map((p) =>
-      p.id === pageId ? { ...p, ...updates, updatedBy: uid } : p
+      p.id === pageId ? { ...p, ...updates, rev: (p.rev || 1) + 1, updatedBy: uid } : p
     );
     emit();
   },

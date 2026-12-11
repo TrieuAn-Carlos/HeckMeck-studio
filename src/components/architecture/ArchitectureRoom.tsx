@@ -18,12 +18,13 @@ import {
   X,
 } from 'lucide-react';
 import { db } from '../../lib/firebase';
-import { stringArraysEqual } from '../../lib/katexCache';
 import { extractMarkdownHeadings, type WikiLinkTarget } from '../../lib/markdownMath';
 import { getCachedCanvasData } from '../../lib/studioCache';
 import { computeTreeKeyAction, isEditableTarget, type FlatTreeRow } from '../../lib/studioNavigation';
 import { getTutorialSandboxState } from '../../lib/tutorialSandboxStore';
 import { createArchitectureNode, updateArchitectureNode } from '../../lib/workspaceService';
+import { useDraftSync } from '../../lib/useDraftSync';
+import { DraftConflictNotice } from '../ui/DraftConflictNotice';
 import {
   WORKSPACE_ID,
   type ArchNodeKind,
@@ -55,6 +56,29 @@ interface ArchitectureRoomProps {
   onGoForward?: () => void;
   practiceMode?: boolean;
 }
+
+type ArchDraftKey = 'name' | 'purpose' | 'responsibilities' | 'fields' | 'methods' | 'designNotes';
+
+/** One entry per non-empty trimmed line (how list fields are stored). */
+const splitLines = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean);
+const normalizeLines = (text: string) => splitLines(text).join('\n');
+
+const ARCH_DRAFT_FIELDS = {
+  name: { normalize: (v: string) => v.trim(), required: true },
+  purpose: {},
+  responsibilities: { normalize: normalizeLines },
+  fields: { normalize: normalizeLines },
+  methods: { normalize: normalizeLines },
+  designNotes: {},
+};
+const ARCH_DRAFT_LABELS: Record<ArchDraftKey, string> = {
+  name: 'Name',
+  purpose: 'Purpose',
+  responsibilities: 'Responsibilities',
+  fields: 'Fields',
+  methods: 'Methods',
+  designNotes: 'Design Notes',
+};
 
 const KIND_LABELS: Record<ArchNodeKind, string> = {
   layer: 'Layer',
@@ -138,12 +162,6 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
   }, [addingUnder]);
 
   // Local editable drafts (save on blur or quiet debounce for notes)
-  const [nameDraft, setNameDraft] = useState('');
-  const [purposeDraft, setPurposeDraft] = useState('');
-  const [respText, setRespText] = useState('');
-  const [fieldsText, setFieldsText] = useState('');
-  const [methodsText, setMethodsText] = useState('');
-  const [notesDraft, setNotesDraft] = useState('');
   const [linkedCanvases, setLinkedCanvases] = useState<CanvasMeta[]>([]);
   const [refreshingLinks, setRefreshingLinks] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -198,17 +216,6 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
   useEffect(() => {
     linkedCacheRef.current.clear();
   }, [canvasesSignature]);
-
-  useEffect(() => {
-    if (selected) {
-      setNameDraft(selected.name);
-      setPurposeDraft(selected.purpose);
-      setRespText(selected.responsibilities.join('\n'));
-      setFieldsText(selected.fields.join('\n'));
-      setMethodsText(selected.methods.join('\n'));
-      setNotesDraft(selected.designNotes);
-    }
-  }, [selected?.id, selected?.rev]);
 
   const fetchLinkedCanvases = useCallback(
     async (entityId: string, forceRefresh = false): Promise<CanvasMeta[]> => {
@@ -317,55 +324,47 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
     [uid, toast]
   );
 
-  // Build pending patch across all draft fields so room switches or tab closes never drop edits
-  const buildPendingPatch = useCallback((): Partial<ArchitectureNode> | null => {
-    if (!selected) return null;
-    const patch: Partial<ArchitectureNode> = {};
-    const trimmedName = nameDraft.trim();
-    if (trimmedName && trimmedName !== selected.name) patch.name = trimmedName;
-    if (purposeDraft !== selected.purpose) patch.purpose = purposeDraft;
-    const nextResp = respText.split('\n').map((s) => s.trim()).filter(Boolean);
-    if (!stringArraysEqual(nextResp, selected.responsibilities)) patch.responsibilities = nextResp;
-    const nextFields = fieldsText.split('\n').map((s) => s.trim()).filter(Boolean);
-    if (!stringArraysEqual(nextFields, selected.fields)) patch.fields = nextFields;
-    const nextMethods = methodsText.split('\n').map((s) => s.trim()).filter(Boolean);
-    if (!stringArraysEqual(nextMethods, selected.methods)) patch.methods = nextMethods;
-    if (notesDraft !== selected.designNotes) patch.designNotes = notesDraft;
-    return Object.keys(patch).length > 0 ? patch : null;
-  }, [selected, nameDraft, purposeDraft, respText, fieldsText, methodsText, notesDraft]);
+  // Spec fields: multiplayer-safe drafts (per-field merge, compare-and-set saves, local stash).
+  // Every field autosaves after a short pause, so an autosave of one field can never reset
+  // another field that is still being typed.
+  const draft = useDraftSync<ArchitectureNode, ArchDraftKey>({
+    scope: 'architectureNodes',
+    uid,
+    practiceMode,
+    doc: selected,
+    allDocs: nodes,
+    fields: ARCH_DRAFT_FIELDS,
+    fieldLabels: ARCH_DRAFT_LABELS,
+    noun: 'entity',
+    read: (n) => ({
+      name: n.name,
+      purpose: n.purpose,
+      responsibilities: n.responsibilities.join('\n'),
+      fields: n.fields.join('\n'),
+      methods: n.methods.join('\n'),
+      designNotes: n.designNotes,
+    }),
+    label: (n) => n.name,
+    write: (id, patch, expectedRev) => {
+      const out: Partial<ArchitectureNode> = {};
+      if (patch.name !== undefined) out.name = patch.name;
+      if (patch.purpose !== undefined) out.purpose = patch.purpose;
+      if (patch.designNotes !== undefined) out.designNotes = patch.designNotes;
+      if (patch.responsibilities !== undefined) out.responsibilities = splitLines(patch.responsibilities);
+      if (patch.fields !== undefined) out.fields = splitLines(patch.fields);
+      if (patch.methods !== undefined) out.methods = splitLines(patch.methods);
+      return updateArchitectureNode(uid, id, out, { expectedRev });
+    },
+  });
+  const nameDraft = draft.values.name;
+  const purposeDraft = draft.values.purpose;
+  const respText = draft.values.responsibilities;
+  const fieldsText = draft.values.fields;
+  const methodsText = draft.values.methods;
+  const notesDraft = draft.values.designNotes;
 
-  const hasUnsavedDraft = useMemo(() => buildPendingPatch() !== null, [buildPendingPatch]);
-
-  const flushPendingRef = useRef<() => Promise<void>>(async () => {});
-  flushPendingRef.current = async () => {
-    if (!selected) return;
-    const patch = buildPendingPatch();
-    if (patch) {
-      await commitUpdate(selected, patch);
-    }
-  };
-
-  useEffect(() => {
-    if (!hasUnsavedDraft) return;
-    return registerDirtyDraft('architecture-spec-draft', () => flushPendingRef.current());
-  }, [hasUnsavedDraft, registerDirtyDraft]);
-
-  // Quiet debounced autosave for Design Notes
-  useEffect(() => {
-    if (!selected || notesDraft === selected.designNotes) return;
-    const timer = window.setTimeout(() => {
-      void commitUpdate(selected, { designNotes: notesDraft });
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [notesDraft, selected, commitUpdate]);
-
+  // The entity being left keeps saving in the background (useDraftSync).
   const handleSelectEntity = (nextId: string) => {
-    if (selected && selected.id !== nextId) {
-      const patch = buildPendingPatch();
-      if (patch) {
-        void commitUpdate(selected, patch);
-      }
-    }
     onSelectNode(nextId);
     setViewMode('spec');
   };
@@ -733,9 +732,9 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
   };
 
   const notesHeadings = useMemo(() => extractMarkdownHeadings(notesDraft), [notesDraft]);
-  const notesSaveState: 'saved' | 'dirty' | 'saving' = saving
+  const notesSaveState: 'saved' | 'dirty' | 'saving' = saving || draft.isSaving
     ? 'saving'
-    : selected && notesDraft !== selected.designNotes
+    : draft.hasUnsavedWork
     ? 'dirty'
     : 'saved';
 
@@ -1136,12 +1135,8 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                       type="text"
                       data-tour="arch-name-input"
                       value={nameDraft}
-                      onChange={(e) => setNameDraft(e.target.value)}
-                      onBlur={() => {
-                        if (nameDraft.trim() && nameDraft.trim() !== selected.name) {
-                          void commitUpdate(selected, { name: nameDraft.trim() });
-                        }
-                      }}
+                      onChange={(e) => draft.set('name', e.target.value)}
+                      onBlur={() => void draft.flush()}
                       maxLength={120}
                       className="flex-1 text-xl font-semibold font-mono tracking-tight bg-transparent text-[#14171C] dark:text-[#ECEFF4] focus:outline-none focus:border-b focus:border-blue-500"
                     />
@@ -1223,6 +1218,13 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                   </div>
                 </div>
 
+                <DraftConflictNotice
+                  conflicts={draft.conflicts}
+                  labels={ARCH_DRAFT_LABELS}
+                  mine={draft.values}
+                  onResolve={draft.resolve}
+                />
+
                 {/* Purpose */}
                 <div>
                   <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
@@ -1231,12 +1233,8 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                   <textarea
                     rows={2}
                     value={purposeDraft}
-                    onChange={(e) => setPurposeDraft(e.target.value)}
-                    onBlur={() => {
-                      if (purposeDraft !== selected.purpose) {
-                        void commitUpdate(selected, { purpose: purposeDraft });
-                      }
-                    }}
+                    onChange={(e) => draft.set('purpose', e.target.value)}
+                    onBlur={() => void draft.flush()}
                     maxLength={600}
                     placeholder="Concise statement of why this entity exists in the Heckmeck architecture…"
                     className="w-full px-3 py-2 text-sm rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
@@ -1251,13 +1249,8 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                   <textarea
                     rows={3}
                     value={respText}
-                    onChange={(e) => setRespText(e.target.value)}
-                    onBlur={() => {
-                      const arr = respText.split('\n').map((s) => s.trim()).filter(Boolean);
-                      if (!stringArraysEqual(arr, selected.responsibilities)) {
-                        void commitUpdate(selected, { responsibilities: arr });
-                      }
-                    }}
+                    onChange={(e) => draft.set('responsibilities', e.target.value)}
+                    onBlur={() => void draft.flush()}
                     placeholder="Validate legal die selections&#10;Resolve tile stealing priority"
                     className="w-full px-3 py-2 text-sm rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
                   />
@@ -1272,13 +1265,8 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                     <textarea
                       rows={6}
                       value={fieldsText}
-                      onChange={(e) => setFieldsText(e.target.value)}
-                      onBlur={() => {
-                        const arr = fieldsText.split('\n').map((s) => s.trim()).filter(Boolean);
-                        if (!stringArraysEqual(arr, selected.fields)) {
-                          void commitUpdate(selected, { fields: arr });
-                        }
-                      }}
+                      onChange={(e) => draft.set('fields', e.target.value)}
+                      onBlur={() => void draft.flush()}
                       placeholder="- grill: Grill&#10;- activePlayerIndex: int"
                       className="w-full px-3 py-2 text-xs font-mono rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
                     />
@@ -1291,13 +1279,8 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                       rows={6}
                       data-tour="arch-methods-input"
                       value={methodsText}
-                      onChange={(e) => setMethodsText(e.target.value)}
-                      onBlur={() => {
-                        const arr = methodsText.split('\n').map((s) => s.trim()).filter(Boolean);
-                        if (!stringArraysEqual(arr, selected.methods)) {
-                          void commitUpdate(selected, { methods: arr });
-                        }
-                      }}
+                      onChange={(e) => draft.set('methods', e.target.value)}
+                      onBlur={() => void draft.flush()}
                       placeholder="+ selectFace(DieFace face): TurnResult&#10;+ resolveBust(): void"
                       className="w-full px-3 py-2 text-xs font-mono rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
                     />
@@ -1419,11 +1402,10 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                     label="Design Notes"
                     saveState={notesSaveState}
                     value={notesDraft}
-                    onChange={setNotesDraft}
+                    onChange={(next) => draft.set('designNotes', next)}
                     onCommit={(next) => {
-                      if (next !== selected.designNotes) {
-                        void commitUpdate(selected, { designNotes: next });
-                      }
+                      draft.set('designNotes', next);
+                      void draft.flush();
                     }}
                     mode={notesMode}
                     onModeChange={setNotesMode}
