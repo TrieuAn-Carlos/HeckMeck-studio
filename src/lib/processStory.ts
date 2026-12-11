@@ -14,7 +14,7 @@ interface Sources {
 // A short source excerpt, never a generated rationale. Skip headings, images and fenced examples.
 function excerpt(text: string) {
   const clean = text.replace(/```[\s\S]*?```/g, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .split('\n').map(line => line.trim()).filter(line => line && !/^#|^\|/.test(line))
+    .split('\n').map(line => line.trim()).filter(line => line && !/^(#|\||> \[!|> Unverified Draft|As a player, I want …)/.test(line))
     .map(line => line.replace(/^[-*>]\s+/, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
       .replace(/\*\*|`|\[\[|\]\]/g, ''));
   const summary = clean[0]?.length >= 60 ? clean[0] : clean.join(' ');

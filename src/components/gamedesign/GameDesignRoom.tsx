@@ -272,7 +272,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
     }
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = newDocTitle.trim();
     if (!addingCat || !trimmed) return;
@@ -281,7 +281,9 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
         category: addingCat,
         title: trimmed,
         decisionStatus: 'unverified-draft',
-        content: `> [!NOTE]\n> Unverified Draft — Edit freely and mark as Confirmed once all three teammates agree.\n\n## Overview\n\n`,
+        content: new FormData(e.currentTarget).has('story')
+          ? '## Player goal\n\nAs a player, I want … so that …\n\n## Example turn\n\n## Edge case\n\n## Design choice and rationale\n'
+          : `> [!NOTE]\n> Unverified Draft — Edit freely and mark as Confirmed once all three teammates agree.\n\n## Overview\n\n`,
         referenceImages: [],
         embeddedCanvasIds: [],
         linkedArchIds: [],
@@ -528,6 +530,9 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                         placeholder="Spec title…"
                         className="w-full px-2 py-1 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
                       />
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                        <input type="checkbox" name="story" /> User story outline
+                      </label>
                       <div className="flex gap-1.5">
                         <button
                           type="submit"

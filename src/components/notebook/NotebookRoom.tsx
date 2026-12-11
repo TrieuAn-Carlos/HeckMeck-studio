@@ -288,7 +288,7 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
     }
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = newTitle.trim();
     if (!trimmed) return;
@@ -297,7 +297,11 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
         folder: newFolder.trim() || 'Design Discussions',
         title: trimmed,
         kind: newKind,
-        content: '',
+        content: new FormData(e.currentTarget).has('outline')
+          ? newKind === 'adr'
+            ? '## Decision and rationale\n\n## Alternatives considered\n\n## Consequences\n'
+            : '## Agreed today\n\n## Open questions\n\n## Next steps and owners\n'
+          : '',
         embeddedCanvasIds: [],
         linkedArchIds: [],
       });
@@ -526,6 +530,12 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                 ariaLabel="Notebook folder"
                 options={allFolderNames.map((f) => ({ value: f, label: f }))}
               />
+              {(newKind === 'note' || newKind === 'adr') && (
+                <label key={newKind} className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                  <input type="checkbox" name="outline" />
+                  {newKind === 'adr' ? 'Decision outline' : 'Meeting outline'}
+                </label>
+              )}
               <div className="flex items-center gap-1.5">
                 <div className="flex-1 min-w-0">
                   <StudioSelect<NotebookPageKind>
