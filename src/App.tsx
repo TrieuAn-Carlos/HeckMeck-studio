@@ -1193,6 +1193,9 @@ function StudioApp() {
             archNodes={effectiveArchNodes}
             isDark={isDark}
             onOpenArchEntity={handleOpenArchEntity}
+            members={effectiveMembers}
+            practiceItems={practiceState?.workItems}
+            onOpenTask={handleOpenWorkItem}
             onToggleStudioNav={handleToggleCanvasMenu}
             canGoBack={canGoBack}
             canGoForward={canGoForward}

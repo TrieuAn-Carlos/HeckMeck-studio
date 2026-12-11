@@ -96,8 +96,11 @@ import {
   type EdgeRelationType,
   type ElementConflict,
   type LocalViewport,
+  type WorkItem,
+  type WorkspaceMember,
 } from '../../types/studio';
 import { CanvasElementsLayer } from './CanvasElementsLayer';
+import { CanvasTasks } from './CanvasTasks';
 import { CanvasInspector } from './CanvasInspector';
 import {
   StudioSelect,
@@ -128,6 +131,9 @@ interface CanvasWorkspaceProps {
   archNodes: ArchitectureNode[];
   isDark: boolean;
   onOpenArchEntity: (archId: string) => void;
+  members: WorkspaceMember[];
+  practiceItems?: WorkItem[];
+  onOpenTask: (id: string) => void;
   onToggleStudioNav: () => void;
   canGoBack?: boolean;
   canGoForward?: boolean;
@@ -346,7 +352,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   archNodes,
   isDark,
   onOpenArchEntity,
-  onToggleStudioNav,
+  onToggleStudioNav, members, practiceItems, onOpenTask,
   canGoBack = false,
   canGoForward = false,
   onGoBack,
@@ -2893,6 +2899,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           )}
         </aside>
       )}
+
+      {effectiveCanvasId && <CanvasTasks canvasId={effectiveCanvasId} members={members}
+        practiceItems={practiceItems} openTask={onOpenTask}
+        selected={!distractionFree && !explorerOpen && !editingId && selectedElements.length === 1 ? selectedElements[0] : undefined} />}
 
       {/* Progressive-Disclosure Floating Contextual Inspector (ONLY shown when selected & opened) */}
       {!distractionFree && inspectorOpen && (
