@@ -660,6 +660,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] shrink-0">
             Work Division
           </span>
+          <div data-tour="work-view-switch">
           <StudioSegmentedControl<'board' | 'members' | 'deps'>
             value={view}
             onChange={setView}
@@ -670,6 +671,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
               { id: 'deps', label: 'Dependencies' },
             ]}
           />
+          </div>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">

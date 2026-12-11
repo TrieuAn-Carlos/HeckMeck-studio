@@ -9,6 +9,7 @@
  * Uses an in-memory FirestoreRestClient harness so tests NEVER modify live production data.
  */
 import assert from 'node:assert/strict';
+import type { TutorialContext } from '../src/components/tutorial/tutorialSteps';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -892,8 +893,12 @@ async function runTests() {
 
   // --- TEST 7: In-App Vietnamese Tutorial Practice Mode Isolation Audit ---
   const tutorialFiles = [
-    'src/lib/tutorialSandboxStore.ts',
+    'src/components/tutorial/tutorialSteps.ts',
+    'src/components/tutorial/tutorialMeta.ts',
+    'src/components/tutorial/useTutorialTarget.ts',
+    'src/components/tutorial/TutorialTransitionCard.tsx',
     'src/components/tutorial/GameTutorialOverlay.tsx',
+    'src/lib/tutorialSandboxStore.ts',
   ];
   for (const relFile of tutorialFiles) {
     const src = fs.readFileSync(path.resolve(process.cwd(), relFile), 'utf8');
@@ -903,7 +908,111 @@ async function runTests() {
     );
     assert(!/\bMCP\b|\bAI\b/i.test(src), `${relFile} MUST NOT mention AI or MCP`);
   }
-  pass('In-app Vietnamese spotlight tutorial & client practice store verified 100% isolated from Firestore and free of AI/MCP mentions');
+  const stepsModule = await import('../src/components/tutorial/tutorialSteps');
+  const store = await import('../src/lib/tutorialSandboxStore');
+  const { TUTORIAL_STEPS } = stepsModule;
+  assert.equal(stepsModule.countUnfinishedSkipped(new Set(['canvas-create', 'canvas-connect', 'to-architecture']), new Set(['canvas-connect'])), 1);
+  assert.equal(new Set(TUTORIAL_STEPS.map((step) => step.id)).size, TUTORIAL_STEPS.length);
+  assert.equal(TUTORIAL_STEPS.filter((step) => step.kind === 'action' || step.kind === 'look').length, 12);
+  assert.deepEqual(new Set(TUTORIAL_STEPS.filter((step) => step.kind === 'action' || step.kind === 'look').map((step) => step.chapter)), new Set(['canvas', 'architecture', 'game-design', 'work', 'notebook', 'tips']));
+  const roomTransitions = ['to-architecture', 'to-game-design', 'to-work', 'to-notebook'];
+  assert.equal(TUTORIAL_STEPS.filter((step) => step.kind === 'transition').length, 4);
+  assert.deepEqual(TUTORIAL_STEPS.filter((step) => step.kind === 'transition').map((step) => step.id), roomTransitions);
+  for (let i = 1; i < TUTORIAL_STEPS.length; i++) {
+    const before = TUTORIAL_STEPS[i - 1];
+    const after = TUTORIAL_STEPS[i];
+    if (before.room !== after.room && before.id !== 'arch-sync') {
+      assert(after.kind === 'transition' || before.kind === 'transition', `Room change at ${after.id} needs a transition`);
+    }
+  }
+  const hookSources = [
+    'src/App.tsx',
+    ...fs.readdirSync('src/components', { recursive: true }).filter((name) => typeof name === 'string' && /\.tsx?$/.test(name) && !name.startsWith('tutorial/')).map((name) => `src/components/${name}`),
+  ].map((file) => fs.readFileSync(file, 'utf8')).join('\n');
+  const stepSource = fs.readFileSync('src/components/tutorial/tutorialSteps.ts', 'utf8');
+  for (const [, hook] of stepSource.matchAll(/target\('([^']+)'\)/g)) {
+    assert(hookSources.includes(`"${hook}"`) || hookSources.includes(`'${hook}'`), `Missing tour hook ${hook}`);
+  }
+  assert(hookSources.includes('data-tour-element={el.id}'));
+  const fakeProbe = { has: () => false, attr: (_selector: string, name: string) => name === 'textContent' ? 'Board' : null };
+  for (const step of TUTORIAL_STEPS) {
+    if (step.kind !== 'action') continue;
+    store.startTutorialSandbox('test_user', 'Bạn');
+    store.prepareTutorialStep(step.id);
+    const baseline = { ...store.getTutorialSandboxState()! };
+    const context: TutorialContext = {
+      sandbox: store.getTutorialSandboxState()!, baseline, activeRoom: step.room,
+      activeCanvasId: store.TUTORIAL_CANVAS_ID, commandOpen: false, paletteWasOpened: false,
+      completed: new Set(), probe: fakeProbe,
+    };
+    assert.equal(step.isDone?.(context), false, `${step.id} must start unfinished`);
+    const uid = context.sandbox.uid;
+    switch (step.id) {
+      case 'canvas-create': {
+        const sample = context.sandbox.elementsByCanvas[store.TUTORIAL_CANVAS_ID][0];
+        store.tutorialSandboxApi.createCanvasElement(uid, store.TUTORIAL_CANVAS_ID, { ...sample, id: 'tut_el_test_new', archEntityId: '' });
+        break;
+      }
+      case 'canvas-connect':
+        store.tutorialSandboxApi.createCanvasEdge(uid, store.TUTORIAL_CANVAS_ID, {
+          id: 'tut_edge_test', sourceId: 'tut_el_diceroller', targetId: 'tut_el_new_class',
+          sourceAnchor: 'right', targetAnchor: 'left', relationType: 'association', routing: 'orthogonal',
+          label: '', sourceMultiplicity: '', targetMultiplicity: '', rev: 1,
+        });
+        break;
+      case 'canvas-link':
+        store.tutorialSandboxApi.updateCanvasElement(uid, store.TUTORIAL_CANVAS_ID, 'tut_el_new_class', { archEntityId: store.TUTORIAL_ARCH_TURN_ID });
+        break;
+      case 'arch-edit': {
+        const id = store.resolveArchFocus(context.sandbox);
+        store.tutorialSandboxApi.updateArchitectureNode(uid, id, { methods: ['+ resetTurn(): void'] });
+        break;
+      }
+      case 'arch-sync': context.activeRoom = 'canvas'; break;
+      case 'gdd-status': store.tutorialSandboxApi.updateGameDesignDoc(uid, 'tut_gdd_rules', { decisionStatus: 'confirmed' }); break;
+      case 'work-status': store.tutorialSandboxApi.updateWorkItem(uid, store.TUTORIAL_WORK_MINE_ID, { status: 'in-progress' }); break;
+      case 'work-views': context.probe = { ...fakeProbe, attr: (_selector: string, name: string) => name === 'textContent' ? 'Dependencies' : null }; break;
+      case 'note-create':
+        store.tutorialSandboxApi.createNotebookPage(uid, { folder: 'Design Discussions', title: 'Test', kind: 'note', content: '', embeddedCanvasIds: [], linkedArchIds: [] });
+        break;
+      case 'note-write': store.tutorialSandboxApi.updateNotebookPage(uid, 'tut_note_1', { content: 'Test content' }); break;
+      case 'palette': context.paletteWasOpened = true; break;
+    }
+    context.sandbox = store.getTutorialSandboxState()!;
+    assert.equal(step.isDone?.(context), true, `${step.id} must complete after its action`);
+    store.stopTutorialSandbox();
+  }
+  for (const [stepId, field, id] of [
+    ['canvas-create', 'canvases', store.TUTORIAL_CANVAS_ID],
+    ['arch-edit', 'archNodes', store.TUTORIAL_ARCH_DICE_ID],
+    ['gdd-status', 'gameDocs', 'tut_gdd_rules'],
+    ['work-status', 'workItems', store.TUTORIAL_WORK_MINE_ID],
+    ['note-write', 'notebookPages', 'tut_note_1'],
+  ] as const) {
+    store.startTutorialSandbox('test_user', 'Bạn');
+    const state = store.getTutorialSandboxState()!;
+    const list = state[field] as { id: string; archived: boolean }[];
+    list.find((item) => item.id === id)!.archived = true;
+    store.prepareTutorialStep(stepId);
+    assert.equal((store.getTutorialSandboxState()![field] as { id: string; archived: boolean }[]).find((item) => item.id === id)?.archived, false);
+    store.stopTutorialSandbox();
+  }
+  store.startTutorialSandbox('test_user', 'Bạn');
+  store.tutorialSandboxApi.deleteCanvasElementsAndEdges(store.TUTORIAL_CANVAS_ID, ['tut_el_diceroller'], []);
+  store.prepareTutorialStep('canvas-connect');
+  assert((store.getTutorialSandboxState()!.elementsByCanvas[store.TUTORIAL_CANVAS_ID] || []).some((element) => element.id === 'tut_el_diceroller'));
+  assert((store.getTutorialSandboxState()!.elementsByCanvas[store.TUTORIAL_CANVAS_ID] || []).filter((element) => element.kind.startsWith('uml-')).length >= 2);
+  store.stopTutorialSandbox();
+  const serviceSource = fs.readFileSync('src/lib/workspaceService.ts', 'utf8');
+  for (const fn of ['updateCanvasMeta', 'deleteCanvasPermanent', 'createCanvasElement', 'updateCanvasElement', 'batchUpdateCanvasElements', 'deleteCanvasElementsAndEdges', 'createCanvasEdge', 'updateCanvasEdge', 'deleteCanvasEdge', 'updateArchitectureNode', 'deleteArchitectureNode', 'updateGameDesignDoc', 'deleteGameDesignDoc', 'updateWorkItem', 'deleteWorkItem', 'updateNotebookPage', 'deleteNotebookPage']) {
+    const start = serviceSource.indexOf(`export async function ${fn}(`);
+    assert(start >= 0, `Missing ${fn}`);
+    const end = serviceSource.indexOf('export async function ', start + 1);
+    assert(serviceSource.slice(start, end < 0 ? undefined : end).includes('isPracticeId('), `${fn} needs an id guard`);
+  }
+  assert(store.isPracticeId('tut_test'));
+  assert(!store.isPracticeId('cvs_test'));
+  pass('Tutorial steps, hooks, sandbox preparation, storage isolation, and delayed-write guards verified');
 
   console.log(`\nALL ${results.length} AUTOMATED VERIFICATION CHECKS PASSED.`);
 }

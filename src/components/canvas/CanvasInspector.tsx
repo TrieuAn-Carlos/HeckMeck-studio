@@ -28,6 +28,7 @@ import type {
 } from '../../types/studio';
 
 interface CanvasInspectorProps {
+  practiceMode?: boolean;
   selectedElements: CanvasElement[];
   selectedEdge: CanvasEdge | null;
   archNodes: ArchitectureNode[];
@@ -56,6 +57,7 @@ const ANCHOR_OPTIONS: StudioSelectOption<AnchorSide>[] = [
 ];
 
 export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
+  practiceMode = false,
   selectedElements,
   selectedEdge,
   archNodes,
@@ -160,7 +162,7 @@ export const CanvasInspector: React.FC<CanvasInspectorProps> = ({
     <aside
       onPointerDown={(e) => e.stopPropagation()}
       style={{ width: `${inspectorWidth}px` }}
-      className="studio-drawer-right-in studio-glass-strong fixed top-14 right-3 bottom-16 z-30 flex flex-col rounded-[14px] overflow-hidden"
+      className={`studio-drawer-right-in studio-glass-strong fixed ${practiceMode ? 'top-[92px]' : 'top-14'} right-3 bottom-16 z-30 flex flex-col rounded-[14px] overflow-hidden`}
     >
       {/* Left-edge drag handle to resize inspector (double-click to reset) */}
       <div

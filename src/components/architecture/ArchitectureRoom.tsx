@@ -1395,9 +1395,10 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                     </p>
                   ) : (
                     <div className="flex flex-wrap gap-3">
-                      {linkedCanvases.map((c) => (
+                      {linkedCanvases.map((c, index) => (
                         <button
                           key={c.id}
+                          data-tour={index === 0 ? 'arch-linked-canvas' : undefined}
                           type="button"
                           onClick={() => onOpenCanvas(c.id)}
                           className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"

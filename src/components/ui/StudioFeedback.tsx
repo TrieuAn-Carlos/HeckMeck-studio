@@ -40,6 +40,7 @@ export type DirtyFlushFn = () => Promise<void> | void;
 interface StudioFeedbackContextValue {
   toast: (opts: ToastOptions) => string;
   dismissToast: (id: string) => void;
+  clearToasts: () => void;
   confirm: (opts: ConfirmOptions) => Promise<boolean>;
   setToastOffsetBottom: (px: number) => void;
   registerDirtyDraft: (id: string, flush: DirtyFlushFn) => () => void;
@@ -127,6 +128,14 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
+  const clearToasts = useCallback(() => {
+    timersRef.current.forEach((timer) => window.clearTimeout(timer));
+    timersRef.current.clear();
+    pausedRef.current.clear();
+    setToasts([]);
+    setActionBusyId(null);
+  }, []);
+
   const scheduleDismiss = useCallback(
     (id: string, ms: number) => {
       const existing = timersRef.current.get(id);
@@ -210,6 +219,7 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
       value={{
         toast,
         dismissToast,
+        clearToasts,
         confirm,
         setToastOffsetBottom: setBottomOffset,
         registerDirtyDraft,
@@ -359,6 +369,7 @@ export function useStudioFeedback(): StudioFeedbackContextValue {
     return {
       toast: () => '',
       dismissToast: () => {},
+      clearToasts: () => {},
       confirm: async () => true,
       setToastOffsetBottom: () => {},
       registerDirtyDraft: () => () => {},

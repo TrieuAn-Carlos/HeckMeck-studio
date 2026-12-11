@@ -617,6 +617,7 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
 
       {/* Textarea */}
       <textarea
+        data-tour="markdown-textarea"
         ref={textareaRef}
         value={value}
         onChange={(e) => {

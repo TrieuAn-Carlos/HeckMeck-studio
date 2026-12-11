@@ -2478,6 +2478,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       {!distractionFree && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
+          data-tour="canvas-utility-bar"
           className={`studio-glass fixed right-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-[11px] ${
             practiceMode ? 'top-12' : 'top-3'
           }`}
@@ -2775,6 +2776,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       {/* Progressive-Disclosure Floating Contextual Inspector (ONLY shown when selected & opened) */}
       {!distractionFree && inspectorOpen && (
         <CanvasInspector
+          practiceMode={practiceMode}
           selectedElements={selectedElements}
           selectedEdge={selectedEdge}
           archNodes={archNodes}

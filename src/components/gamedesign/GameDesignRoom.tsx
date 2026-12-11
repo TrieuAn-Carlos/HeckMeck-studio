@@ -795,7 +795,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                     <span className="text-[#5B6370] dark:text-[#8E98A8]" aria-hidden="true">
                       ·
                     </span>
-                    <div className="inline-flex items-center gap-1">
+                    <div data-tour="gdd-status-group" className="inline-flex items-center gap-1">
                       {DECISION_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}

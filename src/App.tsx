@@ -34,25 +34,34 @@ import { clearStudioCache } from './lib/studioCache';
 import {
   broadcastAuthSync,
   clearUserLocalSessionData,
+  clearTutorialChapter,
+  consumeInterruptedTutorial,
   getLastSignedInUid,
   hasCompletedTutorial,
   hasVisitedWorkspace,
   loadUserResumeState,
+  loadTutorialChapter,
   markTutorialCompleted,
   markWorkspaceVisited,
   saveUserResumeState,
+  saveTutorialChapter,
+  setTutorialActive,
   setLastSignedInUid,
   subscribeAuthSync,
   type UserResumeState,
 } from './lib/userSessionPrefs';
 import {
   TUTORIAL_CANVAS_ID,
+  clearTutorialViewports,
+  getTutorialSandboxState,
   resetTutorialSandbox,
   startTutorialSandbox,
   stopTutorialSandbox,
   subscribeTutorialSandbox,
   type TutorialSandboxState,
 } from './lib/tutorialSandboxStore';
+import type { TutorialChapter } from './components/tutorial/tutorialSteps';
+import { TUTORIAL_CHAPTER_ROOMS, TUTORIAL_ROOM_NAMES } from './components/tutorial/tutorialMeta';
 import { fetchWorkspace, seedHeckmeckDraftStarter } from './lib/workspaceService';
 import {
   AUTHORIZED_MCP_EMAIL,
@@ -99,11 +108,12 @@ const loadGameTutorialOverlay = () =>
 const loadOwnerMcpPanel = () =>
   import('./components/mcp/OwnerMcpPanel').then((m) => ({ default: m.OwnerMcpPanel }));
 
-function preloadRoomChunk(room: StudioRoom) {
-  if (room === 'architecture') loadArchitectureRoom();
-  else if (room === 'game-design') loadGameDesignRoom();
-  else if (room === 'work') loadWorkDivisionRoom();
-  else if (room === 'notebook') loadNotebookRoom();
+function preloadRoomChunk(room: StudioRoom): Promise<void> {
+  if (room === 'architecture') return loadArchitectureRoom().then(() => {});
+  if (room === 'game-design') return loadGameDesignRoom().then(() => {});
+  if (room === 'work') return loadWorkDivisionRoom().then(() => {});
+  if (room === 'notebook') return loadNotebookRoom().then(() => {});
+  return Promise.resolve();
 }
 
 // Code-split secondary rooms, modals, in-app tutorial HUD, and owner-only MCP console
@@ -159,11 +169,13 @@ function StudioApp() {
   const [selectedNotebookId, setSelectedNotebookId] = useState<string | null>(null);
   const [savedResume, setSavedResume] = useState<UserResumeState | null>(null);
   const [practiceState, setPracticeState] = useState<TutorialSandboxState | null>(null);
+  const [practiceViewKey, setPracticeViewKey] = useState(0);
+  const [savedChapter, setSavedChapter] = useState<TutorialChapter | null>(null);
   const [tutorialDone, setTutorialDone] = useState(false);
   const [mcpConsoleOpen, setMcpConsoleOpen] = useState(false);
   const [unsyncedSignOutPrompt, setUnsyncedSignOutPrompt] = useState(false);
 
-  const { toast, setToastOffsetBottom, flushDirtyDrafts } = useStudioFeedback();
+  const { toast, clearToasts, setToastOffsetBottom, flushDirtyDrafts } = useStudioFeedback();
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandInitialQuery, setCommandInitialQuery] = useState('');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -173,8 +185,10 @@ function StudioApp() {
 
   const [themePref, setThemePrefState] = useState<ThemePreference>(() => {
     if (typeof window === 'undefined') return 'dark';
-    const saved = localStorage.getItem('heckmeck-theme');
-    if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    try {
+      const saved = localStorage.getItem('heckmeck-theme');
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    } catch { /* Storage is optional. */ }
     return 'dark';
   });
   const [systemDark, setSystemDark] = useState<boolean>(() =>
@@ -197,6 +211,9 @@ function StudioApp() {
     workItemId: string | null;
     notebookId: string | null;
   } | null>(null);
+  const tutorialNavigationRunRef = useRef(0);
+  const roomNavigationRunRef = useRef(0);
+  const startPracticeRef = useRef<() => void>(() => {});
 
   const practiceMode = Boolean(practiceState?.active);
 
@@ -250,8 +267,8 @@ function StudioApp() {
 
   // Raise floating toast stack above bottom-right Canvas viewport bar when on Design Canvas
   useEffect(() => {
-    setToastOffsetBottom(activeRoom === 'canvas' ? 56 : 18);
-  }, [activeRoom, setToastOffsetBottom]);
+    setToastOffsetBottom(practiceMode ? 264 : activeRoom === 'canvas' ? 56 : 18);
+  }, [activeRoom, practiceMode, setToastOffsetBottom]);
 
   const openCommandPalette = useCallback((initial = '') => {
     setShortcutsOpen(false);
@@ -341,6 +358,12 @@ function StudioApp() {
   useEffect(() => {
     testConnection().then((res) => setOffline(res.offline || (typeof navigator !== 'undefined' && !navigator.onLine)));
     const unsub = onAuthStateChanged(auth, (nextUser) => {
+      const currentPractice = getTutorialSandboxState();
+      if (currentPractice && (!nextUser || nextUser.uid !== currentPractice.uid)) {
+        clearToasts();
+        setTutorialActive(currentPractice.uid, false);
+        stopTutorialSandbox();
+      }
       const prevUid = getLastSignedInUid();
       if (nextUser?.uid && prevUid && prevUid !== nextUser.uid) {
         // Account switch detected on same browser: isolate in-memory caches immediately
@@ -354,7 +377,7 @@ function StudioApp() {
       setAuthReady(true);
     });
     return unsub;
-  }, []);
+  }, [clearToasts]);
 
   // Check workspace existence & membership on sign-in (with UID-verified cache isolation)
   useEffect(() => {
@@ -390,6 +413,14 @@ function StudioApp() {
     () => Boolean(user && workspace && workspace.memberUids.includes(user.uid)),
     [user, workspace]
   );
+
+  useEffect(() => {
+    if (!user?.uid || !isMember) return;
+    setSavedChapter(loadTutorialChapter(user.uid));
+    if (consumeInterruptedTutorial(user.uid)) {
+      toast({ message: 'Phiên thực hành đã dừng khi tải lại trang.', action: { label: 'Tiếp tục', onClick: () => startPracticeRef.current() } });
+    }
+  }, [user?.uid, isMember, toast]);
 
   // Strict single-account owner check (UI gate only — real security is enforced on server + Firestore rules)
   const isMcpOwner = useMemo(
@@ -501,10 +532,7 @@ function StudioApp() {
   useEffect(() => {
     if (!isMember) return;
     const warm = () => {
-      loadArchitectureRoom();
-      loadGameDesignRoom();
-      loadWorkDivisionRoom();
-      loadNotebookRoom();
+      void Promise.allSettled([loadArchitectureRoom(), loadGameDesignRoom(), loadWorkDivisionRoom(), loadNotebookRoom()]);
     };
     if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
       const id = window.requestIdleCallback(warm, { timeout: 1800 });
@@ -516,14 +544,23 @@ function StudioApp() {
 
   const navigateToRoom = useCallback(
     (room: StudioRoom) => {
+      const roomRun = ++roomNavigationRunRef.current;
       if (room !== activeRoom) {
         void flushDirtyDrafts();
       }
-      setActiveRoom(room);
+      if (practiceMode && room !== 'canvas') {
+        void preloadRoomChunk(room).then(() => {
+          if (roomRun === roomNavigationRunRef.current && getTutorialSandboxState()) setActiveRoom(room);
+        }).catch(() => {
+          if (roomRun === roomNavigationRunRef.current) toast({ message: 'Chưa mở được phòng. Kiểm tra mạng rồi thử lại.', tone: 'error' });
+        });
+      } else {
+        setActiveRoom(room);
+      }
       setCanvasMenuOpen(false);
       setRailMenuOpen(false);
     },
-    [activeRoom, flushDirtyDrafts]
+    [activeRoom, flushDirtyDrafts, practiceMode, toast]
   );
 
   // Track room & document navigation history for VS Code-style Back / Forward (Alt+Left / Alt+Right)
@@ -552,16 +589,25 @@ function StudioApp() {
     (entry: NavHistoryEntry) => {
       // Stepping can swap documents inside the same room, so always save pending typing first
       void flushDirtyDrafts();
-      if (entry.canvasId !== undefined) setActiveCanvasId(entry.canvasId);
-      if (entry.archId !== undefined) setSelectedArchId(entry.archId);
-      if (entry.gameDocId !== undefined) setSelectedGameDocId(entry.gameDocId);
-      if (entry.workItemId !== undefined) setSelectedWorkItemId(entry.workItemId);
-      if (entry.notebookId !== undefined) setSelectedNotebookId(entry.notebookId);
-      setActiveRoom(practiceMode && entry.room === 'overview' ? 'canvas' : entry.room);
-      setCanvasMenuOpen(false);
-      setRailMenuOpen(false);
+      const applyEntry = () => {
+        if (entry.canvasId !== undefined) setActiveCanvasId(entry.canvasId);
+        if (entry.archId !== undefined) setSelectedArchId(entry.archId);
+        if (entry.gameDocId !== undefined) setSelectedGameDocId(entry.gameDocId);
+        if (entry.workItemId !== undefined) setSelectedWorkItemId(entry.workItemId);
+        if (entry.notebookId !== undefined) setSelectedNotebookId(entry.notebookId);
+        setActiveRoom(practiceMode && entry.room === 'overview' ? 'canvas' : entry.room);
+        setCanvasMenuOpen(false);
+        setRailMenuOpen(false);
+      };
+      if (!practiceMode) { applyEntry(); return; }
+      const roomRun = ++roomNavigationRunRef.current;
+      void preloadRoomChunk(entry.room === 'overview' ? 'canvas' : entry.room).then(() => {
+        if (roomRun === roomNavigationRunRef.current && getTutorialSandboxState()) applyEntry();
+      }).catch(() => {
+        if (roomRun === roomNavigationRunRef.current) toast({ message: 'Chưa mở được phòng. Kiểm tra mạng rồi thử lại.', tone: 'error' });
+      });
     },
-    [flushDirtyDrafts, practiceMode]
+    [flushDirtyDrafts, practiceMode, toast]
   );
 
   const canGoBack = navHistory.index > 0;
@@ -681,6 +727,10 @@ function StudioApp() {
 
   const handleStartPractice = useCallback(() => {
     if (!user) return;
+    roomNavigationRunRef.current += 1;
+    tutorialNavigationRunRef.current += 1;
+    clearToasts();
+    void flushDirtyDrafts();
     if (!practiceMode) {
       prePracticeSnapshotRef.current = {
         room: activeRoom,
@@ -694,6 +744,8 @@ function StudioApp() {
     const selfMember = members.find((m) => m.uid === user.uid);
     const displayName = selfMember?.displayName || user.displayName || 'Bạn';
     startTutorialSandbox(user.uid, displayName);
+    setSavedChapter(loadTutorialChapter(user.uid));
+    setTutorialActive(user.uid, true);
     setCanvasMenuOpen(false);
     setMcpConsoleOpen(false);
     setSettingsOpen(false);
@@ -703,6 +755,7 @@ function StudioApp() {
     setSelectedWorkItemId(null);
     setSelectedNotebookId(null);
     setActiveRoom('canvas');
+    setPracticeViewKey((value) => value + 1);
     // Practice documents and real documents must never share one Back/Forward trail
     setNavHistory(createNavHistory({ room: 'canvas', canvasId: TUTORIAL_CANVAS_ID }));
   }, [
@@ -715,10 +768,16 @@ function StudioApp() {
     selectedWorkItemId,
     selectedNotebookId,
     members,
+    clearToasts,
+    flushDirtyDrafts,
   ]);
+  startPracticeRef.current = handleStartPractice;
 
   const handleResetPractice = useCallback(() => {
     if (!user) return;
+    roomNavigationRunRef.current += 1;
+    tutorialNavigationRunRef.current += 1;
+    clearToasts();
     const selfMember = members.find((m) => m.uid === user.uid);
     resetTutorialSandbox(user.uid, selfMember?.displayName || user.displayName || 'Bạn');
     setActiveCanvasId(TUTORIAL_CANVAS_ID);
@@ -727,11 +786,21 @@ function StudioApp() {
     setSelectedWorkItemId(null);
     setSelectedNotebookId(null);
     setActiveRoom('canvas');
-  }, [user, members]);
+    setPracticeViewKey((value) => value + 1);
+  }, [user, members, clearToasts]);
 
   const handleExitPractice = useCallback(
     (markComplete = false) => {
+      roomNavigationRunRef.current += 1;
+      tutorialNavigationRunRef.current += 1;
+      clearToasts();
+      void flushDirtyDrafts();
       stopTutorialSandbox();
+      if (user) {
+        setTutorialActive(user.uid, false);
+        if (markComplete) { clearTutorialChapter(user.uid); setSavedChapter(null); }
+        else if (savedChapter) toast({ message: `Đã nhớ chỗ bạn dừng ở ${TUTORIAL_ROOM_NAMES[TUTORIAL_CHAPTER_ROOMS[savedChapter]]}.` });
+      }
       setCanvasMenuOpen(false);
       if (markComplete && user) {
         markTutorialCompleted(user.uid);
@@ -752,8 +821,44 @@ function StudioApp() {
         setActiveCanvasId(null);
       }
     },
-    [user]
+    [user, clearToasts, flushDirtyDrafts, toast, savedChapter]
   );
+
+  const handleTutorialGoTo = useCallback(async (
+    target: { room: StudioRoom; archId?: string; gameDocId?: string; workItemId?: string; notebookId?: string },
+    opts?: { remount?: boolean; onPhase?: (phase: 'saving' | 'opening') => void }
+  ) => {
+    const roomRun = ++roomNavigationRunRef.current;
+    const navigationRun = ++tutorialNavigationRunRef.current;
+    opts?.onPhase?.('saving');
+    await Promise.race([flushDirtyDrafts(), new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('Draft flush timed out')), 8000))]);
+    opts?.onPhase?.('opening');
+    await Promise.race([preloadRoomChunk(target.room), new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('Room load timed out')), 8000))]);
+    if (navigationRun !== tutorialNavigationRunRef.current || roomRun !== roomNavigationRunRef.current || !getTutorialSandboxState()) return;
+    if (opts?.remount) {
+      clearTutorialViewports();
+      setPracticeViewKey((value) => value + 1);
+    }
+    if (target.room === 'canvas') setActiveCanvasId(TUTORIAL_CANVAS_ID);
+    if (target.archId) setSelectedArchId(target.archId);
+    if (target.gameDocId) setSelectedGameDocId(target.gameDocId);
+    if (target.workItemId) setSelectedWorkItemId(target.workItemId);
+    if (target.notebookId) setSelectedNotebookId(target.notebookId);
+    setCanvasMenuOpen(false);
+    setActiveRoom(target.room);
+  }, [flushDirtyDrafts]);
+
+  const handleChapterChange = useCallback((chapter: TutorialChapter) => {
+    if (!user) return;
+    saveTutorialChapter(user.uid, chapter);
+    setSavedChapter(chapter);
+  }, [user]);
+
+  const handleClearTutorialProgress = useCallback(() => {
+    if (!user) return;
+    clearTutorialChapter(user.uid);
+    setSavedChapter(null);
+  }, [user]);
 
   const handleSafeSignOut = useCallback(
     async (force = false) => {
@@ -822,6 +927,7 @@ function StudioApp() {
             <StudioTooltip label="Quick Open & Commands" shortcut="Mod+K" side="right">
               <button
                 type="button"
+                data-tour="rail-search-btn"
                 onClick={() => openCommandPalette('')}
                 aria-label="Quick Open and Commands"
                 className="studio-press w-9 h-9 rounded-[8px] flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer mb-1"
@@ -843,10 +949,11 @@ function StudioApp() {
                   <StudioTooltip label={room.label} shortcut={room.shortcut} side="right">
                     <button
                       type="button"
+                      data-tour={`rail-room-${room.id}`}
                       aria-label={room.label}
                       aria-current={active ? 'page' : undefined}
-                      onMouseEnter={() => preloadRoomChunk(room.id)}
-                      onFocus={() => preloadRoomChunk(room.id)}
+                      onMouseEnter={() => { void preloadRoomChunk(room.id).catch(() => {}); }}
+                      onFocus={() => { void preloadRoomChunk(room.id).catch(() => {}); }}
                       onClick={() => navigateToRoom(room.id)}
                       className={`studio-press w-9 h-9 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer ${
                         active
@@ -1044,6 +1151,7 @@ function StudioApp() {
 
         {activeRoom === 'canvas' && (
           <CanvasWorkspace
+            key={practiceState ? `practice-${practiceState.sessionId}-${practiceViewKey}` : 'live'}
             uid={user.uid}
             canvases={effectiveCanvases}
             activeCanvasId={activeCanvasId}
@@ -1062,7 +1170,7 @@ function StudioApp() {
 
         {activeRoom !== 'canvas' && activeRoom !== 'overview' && (
           <Suspense fallback={<RoomLoadingFallback />}>
-            <div key={`room-${activeRoom}`} className="studio-room-in h-full w-full">
+            <div key={`room-${activeRoom}-${practiceState ? `practice-${practiceState.sessionId}-${practiceViewKey}` : 'live'}`} data-tutorial-room={activeRoom} className="studio-room-in h-full w-full">
               {activeRoom === 'architecture' && (
                 <ArchitectureRoom
                   uid={user.uid}
@@ -1248,7 +1356,8 @@ function StudioApp() {
                   <button
                     key={room.id}
                     type="button"
-                    onMouseEnter={() => preloadRoomChunk(room.id)}
+                    data-tour={`canvas-menu-room-${room.id}`}
+                    onMouseEnter={() => { void preloadRoomChunk(room.id).catch(() => {}); }}
                     onClick={() => navigateToRoom(room.id)}
                     className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer ${
                       activeRoom === room.id
@@ -1346,15 +1455,13 @@ function StudioApp() {
           <GameTutorialOverlay
             sandbox={practiceState}
             activeRoom={activeRoom}
-            onNavigateRoom={(room) => {
-              setCanvasMenuOpen(false);
-              setActiveRoom(room);
-            }}
-            onSelectArchNode={(archId) => setSelectedArchId(archId)}
-            onOpenTutorialCanvas={() => {
-              setActiveCanvasId(TUTORIAL_CANVAS_ID);
-              setActiveRoom('canvas');
-            }}
+            activeCanvasId={activeCanvasId}
+            canvasMenuOpen={canvasMenuOpen}
+            commandOpen={commandOpen}
+            savedChapter={savedChapter}
+            onGoTo={handleTutorialGoTo}
+            onChapterChange={handleChapterChange}
+            onClearProgress={handleClearTutorialProgress}
             onResetSandbox={handleResetPractice}
             onExit={() => handleExitPractice(false)}
             onComplete={() => handleExitPractice(true)}

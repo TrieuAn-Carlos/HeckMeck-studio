@@ -1,4 +1,5 @@
 import type { StudioRoom } from '../types/studio';
+import type { TutorialChapter } from '../components/tutorial/tutorialSteps';
 
 export interface UserResumeState {
   room: StudioRoom;
@@ -13,6 +14,36 @@ export interface UserResumeState {
 const RESUME_PREFIX = 'heckmeck-resume-v1:';
 const ONBOARDED_PREFIX = 'heckmeck-onboarded-v1:';
 const TUTORIAL_DONE_PREFIX = 'heckmeck-tutorial-done-v1:';
+const TUTORIAL_PROGRESS_PREFIX = 'heckmeck-tutorial-progress-v1:';
+const TUTORIAL_ACTIVE_PREFIX = 'heckmeck-tutorial-active-v1:';
+const TUTORIAL_CHAPTERS: TutorialChapter[] = ['canvas', 'architecture', 'game-design', 'work', 'notebook', 'tips'];
+
+export function loadTutorialChapter(uid: string): TutorialChapter | null {
+  try {
+    const value = localStorage.getItem(`${TUTORIAL_PROGRESS_PREFIX}${uid}`);
+    return TUTORIAL_CHAPTERS.find((chapter) => chapter === value) || null;
+  } catch { return null; }
+}
+export function saveTutorialChapter(uid: string, chapter: TutorialChapter): void {
+  try { localStorage.setItem(`${TUTORIAL_PROGRESS_PREFIX}${uid}`, chapter); } catch { /* Storage is optional. */ }
+}
+export function clearTutorialChapter(uid: string): void {
+  try { localStorage.removeItem(`${TUTORIAL_PROGRESS_PREFIX}${uid}`); } catch { /* Storage is optional. */ }
+}
+export function setTutorialActive(uid: string, active: boolean): void {
+  try {
+    if (active) sessionStorage.setItem(`${TUTORIAL_ACTIVE_PREFIX}${uid}`, '1');
+    else sessionStorage.removeItem(`${TUTORIAL_ACTIVE_PREFIX}${uid}`);
+  } catch { /* Storage is optional. */ }
+}
+export function consumeInterruptedTutorial(uid: string): boolean {
+  try {
+    const key = `${TUTORIAL_ACTIVE_PREFIX}${uid}`;
+    const interrupted = sessionStorage.getItem(key) === '1';
+    sessionStorage.removeItem(key);
+    return interrupted;
+  } catch { return false; }
+}
 const LAST_UID_KEY = 'heckmeck-last-uid-v1';
 const AUTH_SYNC_CHANNEL = 'heckmeck-auth-sync-v1';
 

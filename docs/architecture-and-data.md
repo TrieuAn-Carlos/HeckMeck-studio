@@ -24,8 +24,13 @@ Read on demand when modifying workspace rooms, Firestore collections, caching, o
 - Note fields (`content`, `designNotes`) commit via `1200ms` debounced autosave, `onBlur`, `Cmd/Ctrl+S`, or outgoing document flush—never per keystroke.
 
 ## Practice Mode Sandbox (`practiceMode`)
-- Driven by `src/lib/tutorialSandboxStore.ts` + `src/components/tutorial/GameTutorialOverlay.tsx`.
+- Driven by `src/lib/tutorialSandboxStore.ts`, `src/components/tutorial/tutorialSteps.ts`, `src/components/tutorial/useTutorialTarget.ts`, `src/components/tutorial/TutorialTransitionCard.tsx`, and `src/components/tutorial/GameTutorialOverlay.tsx`.
 - When `practiceMode === true`:
   - Rooms subscribe to `subscribeTutorialSandbox` instead of Firestore `onSnapshot`.
   - `workspaceService.ts` routes mutations to in-memory sandbox state—zero Firestore reads or writes.
-- **Required `data-tour` Attributes**: Preserve `arch-name-input`, `arch-methods-input`, `notebook-add-btn`, `notebook-create-form`, and canvas toolbar/explorer hooks so spotlight tutorial steps never break.
+  - Every session has a new `sessionId`; room keys include it so local editors, history, and tools remount cleanly on entry and reset.
+  - `prepareTutorialStep` restores missing sample records before a step; completion is measured against a snapshot taken after preparation.
+  - `isPracticeId` blocks delayed writes bearing `tut_` IDs after the sandbox stops. Real draft flushes begin before entry; toast actions are cleared before entry and exit.
+  - Sample canvas viewport keys are cleared on start, reset, and guided recovery.
+- The current chapter is stored locally per user. A session marker lets the next page load offer a manual resume without restoring the in-memory sandbox automatically. Both storage calls tolerate blocked storage.
+- **Required `data-tour` Attributes**: Preserve existing hooks including `arch-name-input`, `arch-methods-input`, `notebook-add-btn`, and `notebook-create-form`. The guided flow also uses `canvas-utility-bar`, `data-tour-element`, `arch-linked-canvas`, `gdd-status-group`, `work-view-switch`, `notebook-mode-switch`, `markdown-textarea`, `rail-search-btn`, `rail-room-*`, and `canvas-menu-room-*`.

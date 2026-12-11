@@ -15,7 +15,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { isTutorialSandboxActive, tutorialSandboxApi } from './tutorialSandboxStore';
+import { isPracticeId, isTutorialSandboxActive, tutorialSandboxApi } from './tutorialSandboxStore';
 import {
   MEMBER_COLORS,
   WORKSPACE_ID,
@@ -310,6 +310,8 @@ export async function updateCanvasMeta(
     tutorialSandboxApi.updateCanvasMeta(uid, canvasId, updates);
     return;
   }
+
+  if (isPracticeId(canvasId)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}`;
   const payload: Record<string, unknown> = {
     updatedBy: uid,
@@ -326,6 +328,8 @@ export async function updateCanvasMeta(
 }
 
 export async function deleteCanvasPermanent(canvasId: string): Promise<void> {
+
+  if (isPracticeId(canvasId)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}`;
   try {
     const [els, eds] = await Promise.all([
@@ -379,6 +383,8 @@ export async function createCanvasElement(
     tutorialSandboxApi.createCanvasElement(uid, canvasId, el);
     return;
   }
+
+  if (isPracticeId(canvasId) || isPracticeId(el.id)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/elements/${el.id}`;
   try {
     await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', el.id), {
@@ -423,6 +429,8 @@ export async function updateCanvasElement(
     tutorialSandboxApi.updateCanvasElement(uid, canvasId, elementId, updates);
     return;
   }
+
+  if (isPracticeId(canvasId) || isPracticeId(elementId)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/elements/${elementId}`;
   try {
     await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', elementId), {
@@ -445,6 +453,8 @@ export async function batchUpdateCanvasElements(
     tutorialSandboxApi.batchUpdateCanvasElements(uid, canvasId, items);
     return;
   }
+
+  if (isPracticeId(canvasId) || items.some((item) => isPracticeId(item.id))) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/elements`;
   try {
     const batch = writeBatch(db);
@@ -471,6 +481,8 @@ export async function deleteCanvasElementsAndEdges(
     tutorialSandboxApi.deleteCanvasElementsAndEdges(canvasId, elementIds, edgeIds);
     return;
   }
+
+  if (isPracticeId(canvasId) || elementIds.some(isPracticeId) || edgeIds.some(isPracticeId)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}`;
   try {
     const batch = writeBatch(db);
@@ -495,6 +507,8 @@ export async function createCanvasEdge(
     tutorialSandboxApi.createCanvasEdge(uid, canvasId, edge);
     return;
   }
+
+  if (isPracticeId(canvasId) || isPracticeId(edge.id)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/edges/${edge.id}`;
   try {
     await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'edges', edge.id), {
@@ -528,6 +542,8 @@ export async function updateCanvasEdge(
     tutorialSandboxApi.updateCanvasEdge(uid, canvasId, edgeId, updates);
     return;
   }
+
+  if (isPracticeId(canvasId) || isPracticeId(edgeId)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/edges/${edgeId}`;
   const payload: Record<string, unknown> = {
     updatedBy: uid,
@@ -555,6 +571,8 @@ export async function deleteCanvasEdge(canvasId: string, edgeId: string): Promis
     tutorialSandboxApi.deleteCanvasEdge(canvasId, edgeId);
     return;
   }
+
+  if (isPracticeId(canvasId) || isPracticeId(edgeId)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/edges/${edgeId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'edges', edgeId));
@@ -610,6 +628,8 @@ export async function updateArchitectureNode(
     tutorialSandboxApi.updateArchitectureNode(uid, nodeId, updates);
     return;
   }
+
+  if (isPracticeId(nodeId)) return;
   const path = `workspaces/${WORKSPACE_ID}/architectureNodes/${nodeId}`;
   const payload: Record<string, unknown> = {
     updatedBy: uid,
@@ -637,6 +657,8 @@ export async function updateArchitectureNode(
 }
 
 export async function deleteArchitectureNode(nodeId: string): Promise<void> {
+
+  if (isPracticeId(nodeId)) return;
   const path = `workspaces/${WORKSPACE_ID}/architectureNodes/${nodeId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'architectureNodes', nodeId));
@@ -687,6 +709,8 @@ export async function updateGameDesignDoc(
     tutorialSandboxApi.updateGameDesignDoc(uid, docId, updates);
     return;
   }
+
+  if (isPracticeId(docId)) return;
   const path = `workspaces/${WORKSPACE_ID}/gameDesignDocs/${docId}`;
   const payload: Record<string, unknown> = {
     updatedBy: uid,
@@ -709,6 +733,8 @@ export async function updateGameDesignDoc(
 }
 
 export async function deleteGameDesignDoc(docId: string): Promise<void> {
+
+  if (isPracticeId(docId)) return;
   const path = `workspaces/${WORKSPACE_ID}/gameDesignDocs/${docId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs', docId));
@@ -759,6 +785,8 @@ export async function updateWorkItem(
     tutorialSandboxApi.updateWorkItem(uid, itemId, updates);
     return;
   }
+
+  if (isPracticeId(itemId)) return;
   const path = `workspaces/${WORKSPACE_ID}/workItems/${itemId}`;
   const payload: Record<string, unknown> = {
     updatedBy: uid,
@@ -781,6 +809,8 @@ export async function updateWorkItem(
 }
 
 export async function deleteWorkItem(itemId: string): Promise<void> {
+
+  if (isPracticeId(itemId)) return;
   const path = `workspaces/${WORKSPACE_ID}/workItems/${itemId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'workItems', itemId));
@@ -830,6 +860,8 @@ export async function updateNotebookPage(
     tutorialSandboxApi.updateNotebookPage(uid, pageId, updates);
     return;
   }
+
+  if (isPracticeId(pageId)) return;
   const path = `workspaces/${WORKSPACE_ID}/notebookPages/${pageId}`;
   const payload: Record<string, unknown> = {
     updatedBy: uid,
@@ -851,6 +883,8 @@ export async function updateNotebookPage(
 }
 
 export async function deleteNotebookPage(pageId: string): Promise<void> {
+
+  if (isPracticeId(pageId)) return;
   const path = `workspaces/${WORKSPACE_ID}/notebookPages/${pageId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'notebookPages', pageId));

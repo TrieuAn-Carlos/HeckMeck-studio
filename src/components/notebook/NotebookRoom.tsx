@@ -748,7 +748,7 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                 </StudioTooltip>
               </div>
             )}
-            {selected && <StudioMarkdownModeSwitch mode={mode} onChange={setMode} />}
+            {selected && <div data-tour="notebook-mode-switch"><StudioMarkdownModeSwitch mode={mode} onChange={setMode} /></div>}
             {selected && (
               <div className="hidden lg:flex items-center gap-1.5 pl-2 text-xs text-[#6B7280] dark:text-[#8A94A6] min-w-0 truncate">
                 <span className="truncate max-w-[140px]">{selected.folder}</span>

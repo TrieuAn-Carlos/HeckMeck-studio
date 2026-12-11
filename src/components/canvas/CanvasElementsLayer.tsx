@@ -202,6 +202,7 @@ const CanvasElementItem = React.memo<CanvasElementItemProps>(
             ? 'ring-2 ring-blue-500 shadow-[0_0_0_6px_rgba(59,130,246,0.18)]'
             : ''
         }`}
+        data-tour-element={el.id}
       >
         {/* Contextual floating quick-action strip for single selected item */}
         {isSingleSelection && !isEditing && (
