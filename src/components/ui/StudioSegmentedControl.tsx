@@ -63,7 +63,7 @@ export function StudioSegmentedControl<T extends string>({
           className="studio-segmented-thumb pointer-events-none absolute left-0 top-[2.5px] bottom-[2.5px] rounded-[6px] bg-white dark:bg-[#1E232D] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.07)]"
         />
       )}
-      {options.map((opt) => {
+      {options.map((opt, index) => {
         const active = opt.id === value;
         return (
           <button
@@ -75,6 +75,18 @@ export function StudioSegmentedControl<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            onKeyDown={e => {
+              if (e.altKey || e.ctrlKey || e.metaKey) return;
+              const n = options.length;
+              const target = { ArrowRight: (index + 1) % n, ArrowLeft: (index + n - 1) % n, Home: 0, End: n - 1 };
+              if (!Object.hasOwn(target, e.key)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const next = options[target[e.key as keyof typeof target]].id;
+              btnRefs.current.get(next)?.focus({ preventScroll: true });
+              if (next !== value) onChange(next);
+            }}
             onClick={() => onChange(opt.id)}
             className={`relative z-10 inline-flex items-center gap-1.5 ${
               compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'

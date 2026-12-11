@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen,
@@ -90,21 +90,29 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenShortcuts,
   onOpenMcpConsole,
 }) => {
+  const resultId = useId();
+  const exitRef = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setQuery(initialQuery);
-      setActiveIdx(0);
-      window.setTimeout(() => {
-        inputRef.current?.focus();
-        const len = initialQuery.length;
-        inputRef.current?.setSelectionRange(len, len);
-      }, 10);
-    }
+    if (!open) return;
+    const origin = document.activeElement;
+    return () => {
+      if (origin instanceof HTMLElement && document.activeElement === document.body) {
+        origin.focus({ preventScroll: true });
+      }
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery(initialQuery);
+    setActiveIdx(0);
+    inputRef.current?.focus();
+    inputRef.current?.setSelectionRange(initialQuery.length, initialQuery.length);
   }, [open, initialQuery]);
 
   const allItems = useMemo<PaletteItem[]>(() => {
@@ -344,32 +352,30 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     if (row) {
       row.scrollIntoView({ block: 'nearest' });
     }
-  }, [activeIdx]);
+  }, [activeIdx, query, open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setActiveIdx((i) => (filtered.length ? (i + 1) % filtered.length : 0));
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setActiveIdx((i) => (filtered.length ? (i - 1 + filtered.length) % filtered.length : 0));
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
+  // Keep the command layer from also triggering the underlying editor or drawer.
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      (e.target === inputRef.current ? exitRef : inputRef).current?.focus();
+    } else if (e.target === inputRef.current && ['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Enter') {
         const chosen = filtered[activeIdx];
-        if (chosen) {
-          onClose();
-          chosen.run();
-        }
+        if (chosen) { onClose(); chosen.run(); }
+      } else {
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        setActiveIdx(i => filtered.length ? (i + delta + filtered.length) % filtered.length : 0);
       }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, filtered, activeIdx, onClose]);
+    }
+  };
 
   if (!open || typeof document === 'undefined') return null;
 
@@ -391,6 +397,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Quick Jump and Commands"
+      onKeyDown={onKey}
       onClick={onClose}
       className="studio-backdrop-in fixed inset-0 z-[96] bg-black/42 backdrop-blur-[4px] flex items-start justify-center pt-[13vh] px-4"
     >
@@ -402,18 +409,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <Search className="w-4 h-4 text-[#7C8594] shrink-0" />
           <input
             ref={inputRef}
+            role="combobox"
+            aria-label="Search workspace"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={resultId}
+            aria-activedescendant={filtered[activeIdx] ? resultId + '-' + activeIdx : undefined}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Quick open canvas, class, note… or type > for commands"
-            className="flex-1 bg-transparent text-[13.5px] placeholder:text-[#8E96A4] focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13.5px] placeholder:text-[#8E96A4] focus:outline-none"
           />
-          <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-black/10 dark:border-white/10 text-[10px] font-mono text-[#7C8594]">
-            Esc
-          </kbd>
+          <button type="button" ref={exitRef} aria-label="Close quick search" onClick={onClose}
+            className="studio-btn-ghost px-2 py-1 text-[11px]">Esc</button>
         </div>
 
-        <div ref={listRef} className="max-h-[56vh] overflow-y-auto p-2 space-y-2.5">
+        <div ref={listRef} role="listbox" id={resultId} aria-label="Search results" className="max-h-[56vh] overflow-y-auto p-2 space-y-2.5">
           {filtered.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-[#7C8594] dark:text-[#8E98A8]">
               No matching canvases, classes, notes, or actions.
@@ -432,7 +444,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                         key={item.id}
                         type="button"
                         data-palette-idx={flatIdx}
-                        onMouseEnter={() => setActiveIdx(flatIdx)}
+                        id={resultId + '-' + flatIdx}
+                        tabIndex={-1}
+                        role="option"
+                        aria-selected={active}
+                        onMouseMove={() => setActiveIdx(flatIdx)}
                         onClick={() => {
                           onClose();
                           item.run();
@@ -466,6 +482,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               </div>
             ))
           )}
+        </div>
+        <div className="flex items-center justify-between border-t border-black/10 px-4 py-2 text-[11px] text-slate-600 dark:border-white/10 dark:text-slate-400">
+          <span role="status">{filtered.length} {filtered.length === 1 ? 'result' : 'results'}</span>
+          <span>↑ ↓ Navigate · Enter to open</span>
         </div>
       </div>
     </div>,

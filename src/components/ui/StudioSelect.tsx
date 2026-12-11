@@ -214,7 +214,10 @@ export function StudioSelect<T extends string = string>({
         triggerRef.current?.focus({ preventScroll: true });
         return;
       }
-      if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+      if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) {
+        if ((e.ctrlKey || e.metaKey) && ['k', 'p'].includes(e.key.toLowerCase())) setOpen(false);
+        return;
+      }
       const count = options.length;
       const key = e.key;
       if (!['Escape', 'Home', 'End', 'ArrowDown', 'ArrowUp', 'Enter', ' '].includes(key) && key.length !== 1) return;
