@@ -17,6 +17,7 @@ import { TutorialTransitionCard, type TransitionPhase } from './TutorialTransiti
 
 interface GameTutorialOverlayProps {
   sandbox: TutorialSandboxState;
+  initiallyFree?: boolean;
   activeRoom: StudioRoom;
   activeCanvasId: string | null;
   canvasMenuOpen: boolean;
@@ -47,13 +48,13 @@ const targetForStep = (id: TutorialStepId, sandbox: TutorialSandboxState) => {
   return { room: TUTORIAL_STEP_BY_ID[id].room };
 };
 
-export function GameTutorialOverlay({ sandbox, activeRoom, activeCanvasId, canvasMenuOpen, commandOpen, savedChapter, onGoTo, onChapterChange, onClearProgress, onResetSandbox, onExit, onComplete }: GameTutorialOverlayProps) {
+export function GameTutorialOverlay({ initiallyFree = false, sandbox, activeRoom, activeCanvasId, canvasMenuOpen, commandOpen, savedChapter, onGoTo, onChapterChange, onClearProgress, onResetSandbox, onExit, onComplete }: GameTutorialOverlayProps) {
   const { confirm } = useStudioFeedback();
   const [stepId, setStepId] = useState<TutorialStepId>('welcome');
   const [baselineState, setBaselineState] = useState<{ stepId: TutorialStepId; sessionId: string; state: TutorialSandboxState }>(() => ({ stepId: 'welcome', sessionId: sandbox.sessionId, state: { ...sandbox } }));
   const [completed, setCompleted] = useState<ReadonlySet<TutorialStepId>>(new Set());
   const [skipped, setSkipped] = useState<ReadonlySet<TutorialStepId>>(new Set());
-  const [freeExplore, setFreeExplore] = useState(false);
+  const [freeExplore, setFreeExplore] = useState(initiallyFree);
   const [phase, setPhase] = useState<TransitionPhase>('idle');
   const [movingPhase, setMovingPhase] = useState<'saving' | 'opening'>('saving');
   const [paletteWasOpened, setPaletteWasOpened] = useState(false);

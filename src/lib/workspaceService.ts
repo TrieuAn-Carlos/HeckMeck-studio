@@ -24,7 +24,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { isPracticeId, isTutorialSandboxActive, tutorialSandboxApi } from './tutorialSandboxStore';
+import { getTutorialSandboxState, isPracticeId, isTutorialSandboxActive, tutorialSandboxApi } from './tutorialSandboxStore';
 import {
   MEMBER_COLORS,
   WORKSPACE_ID,
@@ -99,13 +99,11 @@ export async function fetchWorkspace(
  * One-shot cache-first work items read for the Overview Dashboard (no permanent duplicate listener).
  */
 export async function fetchWorkItemsCacheFirst(): Promise<WorkItem[]> {
+  const sandbox = getTutorialSandboxState();
+  if (sandbox) return sandbox.workItems;
   const q = query(collection(db, 'workspaces', WORKSPACE_ID, 'workItems'), limit(100));
-  try {
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkItem, 'id'>) }));
-  } catch {
-    return [];
-  }
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkItem, 'id'>) }));
 }
 
 export async function createWorkspace(user: User, title = 'Heckmeck Studio'): Promise<string> {

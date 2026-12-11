@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { TeamQueue } from './TeamQueue';
+import type { TutorialSandboxState } from '../lib/tutorialSandboxStore';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -38,6 +40,8 @@ import { getErrorMessage, useStudioFeedback } from './ui/StudioFeedback';
 
 interface OverviewDashboardProps {
   uid: string;
+  practice: TutorialSandboxState | null;
+  onExplore: () => void;
   workspace: Workspace;
   members: WorkspaceMember[];
   canvases: CanvasMeta[];
@@ -102,7 +106,7 @@ function formatShortTime(ts: unknown): string {
 }
 
 export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
-  uid,
+  uid, practice, onExplore,
   workspace,
   members,
   canvases,
@@ -121,8 +125,9 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 }) => {
   const { toast } = useStudioFeedback();
   // Reuse warm cache first; fetch work items once on-demand without adding a duplicate live listener
-  const [workItems, setWorkItems] = useState<WorkItem[]>(() => getCachedWorkItems());
-  const [loadingWork, setLoadingWork] = useState<boolean>(() => getCachedWorkItems().length === 0);
+  const [liveItems, setWorkItems] = useState<WorkItem[]>(() => practice ? [] : getCachedWorkItems());
+  const workItems = practice?.workItems ?? liveItems;
+  const [loadingWork, setLoadingWork] = useState<boolean>(() => !practice && getCachedWorkItems().length === 0);
   const [workError, setWorkError] = useState(false);
 
   // Inline quick-create states (zero modal clutter)
@@ -132,53 +137,26 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [submittingQuick, setSubmittingQuick] = useState(false);
 
+  const requestId = useRef(0);
   const loadWorkItems = useCallback(() => {
+    if (practice) return;
+    const run = ++requestId.current;
     setLoadingWork(true);
     setWorkError(false);
     fetchWorkItemsCacheFirst()
-      .then((items) => {
-        if (items.length > 0) {
-          setCachedWorkItems(items);
-          setWorkItems(items);
-        }
-        setLoadingWork(false);
+      .then(items => {
+        if (run !== requestId.current) return;
+        setCachedWorkItems(items);
+        setWorkItems(items);
       })
-      .catch(() => {
-        setWorkError(true);
-        setLoadingWork(false);
-      });
-  }, []);
+      .catch(() => { if (run === requestId.current) setWorkError(true); })
+      .finally(() => { if (run === requestId.current) setLoadingWork(false); });
+  }, [practice]);
 
   useEffect(() => {
-    if (getCachedWorkItems().length > 0) {
-      setLoadingWork(false);
-      return;
-    }
-    let alive = true;
-    setLoadingWork(true);
-    fetchWorkItemsCacheFirst()
-      .then((items) => {
-        if (!alive) return;
-        if (items.length > 0) {
-          setCachedWorkItems(items);
-          setWorkItems(items);
-        }
-        setLoadingWork(false);
-      })
-      .catch(() => {
-        if (!alive) return;
-        setWorkError(true);
-        setLoadingWork(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const currentMember = useMemo(
-    () => members.find((m) => m.uid === uid) || null,
-    [members, uid]
-  );
+    loadWorkItems();
+    return () => { requestId.current++; };
+  }, [loadWorkItems]);
 
   const memberMap = useMemo(
     () => new Map(members.map((m) => [m.uid, m])),
@@ -277,11 +255,10 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
         createdAt: null,
         updatedAt: null,
       };
-      setWorkItems((prev) => {
-        const next = [optimisticItem, ...prev.filter((w) => w.id !== id)];
-        setCachedWorkItems(next);
-        return next;
-      });
+      if (!practice) {
+        setWorkItems(prev => [optimisticItem, ...prev.filter(w => w.id !== id)]);
+        loadWorkItems();
+      }
       setNewTaskTitle('');
       setCreatingTask(false);
       toast({ message: `Added "${trimmed}"`, tone: 'success' });
@@ -297,13 +274,13 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   };
 
   const cachedGameDocsCount = useMemo(
-    () => getCachedGameDocs().filter((d) => !d.archived).length,
-    []
+    () => (practice?.gameDocs ?? getCachedGameDocs()).filter((d) => !d.archived).length,
+    [practice]
   );
 
   const cachedNotebookCount = useMemo(
-    () => getCachedNotebookPages().filter((p) => !p.archived).length,
-    []
+    () => (practice?.notebookPages ?? getCachedNotebookPages()).filter((p) => !p.archived).length,
+    [practice]
   );
 
   const roomMeta = useMemo<Record<Exclude<StudioRoom, 'overview'>, string>>(
@@ -365,15 +342,15 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
   return (
     <div className="h-full w-full overflow-y-auto bg-[#F6F6F4] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4]">
-      <div className="mx-auto max-w-5xl px-6 py-8 md:px-10 md:py-10 space-y-8">
+      <div className="mx-auto max-w-6xl px-4 py-6 md:px-10 md:py-8 space-y-5">
         {/* Clean Header */}
-        <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between border-b border-[#E2E4DF] dark:border-[#222730] pb-6">
+        <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <p className="text-xs font-medium text-[#666E7B] dark:text-[#8A94A6]">
-              {workspace.title}
+              {practice ? 'Heckmeck · Sample workspace' : workspace.title}
             </p>
             <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[#14171C] dark:text-[#F2F4F7]">
-              {currentMember ? `Welcome back, ${currentMember.displayName}` : 'Studio Overview'}
+              Team overview
             </h1>
           </div>
 
@@ -389,14 +366,17 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 <kbd className="font-mono text-[10px] opacity-70 ml-0.5">⌘K</kbd>
               </button>
             )}
+            {!practice && <>
+            <button type="button" onClick={onExplore} className="studio-btn-secondary px-3 py-2 text-xs">Explore sample</button>
             <button
               type="button"
-              onClick={onStartTutorial}
+              onClick={() => onStartTutorial()}
               className="studio-btn-ghost px-3 py-2 text-xs"
             >
               <GraduationCap className="w-3.5 h-3.5" />
               <span>{tutorialDone ? 'Thực hành lại (VI)' : 'Hướng dẫn thực hành (VI)'}</span>
             </button>
+            </>}
             {resumeSummary && (
               <button
                 type="button"
@@ -411,6 +391,10 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             )}
           </div>
         </header>
+
+        <TeamQueue uid={uid} members={members} items={activeWorkItems} canvases={canvases} nodes={archNodes}
+          loading={loadingWork} error={workError} refresh={practice ? undefined : loadWorkItems}
+          openTask={onOpenWorkItem} openCanvas={onOpenCanvas} openNode={onOpenArchEntity} openBoard={() => onOpenRoom('work')} />
 
         {/* Workspace Progress Strip — real project completion & architecture readiness */}
         <section
@@ -579,7 +563,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                     <li key={canvas.id}>
                       <button
                         type="button"
-                        onMouseEnter={() => prefetchCanvasData(canvas.id)}
+                        onMouseEnter={() => !practice && prefetchCanvasData(canvas.id)}
                         onClick={() => onOpenCanvas(canvas.id)}
                         className="group w-full flex items-center justify-between gap-3 py-2.5 px-2 -mx-2 rounded-md text-left hover:bg-[#F3F4F1] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
                       >

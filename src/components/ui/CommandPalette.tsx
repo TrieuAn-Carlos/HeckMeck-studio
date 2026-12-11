@@ -121,7 +121,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       { id: 'notebook', label: 'Engineering Notebook', shortcut: 'Alt+5', icon: <BookOpen className="w-3.5 h-3.5" /> },
     ];
     rooms.forEach((r) => {
-      if (practiceMode && r.id === 'overview') return;
       items.push({
         id: `room-${r.id}`,
         section: 'Rooms',

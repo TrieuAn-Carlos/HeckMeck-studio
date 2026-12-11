@@ -227,6 +227,7 @@ function StudioApp() {
   const roomNavigationRunRef = useRef(0);
   const startPracticeRef = useRef<() => void>(() => {});
 
+  const [exploring, setExploring] = useState(false);
   const practiceMode = Boolean(practiceState?.active);
 
   useEffect(() => {
@@ -350,6 +351,7 @@ function StudioApp() {
     };
     const onOnline = () => {
       setOffline(false);
+      if (getTutorialSandboxState()) return;
       flushPendingWritesSafe(3000).finally(() => {
         toast({
           message: 'Back online — workspace synced',
@@ -504,7 +506,7 @@ function StudioApp() {
 
   // Attach ONLY the 4 essential core Firestore listeners (secondary rooms subscribe lazily when opened)
   useEffect(() => {
-    if (!authReady || !user || !isMember) return;
+    if (!authReady || !user || !isMember || practiceMode) return;
     const base = `workspaces/${WORKSPACE_ID}`;
 
     const unsubs = [
@@ -538,7 +540,7 @@ function StudioApp() {
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, user?.uid, isMember]);
+  }, [authReady, user?.uid, isMember, practiceMode]);
 
   // Silently warm lazy room JS bundles during browser idle time (NEVER preloads MCP bundle for teammates)
   useEffect(() => {
@@ -607,13 +609,13 @@ function StudioApp() {
         if (entry.gameDocId !== undefined) setSelectedGameDocId(entry.gameDocId);
         if (entry.workItemId !== undefined) setSelectedWorkItemId(entry.workItemId);
         if (entry.notebookId !== undefined) setSelectedNotebookId(entry.notebookId);
-        setActiveRoom(practiceMode && entry.room === 'overview' ? 'canvas' : entry.room);
+        setActiveRoom(entry.room);
         setCanvasMenuOpen(false);
         setRailMenuOpen(false);
       };
       if (!practiceMode) { applyEntry(); return; }
       const roomRun = ++roomNavigationRunRef.current;
-      void preloadRoomChunk(entry.room === 'overview' ? 'canvas' : entry.room).then(() => {
+      void preloadRoomChunk(entry.room).then(() => {
         if (roomRun === roomNavigationRunRef.current && getTutorialSandboxState()) applyEntry();
       }).catch(() => {
         if (roomRun === roomNavigationRunRef.current) toast({ message: 'Chưa mở được phòng. Kiểm tra mạng rồi thử lại.', tone: 'error' });
@@ -664,7 +666,7 @@ function StudioApp() {
         return;
       }
       const map: Record<string, StudioRoom> = {
-        '0': practiceMode ? 'canvas' : 'overview',
+        '0': 'overview',
         '1': 'canvas',
         '2': 'architecture',
         '3': 'game-design',
@@ -737,7 +739,8 @@ function StudioApp() {
     setCanvasMenuOpen((v) => !v);
   }, []);
 
-  const handleStartPractice = useCallback(() => {
+  const handleStartPractice = useCallback((free = false) => {
+    setExploring(free);
     if (!user) return;
     roomNavigationRunRef.current += 1;
     tutorialNavigationRunRef.current += 1;
@@ -757,7 +760,7 @@ function StudioApp() {
     const displayName = selfMember?.displayName || user.displayName || 'Bạn';
     startTutorialSandbox(user.uid, displayName);
     setSavedChapter(loadTutorialChapter(user.uid));
-    setTutorialActive(user.uid, true);
+    setTutorialActive(user.uid, !free);
     setCanvasMenuOpen(false);
     setMcpConsoleOpen(false);
     setSettingsOpen(false);
@@ -766,10 +769,10 @@ function StudioApp() {
     setSelectedGameDocId(null);
     setSelectedWorkItemId(null);
     setSelectedNotebookId(null);
-    setActiveRoom('canvas');
+    setActiveRoom(free ? 'overview' : 'canvas');
     setPracticeViewKey((value) => value + 1);
     // Practice documents and real documents must never share one Back/Forward trail
-    setNavHistory(createNavHistory({ room: 'canvas', canvasId: TUTORIAL_CANVAS_ID }));
+    setNavHistory(createNavHistory({ room: free ? 'overview' : 'canvas', canvasId: TUTORIAL_CANVAS_ID }));
   }, [
     user,
     practiceMode,
@@ -921,7 +924,7 @@ function StudioApp() {
   const effectiveMembers = practiceState ? practiceState.members : members;
   const effectiveCanvases = practiceState ? practiceState.canvases : canvases;
   const effectiveArchNodes = practiceState ? practiceState.archNodes : archNodes;
-  const visibleRooms = practiceMode ? ROOMS.filter((r) => r.id !== 'overview') : ROOMS;
+  const visibleRooms = ROOMS;
 
   return (
     <div
@@ -1155,17 +1158,19 @@ function StudioApp() {
           </div>
         )}
 
-        {activeRoom === 'overview' && !practiceMode && (
-          <div key="room-overview" className="studio-room-in h-full w-full">
+        {activeRoom === 'overview' && (
+          <div key={practiceState?.sessionId ?? 'room-overview'} className="studio-room-in h-full w-full">
             <OverviewDashboard
               uid={user.uid}
               workspace={workspace}
-              members={members}
-              canvases={canvases}
-              archNodes={archNodes}
-              resumeState={savedResume}
+              practice={practiceState}
+              members={effectiveMembers}
+              canvases={effectiveCanvases}
+              archNodes={effectiveArchNodes}
+              resumeState={practiceMode ? null : savedResume}
+              onExplore={() => handleStartPractice(true)}
               tutorialDone={tutorialDone}
-              isMcpOwner={isMcpOwner}
+              isMcpOwner={!practiceMode && isMcpOwner}
               onResumeLast={handleResumeLast}
               onOpenRoom={navigateToRoom}
               onOpenCanvas={handleOpenCanvas}
@@ -1173,7 +1178,7 @@ function StudioApp() {
               onOpenWorkItem={handleOpenWorkItem}
               onOpenCommandPalette={() => openCommandPalette('')}
               onStartTutorial={handleStartPractice}
-              onOpenMcpConsole={isMcpOwner ? () => setMcpConsoleOpen(true) : undefined}
+              onOpenMcpConsole={!practiceMode && isMcpOwner ? () => setMcpConsoleOpen(true) : undefined}
             />
           </div>
         )}
@@ -1425,7 +1430,7 @@ function StudioApp() {
                 <button
                   type="button"
                   onMouseEnter={() => loadGameTutorialOverlay()}
-                  onClick={handleStartPractice}
+                  onClick={() => handleStartPractice()}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
                 >
                   <GraduationCap className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
@@ -1483,6 +1488,7 @@ function StudioApp() {
         <Suspense fallback={null}>
           <GameTutorialOverlay
             sandbox={practiceState}
+            initiallyFree={exploring}
             activeRoom={activeRoom}
             activeCanvasId={activeCanvasId}
             canvasMenuOpen={canvasMenuOpen}
@@ -1534,7 +1540,7 @@ function StudioApp() {
         practiceState={practiceState}
         isDark={isDark}
         themePref={themePref}
-        isMcpOwner={isMcpOwner}
+        isMcpOwner={!practiceMode && isMcpOwner}
         practiceMode={practiceMode}
         onOpenRoom={navigateToRoom}
         onOpenCanvas={handleOpenCanvas}
@@ -1547,7 +1553,7 @@ function StudioApp() {
         onStartTutorial={handleStartPractice}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
-        onOpenMcpConsole={isMcpOwner ? () => setMcpConsoleOpen(true) : undefined}
+        onOpenMcpConsole={!practiceMode && isMcpOwner ? () => setMcpConsoleOpen(true) : undefined}
       />
 
       {/* Global Keyboard Shortcuts Guide Modal (? key) */}
