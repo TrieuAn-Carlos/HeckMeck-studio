@@ -1,3 +1,4 @@
+import { SaveIndicator } from '../ui/SaveIndicator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import {
@@ -381,7 +382,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const [edges, setEdges] = useState<CanvasEdge[]>(
     () => practiceMode ? [] : getCachedCanvasData(effectiveCanvasId)?.edges || []
   );
-  const [syncState, setSyncState] = useState<'saved' | 'saving'>('saved');
+  // Keep failed operations visible until that same operation is retried.
+  const [saves, setSaves] = useState<Map<symbol, { canvas: string | null; failed: boolean }>>(new Map());
+  const currentSaves = Array.from(saves.values()).filter(save => save.canvas === effectiveCanvasId);
 
   // --- Strictly Local Per-User UI State (NEVER synced to Firestore) ---
   const [viewport, setViewport] = useState<LocalViewport>(() => loadLocalViewport(effectiveCanvasId));
@@ -602,11 +605,17 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   }, []);
 
   const runSave = useCallback(
-    async (fn: () => Promise<void>) => {
-      setSyncState('saving');
+    async (fn: () => Promise<void>, token = Symbol(), canvas = effectiveCanvasIdRef.current) => {
+      setSaves(prev => new Map(prev).set(token, { canvas, failed: false }));
       try {
         await fn();
+        setSaves(prev => {
+          const next = new Map(prev);
+          next.delete(token);
+          return next;
+        });
       } catch (err) {
+        setSaves(prev => new Map(prev).set(token, { canvas, failed: true }));
         requestVersionCheck(); // an outdated tab is a common cause of rejected writes
         toast({
           message: 'Canvas change could not be saved',
@@ -614,11 +623,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           tone: 'error',
           action: {
             label: 'Retry',
-            onClick: () => runSave(fn),
+            onClick: () => runSave(fn, token, canvas),
           },
         });
-      } finally {
-        setSyncState('saved');
       }
     },
     [toast]
@@ -2598,7 +2605,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           </StudioTooltip>
           {currentCanvas && (
             <span className="hidden sm:inline text-[11px] text-[#5B6370] dark:text-[#8E98A8] px-1.5 whitespace-nowrap tabular-nums">
-              {syncState === 'saving' ? 'Saving…' : 'Saved'}
+              <SaveIndicator saving={currentSaves.some(save => !save.failed)} dirty={inlineDirty}
+                failed={currentSaves.some(save => save.failed)} practice={practiceMode} />
             </span>
           )}
         </div>

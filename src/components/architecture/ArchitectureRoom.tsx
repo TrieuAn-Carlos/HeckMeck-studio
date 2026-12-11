@@ -1,3 +1,4 @@
+import { SaveIndicator } from '../ui/SaveIndicator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, getDocs, getDocsFromCache, limit, query, where } from 'firebase/firestore';
 import {
@@ -975,8 +976,10 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 alwaysVisible={notesMode === 'split'}
               />
             )}
-            <span className="tabular-nums">
-              {saving ? 'Saving…' : `${activeNodes.length} entities`}
+            {viewMode === 'spec' && selected && <SaveIndicator saving={saving || draft.isSaving} dirty={draft.hasUnsavedWork}
+              conflict={Object.keys(draft.conflicts).length > 0} practice={practiceMode} />}
+            <span className="hidden tabular-nums lg:inline">
+              {viewMode !== 'spec' && saving ? 'Saving…' : `${activeNodes.length} entities`}
             </span>
           </div>
         </header>

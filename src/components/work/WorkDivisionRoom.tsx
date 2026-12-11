@@ -1,3 +1,4 @@
+import { SaveIndicator } from '../ui/SaveIndicator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import {
@@ -239,12 +240,20 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
     [uid, clearOptimistic, toast]
   );
 
-  const isDrawerDirty = draft.hasUnsavedWork;
 
   // The task being left keeps saving in the background (useDraftSync).
+  const cardTrigger = useRef<HTMLElement | null>(null);
+  const closeDetails = useRef<HTMLButtonElement>(null);
   const selectItem = useCallback((nextId: string | null) => {
     setSelectedId(nextId);
+    if (!nextId) {
+      requestAnimationFrame(() => cardTrigger.current?.focus({ preventScroll: true }));
+    }
   }, []);
+
+  useEffect(() => {
+    if (selectedId && cardTrigger.current) closeDetails.current?.focus({ preventScroll: true });
+  }, [selectedId]);
 
   // Escape closes slide-over detail drawer or inline creation bars cleanly
   useEffect(() => {
@@ -534,13 +543,15 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
             ],
           });
         }}
-        onClick={() => selectItem(item.id)}
+        onClick={e => { cardTrigger.current = e.currentTarget; selectItem(item.id); }}
         role="button"
+        aria-expanded={selectedId === item.id}
         tabIndex={0}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
+            cardTrigger.current = e.currentTarget;
             selectItem(item.id);
           }
         }}
@@ -558,7 +569,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
               type="button"
               aria-label={isDone ? `Reopen ${item.title}` : `Complete ${item.title}`}
               onClick={(e) => handleQuickToggleDone(e, item)}
-              className={`studio-press mt-0.5 w-4 h-4 rounded-full border shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
+              className={`studio-press relative mt-0.5 w-4 h-4 after:absolute after:-inset-1.5 after:rounded-full rounded-full border shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
                 isDone
                   ? 'bg-emerald-600 border-emerald-600 text-white'
                   : 'border-[#C6CBD2] dark:border-[#3B4352] text-transparent hover:border-blue-500 hover:text-blue-500/60'
@@ -655,7 +666,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          {saving && (
+          {saving && !selected && (
             <span className="text-xs text-[#5B6370] dark:text-[#8E98A8]">Saving…</span>
           )}
           <button
@@ -1132,11 +1143,8 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
               <span className="text-[13px] font-semibold text-[#14171C] dark:text-[#ECEFF4]">
                 Task Details
               </span>
-              {isDrawerDirty && (
-                <span className="text-[11px] text-[#666E7B] dark:text-[#8A94A6]">
-                  · Unsaved
-                </span>
-              )}
+              <SaveIndicator saving={saving || draft.isSaving} dirty={draft.hasUnsavedWork}
+              conflict={Object.keys(draft.conflicts).length > 0} practice={practiceMode} />
             </div>
             <div className="flex items-center gap-1">
               <StudioTooltip label="Archive to Trash" side="bottom">
@@ -1153,6 +1161,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                 <button
                   type="button"
                   aria-label="Close detail drawer"
+                  ref={closeDetails}
                   onClick={() => selectItem(null)}
                   className="studio-btn-ghost p-1.5 -mr-1"
                 >
@@ -1200,7 +1209,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                 <StudioSelect<WorkItemStatus>
                   dataTour="work-status-select"
                   value={selected.status}
-                  onChange={(val) => commit(selected, { status: val }, { optimistic: true })}
+                  onChange={(val) => { if (val !== selected.status) void commit(selected, { status: val }, { optimistic: true }); }}
                   size="sm"
                   ariaLabel="Work item status"
                   options={COLUMNS.map((c) => ({ value: c.id, label: c.label }))}

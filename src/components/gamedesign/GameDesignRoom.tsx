@@ -1,3 +1,4 @@
+import { SaveIndicator } from '../ui/SaveIndicator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import {
@@ -233,7 +234,6 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
   });
   const titleDraft = draft.values.title;
   const contentDraft = draft.values.content;
-  const isDirty = draft.hasUnsavedWork;
 
   // The spec being left keeps saving in the background (useDraftSync).
   const handleSelectDoc = (nextId: string) => {
@@ -307,7 +307,6 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
   const headings = useMemo(() => extractMarkdownHeadings(contentDraft), [contentDraft]);
   const lowerSearch = search.trim().toLowerCase();
 
-  const saveLabel = saving || draft.isSaving ? 'Saving…' : isDirty ? 'Unsaved' : 'Saved';
 
   const visibleSpecRows = useMemo<FlatTreeRow[]>(() => {
     const out: FlatTreeRow[] = [];
@@ -683,7 +682,8 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 text-xs text-[#5B6370] dark:text-[#8E98A8]">
-            <span>{saveLabel}</span>
+            {selected && <SaveIndicator saving={saving || draft.isSaving} dirty={draft.hasUnsavedWork}
+              conflict={Object.keys(draft.conflicts).length > 0} practice={practiceMode} />}
             {selected && (
               <TocOutlineButton
                 headings={headings}

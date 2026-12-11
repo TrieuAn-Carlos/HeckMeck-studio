@@ -1,3 +1,4 @@
+import { SaveIndicator } from '../ui/SaveIndicator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import {
@@ -248,7 +249,6 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
   });
   const titleDraft = draft.values.title;
   const contentDraft = draft.values.content;
-  const isDirty = draft.hasUnsavedWork;
 
   // The page being left keeps saving in the background (useDraftSync).
   const handleSelectPage = (nextId: string) => {
@@ -350,7 +350,6 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
   }, [activePages, allFolderNames, lowerSearch]);
 
   const headings = useMemo(() => extractMarkdownHeadings(contentDraft), [contentDraft]);
-  const saveLabel = saving || draft.isSaving ? 'Saving…' : isDirty ? 'Unsaved' : 'Saved';
 
   const handleInsertFromCalc = async (snippet: string) => {
     if (!selected) return;
@@ -743,7 +742,8 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 text-xs">
-            <span className="text-[#5B6370] dark:text-[#8E98A8]">{saveLabel}</span>
+            {selected && <SaveIndicator saving={saving || draft.isSaving} dirty={draft.hasUnsavedWork}
+              conflict={Object.keys(draft.conflicts).length > 0} practice={practiceMode} />}
             {selected && (
               <TocOutlineButton
                 headings={headings}
