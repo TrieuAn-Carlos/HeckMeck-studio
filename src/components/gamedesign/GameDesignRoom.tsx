@@ -124,8 +124,10 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
   }, [initialSelectedId]);
 
   useEffect(() => {
-    if (selected?.id) onSelectedIdChange?.(selected.id);
-  }, [selected?.id, onSelectedIdChange]);
+    // A cold deep link may arrive before the full snapshot. A different cached first
+    // document must not replace the requested ID in navigation history.
+    if (selected?.id && (!selectedId || selected.id === selectedId)) onSelectedIdChange?.(selected.id);
+  }, [selected?.id, selectedId, onSelectedIdChange]);
 
   const [outlineOpen, setOutlineOpen] = useState(true);
   const {
