@@ -31,6 +31,7 @@ export interface TutorialSandboxState {
   notebookPages: NotebookPage[];
   /** Monotonic version counter incremented on every practice edit */
   version: number;
+  exampleDates?: Record<string, string>;
 }
 
 type SandboxListener = (state: TutorialSandboxState | null) => void;

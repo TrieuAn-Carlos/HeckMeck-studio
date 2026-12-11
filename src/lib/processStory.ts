@@ -2,6 +2,7 @@ import { ownerName, taskStatus } from './teamWork';
 import type { ArchitectureNode, CanvasMeta, GameDesignDoc, NotebookPage, WorkItem, WorkspaceMember } from '../types/studio';
 
 interface Sources {
+  exampleDates?: Record<string, string>;
   specs: GameDesignDoc[];
   notes: NotebookPage[];
   diagrams: CanvasMeta[];
@@ -20,11 +21,15 @@ function excerpt(text: string) {
   return summary.length > 230 ? summary.slice(0, 227).replace(/\s+\S*$/, '') + '…' : summary;
 }
 
-export function buildStory({ specs, notes, diagrams, nodes, tasks, members }: Sources) {
+export function buildStory({ specs, notes, diagrams, nodes, tasks, members, exampleDates }: Sources) {
+  const created = (source: GameDesignDoc | NotebookPage) => {
+    const sample = exampleDates?.[source.id];
+    return sample ? new Date(sample + 'T12:00:00') : source.createdAt?.toDate();
+  };
   const sources = [...specs, ...notes.filter(note => note.kind === 'adr' ||
     (note.kind === 'note' && (note.embeddedCanvasIds.length || note.linkedArchIds.length)))];
   return sources.filter(source => !source.archived)
-    .sort((a, b) => (a.createdAt?.toMillis() ?? Infinity) - (b.createdAt?.toMillis() ?? Infinity) || a.title.localeCompare(b.title))
+    .sort((a, b) => (created(a)?.getTime() ?? Infinity) - (created(b)?.getTime() ?? Infinity) || a.title.localeCompare(b.title))
     .map(source => {
       const canvases = diagrams.filter(d => !d.archived && source.embeddedCanvasIds.includes(d.id));
       const entities = nodes.filter(n => !n.archived && source.linkedArchIds.includes(n.id));
@@ -38,7 +43,7 @@ export function buildStory({ specs, notes, diagrams, nodes, tasks, members }: So
       const spec = 'decisionStatus' in source;
       const label = spec ? `${source.category} · ${source.decisionStatus.replaceAll('-', ' ')}` :
         source.kind === 'adr' ? 'Decision record' : 'Linked note';
-      const date = source.createdAt?.toDate().toLocaleDateString('en-GB', { dateStyle: 'medium' }) ?? 'Date unknown';
+      const date = created(source)?.toLocaleDateString('en-GB', { dateStyle: 'medium' }) ?? 'Date unknown';
       const why = excerpt(source.content);
       const gaps = [
         !why && 'Add a short explanation',

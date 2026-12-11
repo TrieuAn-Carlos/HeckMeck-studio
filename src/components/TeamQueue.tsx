@@ -29,6 +29,7 @@ export function TeamQueue({ uid, members, items, canvases, nodes, openTask, open
         <button onClick={openBoard} className="studio-btn-ghost ml-auto px-2 py-1 text-xs">All tasks <ArrowUpRight className="size-3.5" /></button>
       </div>
       {error && <p role="alert" className="px-5 pb-3 text-xs text-amber-700 dark:text-amber-300">Couldn’t refresh tasks. Showing the last available list.</p>}
+      {!rows.length && !loading && !error && <p className="px-5 pb-4 text-sm text-slate-600 dark:text-slate-300">Open All tasks to add a first assignment.</p>}
       {loading && !items.length ? <p role="status" className="px-5 pb-5 text-sm">Loading tasks…</p> :
         rows.map(({ person, next, remaining, blockedBy, releases }) => {
           const mine = person.uid === uid;

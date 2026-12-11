@@ -931,6 +931,7 @@ async function runTests() {
     'src/components/tutorial/TutorialTransitionCard.tsx',
     'src/components/tutorial/GameTutorialOverlay.tsx',
     'src/lib/tutorialSandboxStore.ts',
+    'src/lib/practiceProject.ts',
   ];
   for (const relFile of tutorialFiles) {
     const src = fs.readFileSync(path.resolve(process.cwd(), relFile), 'utf8');

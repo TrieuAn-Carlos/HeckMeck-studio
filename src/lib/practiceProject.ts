@@ -1,4 +1,3 @@
-import { Timestamp } from 'firebase/firestore';
 import type { CanvasEdge, CanvasElement } from '../types/studio';
 import type { TutorialSandboxState } from './tutorialSandboxStore';
 
@@ -12,7 +11,11 @@ export function addPracticeProject(state: TutorialSandboxState) {
   const [meeting] = state.notebookPages;
   const [, minh, linh] = state.members;
   const classes = 'tut_classes', sequence = 'tut_sequence', states = 'tut_states';
-  const date = (day: number) => Timestamp.fromDate(new Date(Date.UTC(2026, 10, day, 12)));
+  // These dates illustrate the order of the sample discussions, not real edit times.
+  state.exampleDates = {
+    [rules.id]: '2026-11-01', tut_story: '2026-11-02',
+    [meeting.id]: '2026-11-03', tut_adr: '2026-11-04',
+  };
   const shape = (key: string, kind: CanvasElement['kind'], title: string, x: number, y: number,
     width = 156, height = 68, archEntityId = ''): CanvasElement => ({
     ...dice, id: 'tut_' + key, kind, title, x, y, width, height, archEntityId, umlFields: [], umlMethods: [],
@@ -25,9 +28,9 @@ export function addPracticeProject(state: TutorialSandboxState) {
   });
 
   state.canvases.push(
-    { ...guided, id: classes, name: 'Turn classes', folder: 'Class Design', updatedAt: date(4) },
-    { ...guided, id: sequence, name: 'Keep a face', folder: 'Sequence', updatedAt: date(3) },
-    { ...guided, id: states, name: 'Turn states', folder: 'State Machines', updatedAt: date(2) },
+    { ...guided, id: classes, name: 'Turn classes', folder: 'Class Design' },
+    { ...guided, id: sequence, name: 'Keep a face', folder: 'Sequence' },
+    { ...guided, id: states, name: 'Turn states', folder: 'State Machines' },
   );
   state.elementsByCanvas[classes] = [
     shape('engine', 'uml-class', turn.name, 88, 124, 276, 174, turn.id),
@@ -65,19 +68,19 @@ export function addPracticeProject(state: TutorialSandboxState) {
     { ...mine, id: 'tut_work_done', ownerUid: minh.uid, title: 'Map the turn states', description: 'Separate rolling, choosing and claiming.', status: 'done', linkedArchIds: [], linkedCanvasIds: [states] },
   );
   Object.assign(rules, {
-    title: 'A claim needs a worm', createdAt: date(1), embeddedCanvasIds: [states], linkedArchIds: [],
+    title: 'A claim needs a worm', embeddedCanvasIds: [states], linkedArchIds: [],
     content: 'Keep at least one worm before claiming a tile. A worm scores five, but a five does not count as a worm.\n\n## Turn rules\n- Roll eight dice. Set aside every die with one chosen face that you have not kept yet. Roll only the remaining dice.\n- With a worm, match a grill tile or steal an opponent’s exposed tile with the exact total. If the exact tile is unavailable, look for the closest lower tile on the grill.\n- A roll with no new face ends the turn unsuccessfully. Return your top tile if you have one.\n\n## Design question\nHow should the player see why a claim is unavailable?',
   });
   state.gameDocs.push({
     ...rules, id: 'tut_story', category: 'interactions', title: 'Keep all matching dice',
     content: 'As a player, I want one choice to reserve every die showing that face so I cannot accidentally keep only some of them.\n\n## Example\nIf three dice show 4, choosing 4 keeps all three. Four is unavailable for the rest of the turn.',
-    decisionStatus: 'confirmed', createdAt: date(2), embeddedCanvasIds: [sequence], linkedArchIds: [roller.id],
+    decisionStatus: 'confirmed', embeddedCanvasIds: [sequence], linkedArchIds: [roller.id],
   });
-  Object.assign(meeting, { title: 'Meeting · Turn walkthrough', content: '## Agreed\nSeparate the total from worm eligibility. See [[TurnEngine]].\n\n## Still open\nHow should we explain a failed claim to the player?', createdAt: date(3) });
+  Object.assign(meeting, { title: 'Meeting · Turn walkthrough', content: '## Agreed\nSeparate the total from worm eligibility. See [[TurnEngine]].\n\n## Still open\nHow should we explain a failed claim to the player?' });
   state.notebookPages.push({
     ...meeting, id: 'tut_adr', kind: 'adr', title: 'Keep claim rules in TurnEngine',
     content: 'TurnEngine decides when a claim is legal so the interface cannot confuse five points with a worm. DiceRoller only tracks rolls and kept faces.\n\n## Alternative\nChecking the total inside the view would duplicate a rule every time we add another view.',
-    embeddedCanvasIds: [classes], linkedArchIds: [turn.id], createdAt: date(4),
+    embeddedCanvasIds: [classes], linkedArchIds: [turn.id],
   });
   return state;
 }

@@ -271,6 +271,7 @@ function StudioApp() {
   useEffect(() => {
     return subscribeAuthSync((msg) => {
       if (msg.type === 'sign-out' || msg.type === 'account-switch') {
+        if (getTutorialSandboxState()) { clearStudioCache(); return; }
         flushPendingWritesSafe(2000).finally(() => {
           clearStudioCache();
         });
@@ -280,8 +281,8 @@ function StudioApp() {
 
   // Raise floating toast stack above bottom-right Canvas viewport bar when on Design Canvas
   useEffect(() => {
-    setToastOffsetBottom(practiceMode ? 264 : activeRoom === 'canvas' ? 56 : 18);
-  }, [activeRoom, practiceMode, setToastOffsetBottom]);
+    setToastOffsetBottom(practiceMode && !exploring ? 264 : activeRoom === 'canvas' ? 56 : 18);
+  }, [activeRoom, practiceMode, exploring, setToastOffsetBottom]);
 
   const openCommandPalette = useCallback((initial = '') => {
     setShortcutsOpen(false);
@@ -814,7 +815,7 @@ function StudioApp() {
       if (user) {
         setTutorialActive(user.uid, false);
         if (markComplete) { clearTutorialChapter(user.uid); setSavedChapter(null); }
-        else if (savedChapter) toast({ message: `Đã nhớ chỗ bạn dừng ở ${TUTORIAL_ROOM_NAMES[TUTORIAL_CHAPTER_ROOMS[savedChapter]]}.` });
+        else if (!exploring && savedChapter) toast({ message: `Đã nhớ chỗ bạn dừng ở ${TUTORIAL_ROOM_NAMES[TUTORIAL_CHAPTER_ROOMS[savedChapter]]}.` });
       }
       setCanvasMenuOpen(false);
       if (markComplete && user) {
@@ -836,7 +837,7 @@ function StudioApp() {
         setActiveCanvasId(null);
       }
     },
-    [user, clearToasts, flushDirtyDrafts, toast, savedChapter]
+    [user, clearToasts, flushDirtyDrafts, toast, savedChapter, exploring]
   );
 
   const handleTutorialGoTo = useCallback(async (

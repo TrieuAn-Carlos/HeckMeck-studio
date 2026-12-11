@@ -376,10 +376,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
   // --- Shared Firestore canvas data (per-object subcollections, hydrated instantly from warm cache) ---
   const [elements, setElements] = useState<CanvasElement[]>(
-    () => getCachedCanvasData(effectiveCanvasId)?.elements || []
+    () => practiceMode ? [] : getCachedCanvasData(effectiveCanvasId)?.elements || []
   );
   const [edges, setEdges] = useState<CanvasEdge[]>(
-    () => getCachedCanvasData(effectiveCanvasId)?.edges || []
+    () => practiceMode ? [] : getCachedCanvasData(effectiveCanvasId)?.edges || []
   );
   const [syncState, setSyncState] = useState<'saved' | 'saving'>('saved');
 

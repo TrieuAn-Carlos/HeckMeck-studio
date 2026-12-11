@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "verify": "tsx scripts/verify-mcp-and-studio.ts && tsx scripts/verify-draft-sync.ts"
+    "verify": "tsx scripts/verify-mcp-and-studio.ts && tsx scripts/verify-draft-sync.ts && tsx scripts/verify-redesign.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

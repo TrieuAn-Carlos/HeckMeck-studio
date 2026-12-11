@@ -7,11 +7,11 @@ export function teamQueue(items: WorkItem[], members: WorkspaceMember[], uid: st
   const open = items.filter(item => !item.archived && item.status !== 'done');
   const pending = new Map(open.map(item => [item.id, item]));
   const blockers = (task: WorkItem) => task.dependencyItemIds.flatMap(id => pending.get(id) ?? []);
-  const queues = people.map(person => ({
-    person, tasks: open.filter(item => item.ownerUid === person.uid)
+  const queues = people.map(({ uid: id, displayName }) => ({
+    person: { uid: id, displayName }, tasks: open.filter(item => item.ownerUid === id)
   }));
   const unassigned = open.filter(item => !people.some(person => person.uid === item.ownerUid));
-  if (unassigned.length) queues.push({ person: { ...people[0], uid: '', displayName: 'Unassigned' }, tasks: unassigned });
+  if (unassigned.length) queues.push({ person: { uid: '', displayName: 'Unassigned' }, tasks: unassigned });
   return queues.map(({ person, tasks }) => {
     const [next] = tasks.sort((a, b) => blockers(a).length - blockers(b).length ||
       priority[a.status] - priority[b.status] || a.title.localeCompare(b.title));

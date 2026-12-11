@@ -55,7 +55,7 @@ export function ProcessStory({ practice, members, diagrams, nodes, title, close,
   }, [practice, run]);
 
   const sources = practice ? { specs: practice.gameDocs, notes: practice.notebookPages, tasks: practice.workItems } : data;
-  const entries = sources ? buildStory({ ...sources, members, diagrams, nodes }) : [];
+  const entries = sources ? buildStory({ ...sources, members, diagrams, nodes, exampleDates: practice?.exampleDates }) : [];
   const heading = practice ? 'Heckmeck · Practice example' : title;
   const warning = [data?.cached && 'Cached data', data?.capped && 'Limited to 100 records per collection'].filter(Boolean).join(' · ');
   const documentText = storyText(entries, heading + (warning ? ' · ' + warning : ''));
