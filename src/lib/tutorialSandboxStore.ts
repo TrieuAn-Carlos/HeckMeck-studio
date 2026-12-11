@@ -1,3 +1,4 @@
+import { addPracticeProject } from './practiceProject';
 import type {
   ArchitectureNode,
   CanvasEdge,
@@ -50,7 +51,7 @@ function makePracticeId(prefix: string): string {
 
 function buildInitialState(uid: string, displayName: string): TutorialSandboxState {
   const safeName = displayName.trim() || 'Bạn';
-  return {
+  return addPracticeProject({
     active: true,
     sessionId: makePracticeId('session'),
     uid,
@@ -268,7 +269,7 @@ function buildInitialState(uid: string, displayName: string): TutorialSandboxSta
         updatedAt: null,
       },
     ],
-  };
+  });
 }
 
 export function isTutorialSandboxActive(): boolean {
