@@ -419,7 +419,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Quick open canvas, class, note… or type > for commands"
-            className="min-w-0 flex-1 bg-transparent text-[13.5px] placeholder:text-[#8E96A4] focus:outline-none"
+            className="min-w-0 flex-1 rounded px-1.5 py-1 bg-transparent text-[13.5px] placeholder:text-[#8E96A4] focus:outline-none"
           />
           <button type="button" ref={exitRef} aria-label="Close quick search" onClick={onClose}
             className="studio-btn-ghost px-2 py-1 text-[11px]">Esc</button>
@@ -455,7 +455,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                         }}
                         className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-[8px] text-left transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[#F0F1EE] dark:bg-[#1E232D] text-[#14171C] dark:text-white'
+                            ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-800 dark:text-blue-200'
                             : 'text-[#3A404B] dark:text-[#CBD2DD] hover:bg-[#F5F6F3] dark:hover:bg-[#1A1F28]'
                         }`}
                       >

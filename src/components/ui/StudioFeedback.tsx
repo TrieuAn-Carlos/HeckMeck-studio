@@ -186,7 +186,8 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
         }
         return next;
       });
-      scheduleDismiss(id, durationMs);
+      // An actionable failure needs an explicit resolution, unlike a time-limited Undo.
+      if (tone !== 'error' || !opts.action || opts.durationMs !== undefined) scheduleDismiss(id, durationMs);
       return id;
     },
     [scheduleDismiss]
@@ -262,7 +263,7 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
                 }}
                 className="studio-toast-in studio-glass-strong pointer-events-auto w-full rounded-[13px] px-3.5 py-2.5 flex items-center gap-2.5 text-[#14171C] dark:text-[#F2F4F8]"
               >
-                {item.action && <span aria-hidden className="studio-undo-timer" style={{ animationDuration: item.durationMs + 'ms' }} />}
+                {item.action && item.tone !== 'error' && <span aria-hidden className="studio-undo-timer" style={{ animationDuration: item.durationMs + 'ms' }} />}
                 <span className="shrink-0">
                   {item.tone === 'success' ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-500" />

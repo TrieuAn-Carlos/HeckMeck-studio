@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { WORKSPACE_ID, type NotebookPage } from '../types/studio';
@@ -18,6 +18,7 @@ export function ProjectDeadline({ uid, practicePages, open }: {
   const [retry, setRetry] = useState(0);
   const [failed, setFailed] = useState(false);
   const actionRef = useRef<HTMLButtonElement>(null);
+  const dateInput = useRef<HTMLInputElement>(null);
   const [date, setDate] = useState('');
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -45,6 +46,9 @@ export function ProjectDeadline({ uid, practicePages, open }: {
   const notes = (practicePages ?? pages)?.filter(p => !p.archived && p.title === title);
   const info = notes?.length === 1 ? deadlineInfo(notes[0].content, today) : null;
 
+  useLayoutEffect(() => {
+    if (editing) dateInput.current?.focus({ preventScroll: true });
+  }, [editing]);
   const preview = deadlineInfo(date, today);
   function close() {
     setEditing(false);
@@ -82,7 +86,7 @@ export function ProjectDeadline({ uid, practicePages, open }: {
               if (e.key === 'Escape' && !saving) { e.preventDefault(); e.stopPropagation(); close(); }
             }}
             onSubmit={e => { e.preventDefault(); void create(); }}>
-          <input required autoFocus type="date" name="date" aria-label="Team deadline" max="9999-12-31"
+          <input required ref={dateInput} type="date" name="date" aria-label="Team deadline" max="9999-12-31"
             value={date} disabled={saving} onChange={e => setDate(e.target.value)}
             className="rounded-md border border-black/15 bg-white px-2 py-1.5 dark:border-white/20 dark:bg-[#13161B] dark:[color-scheme:dark]" />
           <span role="status" className={preview && preview.days < 0 ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}>
