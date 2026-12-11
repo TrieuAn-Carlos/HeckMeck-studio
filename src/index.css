@@ -757,3 +757,11 @@ a:focus-visible,
   :is(button, [role="button"]) svg { transition: none !important; }
   button[class*="studio-btn-"]:active:not(:disabled) { transform: none; }
 }
+
+@keyframes studio-reveal {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .studio-reveal { animation: studio-reveal 170ms var(--studio-ease); }
+}

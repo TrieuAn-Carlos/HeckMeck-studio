@@ -1,7 +1,7 @@
 import { ProcessStory } from './ProcessStory';
 import { ProjectDeadline } from './ProjectDeadline';
 import { TeamQueue } from './TeamQueue';
-import type { TutorialSandboxState } from '../lib/tutorialSandboxStore';
+import { getTutorialSandboxState, type TutorialSandboxState } from '../lib/tutorialSandboxStore';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -28,6 +28,8 @@ import {
   createCanvas,
   createWorkItem,
   fetchWorkItemsCacheFirst,
+  updateWorkItem,
+  RevisionConflictError,
 } from '../lib/workspaceService';
 import type { UserResumeState } from '../lib/userSessionPrefs';
 import {
@@ -128,7 +130,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   onStartTutorial,
   onOpenMcpConsole,
 }) => {
-  const { toast } = useStudioFeedback();
+  const { toast, dismissToast } = useStudioFeedback();
   // Reuse warm cache first; fetch work items once on-demand without adding a duplicate live listener
   const [liveItems, setWorkItems] = useState<WorkItem[]>(() => practice ? [] : getCachedWorkItems());
   const workItems = practice?.workItems ?? liveItems;
@@ -163,6 +165,54 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     loadWorkItems();
     return () => { requestId.current++; };
   }, [loadWorkItems]);
+
+  // The queue is a snapshot, so both a change and its Undo must check the revision.
+  const [changing, setChanging] = useState(false);
+  const mounted = useRef(true);
+  const undoId = useRef<string | null>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (undoId.current) dismissToast(undoId.current);
+    };
+  }, [dismissToast]);
+
+  async function changeStatus(task: WorkItem, status: WorkItem['status'], undo = false) {
+    if (task.status === status || !mounted.current) return;
+    const sandbox = getTutorialSandboxState();
+    if (sandbox?.sessionId !== practice?.sessionId) return;
+    setChanging(true);
+    try {
+      if (sandbox && sandbox.workItems.find(item => item.id === task.id)?.rev !== task.rev) {
+        toast({ message: 'Task changed. Check its current status first.', tone: 'warning' });
+        return;
+      }
+      await updateWorkItem(uid, task.id, { status }, { expectedRev: task.rev });
+      if (!mounted.current) return;
+      const updated = { ...task, status, rev: task.rev + 1, updatedBy: uid };
+      if (!practice) {
+        const replace = (list: WorkItem[]) => list.map(item => item.id === task.id && item.rev === task.rev ? updated : item);
+        setWorkItems(replace);
+        setCachedWorkItems(replace(getCachedWorkItems()));
+      }
+      if (undoId.current) dismissToast(undoId.current);
+      undoId.current = toast({
+        message: undo ? 'Previous status restored' : status === 'done' ? 'Task completed' : 'Status updated',
+        description: task.title,
+        tone: 'success',
+        action: undo ? undefined : { label: 'Undo', onClick: () => changeStatus(updated, task.status, true) },
+      });
+    } catch (error) {
+      if (!mounted.current) return;
+      if (error instanceof RevisionConflictError) {
+        loadWorkItems();
+        toast({ message: 'Task changed elsewhere. Refreshing the list.', tone: 'warning' });
+      } else {
+        toast({ message: 'Status was not saved', tone: 'error', description: getErrorMessage(error) });
+      }
+    } finally { if (mounted.current) setChanging(false); }
+  }
 
   const memberMap = useMemo(
     () => new Map(members.map((m) => [m.uid, m])),
@@ -411,10 +461,11 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <ProjectDeadline uid={uid} practicePages={practice?.notebookPages} open={onOpenNote} />
-          <span className="text-xs tabular-nums text-slate-600 dark:text-slate-400">{loadingWork ? 'Loading…' : `${workStats.done} of ${workStats.total} tasks complete`}</span>
+          <span role="status" className="text-xs tabular-nums text-slate-600 dark:text-slate-400">{loadingWork ? 'Loading…' : `${workStats.done} of ${workStats.total} tasks complete`}</span>
         </div>
 
         <TeamQueue uid={uid} members={members} items={activeWorkItems} canvases={canvases} nodes={archNodes}
+          changing={changing} changeStatus={changeStatus}
           loading={loadingWork} error={workError} refresh={practice ? undefined : loadWorkItems}
           openTask={onOpenWorkItem} openCanvas={onOpenCanvas} openNode={onOpenArchEntity} openBoard={() => onOpenRoom('work')} />
 
@@ -438,8 +489,8 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             </div>
             <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#ECEEE9] dark:bg-[#1E232C] overflow-hidden">
               <div
-                className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-[width] duration-300 ease-out"
-                style={{ width: `${workStats.pct}%` }}
+                className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 origin-left motion-safe:transition-transform duration-300 ease-out"
+                style={{ transform: `scaleX(${workStats.pct / 100})` }}
               />
             </div>
             <div className="mt-2 flex items-center justify-between text-[11px] text-[#666E7B] dark:text-[#8A94A6] tabular-nums">
@@ -472,8 +523,8 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             </div>
             <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#ECEEE9] dark:bg-[#1E232C] overflow-hidden">
               <div
-                className="h-full rounded-full bg-[#181B20] dark:bg-[#DCE2EC] transition-[width] duration-300 ease-out"
-                style={{ width: `${archStats.pct}%` }}
+                className="h-full rounded-full bg-[#181B20] dark:bg-[#DCE2EC] origin-left motion-safe:transition-transform duration-300 ease-out"
+                style={{ transform: `scaleX(${archStats.pct / 100})` }}
               />
             </div>
             <div className="mt-2 flex items-center justify-between text-[11px] text-[#666E7B] dark:text-[#8A94A6] tabular-nums">

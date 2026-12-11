@@ -16,7 +16,7 @@ export function teamQueue(items: WorkItem[], members: WorkspaceMember[], uid: st
     const [next] = tasks.sort((a, b) => blockers(a).length - blockers(b).length ||
       priority[a.status] - priority[b.status] || a.title.localeCompare(b.title));
     return {
-      person, next, remaining: tasks.length,
+      person, next, tasks, remaining: tasks.length,
       blockedBy: next ? blockers(next) : [],
       releases: next ? open.filter(item => item.dependencyItemIds.includes(next.id)) : [],
     };
