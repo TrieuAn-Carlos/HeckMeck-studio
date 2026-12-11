@@ -37,3 +37,7 @@ Open **Overview** with Alt+0 and choose **Explore sample**. Practice uses local,
 1. **P1** · Let the presenter select, reorder and shorten individual slides without changing source documents.
 2. **P2** · Offer a one-click task draft from a selected class, prefilled with links and confirmed in Work.
 3. **P3** · Add an optional milestone comparison for the presentation if the team needs historical evidence beyond source dates.
+
+## Interaction follow-up
+
+See [Interaction polish](interaction-summary.md) for Overview status editing, keyboard navigation, save and retry feedback, presentation gap review and the second Practice walkthrough.
