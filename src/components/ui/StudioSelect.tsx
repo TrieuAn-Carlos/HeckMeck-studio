@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import type { EdgeRelationType } from '../../types/studio';
@@ -137,6 +137,8 @@ export function StudioSelect<T extends string = string>({
     openUp: boolean;
   } | null>(null);
 
+  const listId = useId();
+  const search = useRef({ prefix: '', at: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -156,7 +158,7 @@ export function StudioSelect<T extends string = string>({
         ? false
         : spaceBelow < estHeight && spaceAbove > spaceBelow;
 
-    const width = Math.max(rect.width, menuMinWidth || 0);
+    const width = Math.min(window.innerWidth - 16, Math.max(rect.width, menuMinWidth || 0));
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.left));
     const maxHeight = Math.max(120, Math.min(272, openUp ? spaceAbove - 6 : spaceBelow - 6));
     const top = openUp
@@ -177,31 +179,62 @@ export function StudioSelect<T extends string = string>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, options.length, value]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (open && coords) menuRef.current?.focus({ preventScroll: true });
+  }, [open, Boolean(coords)]);
+
+  useLayoutEffect(() => {
     if (!open) return;
+    const menu = menuRef.current;
+    const row = menu?.querySelector<HTMLElement>('[data-highlighted="true"]');
+    if (!menu || !row) return;
+    if (row.offsetTop < menu.scrollTop) menu.scrollTop = row.offsetTop;
+    else if (row.offsetTop + row.offsetHeight > menu.scrollTop + menu.clientHeight) {
+      menu.scrollTop = row.offsetTop + row.offsetHeight - menu.clientHeight;
+    }
+  }, [open, highlightIdx, coords]);
+
+  const choose = (index: number) => {
+    const option = options[index];
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+    if (option) onChange(option.value);
+  };
+
+  useEffect(() => {
+    if (!open) { search.current.prefix = ''; return; }
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
+      if (e.key === 'Tab') {
         setOpen(false);
-        triggerRef.current?.focus();
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setHighlightIdx((i) => (i + 1) % Math.max(1, options.length));
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setHighlightIdx((i) => (i - 1 + options.length) % Math.max(1, options.length));
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        const opt = options[highlightIdx];
-        if (opt) {
-          onChange(opt.value);
-          setOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+      const count = options.length;
+      const key = e.key;
+      if (!['Escape', 'Home', 'End', 'ArrowDown', 'ArrowUp', 'Enter', ' '].includes(key) && key.length !== 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
+      } else if (key === 'Enter' || key === ' ') choose(highlightIdx);
+      else if (count) {
+        if (key === 'Home') setHighlightIdx(0);
+        else if (key === 'End') setHighlightIdx(count - 1);
+        else if (key === 'ArrowDown') setHighlightIdx(i => (i + 1) % count);
+        else if (key === 'ArrowUp') setHighlightIdx(i => (i - 1 + count) % count);
+        else {
+          const now = performance.now();
+          const prefix = (now - search.current.at < 600 ? search.current.prefix : '') + key.toLowerCase();
+          search.current = { prefix, at: now };
+          const match = options.findIndex(opt => opt.label.toLowerCase().startsWith(prefix));
+          if (match >= 0) setHighlightIdx(match);
         }
       }
     };
@@ -217,7 +250,7 @@ export function StudioSelect<T extends string = string>({
       window.removeEventListener('scroll', onScrollOrResize, true);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, highlightIdx, options]);
+  }, [open, highlightIdx, options, onChange]);
 
   const padCls =
     size === 'xs' ? 'px-2 py-1 text-[11px] h-[27px]' : 'px-2.5 py-1.5 text-[12px] h-[31px]';
@@ -232,6 +265,14 @@ export function StudioSelect<T extends string = string>({
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        onKeyDown={e => {
+          if (!e.altKey && !open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(true);
+          }
+        }}
         onClick={() => !disabled && setOpen((v) => !v)}
         className={`w-full inline-flex items-center justify-between gap-1.5 rounded-md border transition-colors cursor-pointer text-left disabled:opacity-45 disabled:cursor-not-allowed ${padCls} ${
           open
@@ -264,6 +305,10 @@ export function StudioSelect<T extends string = string>({
           <div
             ref={menuRef}
             role="listbox"
+            id={listId}
+            tabIndex={-1}
+            aria-label={ariaLabel || placeholder}
+            aria-activedescendant={options.length ? listId + '-' + highlightIdx : undefined}
             onPointerDown={(e) => e.stopPropagation()}
             style={{
               position: 'fixed',
@@ -290,11 +335,11 @@ export function StudioSelect<T extends string = string>({
                     type="button"
                     role="option"
                     aria-selected={isSelected}
-                    onMouseEnter={() => setHighlightIdx(idx)}
-                    onClick={() => {
-                      onChange(opt.value);
-                      setOpen(false);
-                    }}
+                    id={listId + '-' + idx}
+                    tabIndex={-1}
+                    data-highlighted={isHi}
+                    onMouseMove={() => setHighlightIdx(idx)}
+                    onClick={() => choose(idx)}
                     className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[6px] text-[12px] leading-tight transition-colors cursor-pointer text-left ${
                       isSelected
                         ? 'bg-[#EFEFED] dark:bg-[#222834] text-[#14171C] dark:text-[#F2F4F8] font-medium'

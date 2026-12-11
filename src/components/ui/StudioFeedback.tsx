@@ -76,7 +76,7 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
   const [dirtyCount, setDirtyCount] = useState<number>(0);
 
   const timersRef = useRef<Map<string, number>>(new Map());
-  const pausedRef = useRef<Set<string>>(new Set());
+  const remainingRef = useRef(new Map<string, { started: number; remaining: number }>());
   const dirtyFlushersRef = useRef<Map<string, DirtyFlushFn>>(new Map());
 
   const registerDirtyDraft = useCallback((id: string, flush: DirtyFlushFn) => {
@@ -124,14 +124,14 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
       window.clearTimeout(t);
       timersRef.current.delete(id);
     }
-    pausedRef.current.delete(id);
+    remainingRef.current.delete(id);
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   const clearToasts = useCallback(() => {
     timersRef.current.forEach((timer) => window.clearTimeout(timer));
     timersRef.current.clear();
-    pausedRef.current.clear();
+    remainingRef.current.clear();
     setToasts([]);
     setActionBusyId(null);
   }, []);
@@ -140,15 +140,25 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
     (id: string, ms: number) => {
       const existing = timersRef.current.get(id);
       if (existing) window.clearTimeout(existing);
-      const timer = window.setTimeout(() => {
-        if (!pausedRef.current.has(id)) {
-          dismissToast(id);
-        }
-      }, ms);
+      remainingRef.current.set(id, { started: performance.now(), remaining: ms });
+      const timer = window.setTimeout(() => dismissToast(id), ms);
       timersRef.current.set(id, timer);
     },
     [dismissToast]
   );
+
+  const pause = (id: string) => {
+    const time = remainingRef.current.get(id);
+    if (!time || !timersRef.current.has(id)) return;
+    window.clearTimeout(timersRef.current.get(id));
+    timersRef.current.delete(id);
+    time.remaining -= performance.now() - time.started;
+  };
+  const resume = (id: string, element: HTMLElement) => {
+    if (element.matches(':hover, :focus-within') || actionBusyId === id) return;
+    const time = remainingRef.current.get(id);
+    if (time) scheduleDismiss(id, Math.max(1000, time.remaining));
+  };
 
   const toast = useCallback(
     (opts: ToastOptions): string => {
@@ -171,6 +181,7 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
             const oldTimer = timersRef.current.get(dropped.id);
             if (oldTimer) window.clearTimeout(oldTimer);
             timersRef.current.delete(dropped.id);
+            remainingRef.current.delete(dropped.id);
           }
         }
         return next;
@@ -243,15 +254,15 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
               <div
                 key={item.id}
                 role={item.tone === 'error' ? 'alert' : 'status'}
-                onMouseEnter={() => {
-                  pausedRef.current.add(item.id);
-                }}
-                onMouseLeave={() => {
-                  pausedRef.current.delete(item.id);
-                  scheduleDismiss(item.id, 1800);
+                onMouseEnter={() => pause(item.id)}
+                onMouseLeave={e => resume(item.id, e.currentTarget)}
+                onFocus={() => pause(item.id)}
+                onBlur={e => {
+                  if (!e.currentTarget.contains(e.relatedTarget)) resume(item.id, e.currentTarget);
                 }}
                 className="studio-toast-in studio-glass-strong pointer-events-auto w-full rounded-[13px] px-3.5 py-2.5 flex items-center gap-2.5 text-[#14171C] dark:text-[#F2F4F8]"
               >
+                {item.action && <span aria-hidden className="studio-undo-timer" style={{ animationDuration: item.durationMs + 'ms' }} />}
                 <span className="shrink-0">
                   {item.tone === 'success' ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-500" />
@@ -278,6 +289,7 @@ export const StudioFeedbackProvider: React.FC<{ children: React.ReactNode }> = (
                     type="button"
                     disabled={actionBusyId === item.id}
                     onClick={async () => {
+                      pause(item.id);
                       setActionBusyId(item.id);
                       try {
                         await item.action?.onClick();
