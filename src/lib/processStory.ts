@@ -16,7 +16,7 @@ function excerpt(text: string) {
     .split('\n').map(line => line.trim()).filter(line => line && !/^#|^\|/.test(line))
     .map(line => line.replace(/^[-*>]\s+/, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
       .replace(/\*\*|`|\[\[|\]\]/g, ''));
-  const summary = clean.join(' ');
+  const summary = clean[0]?.length >= 60 ? clean[0] : clean.join(' ');
   return summary.length > 230 ? summary.slice(0, 227).replace(/\s+\S*$/, '') + '…' : summary;
 }
 
@@ -44,7 +44,7 @@ export function buildStory({ specs, notes, diagrams, nodes, tasks, members }: So
         !why && 'Add a short explanation',
         !canvases.length && 'Embed a diagram',
         !work.length && 'Link a task to the same diagram or class',
-        work.some(w => !w.assigned) && 'Assign the open ownership',
+        work.some(w => !w.assigned) && 'Assign an owner',
       ].filter((line): line is string => !!line);
       return { source, spec, label, date, why, canvases, entities, work, gaps };
     });
