@@ -138,6 +138,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const [workError, setWorkError] = useState(false);
 
   // Inline quick-create states (zero modal clutter)
+  const storyTrigger = useRef<HTMLButtonElement>(null);
   const [presenting, setPresenting] = useState(false);
   const [creatingCanvas, setCreatingCanvas] = useState(false);
   const [newCanvasName, setNewCanvasName] = useState('');
@@ -399,7 +400,10 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   if (presenting) return (
     <div className="h-full overflow-y-auto bg-[#F6F6F4] text-[#14171C] dark:bg-[#0D0F12] dark:text-[#ECEFF4]">
       <ProcessStory practice={practice} members={members} diagrams={canvases} nodes={archNodes} title={workspace.title}
-        close={() => setPresenting(false)} openNote={onOpenNote} openSpec={onOpenSpec}
+        close={() => {
+          setPresenting(false);
+          requestAnimationFrame(() => storyTrigger.current?.focus({ preventScroll: true }));
+        }} openNote={onOpenNote} openSpec={onOpenSpec}
         openCanvas={onOpenCanvas} openNode={onOpenArchEntity} openTask={onOpenWorkItem} openDesign={() => onOpenRoom('game-design')} />
     </div>
   );
@@ -419,7 +423,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => setPresenting(true)} className="studio-btn-primary px-3 py-2 text-xs">
+            <button ref={storyTrigger} type="button" onClick={() => setPresenting(true)} className="studio-btn-primary px-3 py-2 text-xs">
               <Presentation className="size-4" />Process story
             </button>
             {onOpenCommandPalette && (

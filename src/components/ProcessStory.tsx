@@ -1,6 +1,6 @@
 import { storyDeck } from '../lib/storyDeck';
-import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, Copy, Download, PanelsTopLeft, Presentation } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowUpRight, Check, Copy, Download, PanelsTopLeft, Presentation } from 'lucide-react';
 import { collection, getDocs, limit, query } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { buildStory, slideText, storyText } from '../lib/processStory';
@@ -42,6 +42,15 @@ const secondary = 'studio-btn-secondary px-3 py-2 text-xs';
 
 export function ProcessStory({ practice, members, diagrams, nodes, title, close, openNote, openSpec, openCanvas, openNode, openTask, openDesign }: Props) {
   const { toast } = useStudioFeedback();
+  const [feedback, setFeedback] = useState('');
+  const [onlyGaps, setOnlyGaps] = useState(false);
+  const reset = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(reset.current), []);
+  const acknowledge = (id: string) => {
+    window.clearTimeout(reset.current);
+    setFeedback(id);
+    reset.current = window.setTimeout(() => setFeedback(''), 1900);
+  };
   const [data, setData] = useState<Awaited<ReturnType<typeof loadStory>>>();
   const [exporting, setExporting] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -59,10 +68,11 @@ export function ProcessStory({ practice, members, diagrams, nodes, title, close,
   const heading = practice ? 'Heckmeck · Practice example' : title;
   const warning = [data?.cached && 'Cached data', data?.capped && 'Limited to 100 records per collection'].filter(Boolean).join(' · ');
   const documentText = storyText(entries, heading + (warning ? ' · ' + warning : ''));
-  const copy = async (value: string) => {
+  const gaps = entries.filter(entry => entry.gaps.length > 0).length;
+  const copy = async (value: string, key: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      toast({ message: 'Copied for slides', tone: 'success' });
+      acknowledge(key);
     } catch { toast({ message: 'Clipboard unavailable. Download Markdown instead.', tone: 'error' }); }
   };
   const download = (body: string, format: 'html' | 'md') => {
@@ -72,6 +82,7 @@ export function ProcessStory({ practice, members, diagrams, nodes, title, close,
     anchor.download = (practice ? 'heckmeck-practice-story.' : 'heckmeck-process.') + format;
     anchor.href = url;
     anchor.click();
+    acknowledge(format);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
@@ -102,7 +113,10 @@ export function ProcessStory({ practice, members, diagrams, nodes, title, close,
   };
 
   return (
-    <section aria-label="Process story" className="mx-auto max-w-4xl space-y-6 px-5 py-8 text-sm">
+    <section aria-label="Process story" onKeyDown={e => {
+      if (e.key === 'Escape' && !exporting && !e.defaultPrevented) { e.stopPropagation(); close(); }
+    }} className="studio-reveal mx-auto max-w-4xl space-y-6 px-5 py-8 text-sm">
+      <span className="sr-only" role="status">{feedback && (feedback === 'html' || feedback === 'md' ? 'Download started' : 'Copied to clipboard')}</span>
       <button autoFocus onClick={close} className={link}><ArrowLeft className="size-4" />Team overview</button>
       <header className="space-y-3">
         <p className="text-xs text-slate-600 dark:text-slate-400">{heading}</p>
@@ -110,26 +124,40 @@ export function ProcessStory({ practice, members, diagrams, nodes, title, close,
         <p className="max-w-prose leading-relaxed text-slate-600 dark:text-slate-300">Specs, decision records and linked notes in creation order. Each task shares a diagram or class with its source. Owners and status reflect the current snapshot.</p>
         {warning && <p role="status">{warning}</p>}
         {!!entries.length && <div className="flex flex-wrap items-center gap-2">
-          <button disabled={exporting} onClick={downloadSlides} className="studio-btn-primary px-3 py-2 text-xs"><Presentation className="size-4" />{exporting ? 'Preparing slides…' : 'Download slides'}</button>
-          <button onClick={() => download(documentText, 'md')} className={secondary}><Download className="size-4" />Download Markdown</button>
-          <button onClick={() => copy(documentText)} className={secondary}><Copy className="size-4" />Copy all</button>
-          <span className="text-xs text-slate-600 dark:text-slate-400">{entries.length} slides · {entries.filter(e => e.gaps.length).length} with gaps</span>
+          <button disabled={exporting} onClick={downloadSlides} className="studio-btn-primary min-w-39 px-3 py-2 text-xs">
+            {feedback === 'html' ? <><Check className="studio-reveal size-4" />Download started</> :
+              <><Presentation className="size-4" />{exporting ? 'Preparing slides…' : 'Download slides'}</>}
+          </button>
+          <button onClick={() => download(documentText, 'md')} className={secondary + ' min-w-43'}>
+            {feedback === 'md' ? <><Check className="studio-reveal size-4" />Download started</> : <><Download className="size-4" />Download Markdown</>}
+          </button>
+          <button onClick={() => copy(documentText, 'all')} className={secondary + ' min-w-24'}>
+            {feedback === 'all' ? <><Check className="studio-reveal size-4" />Copied</> : <><Copy className="size-4" />Copy all</>}
+          </button>
         </div>}
         {!!entries.length && <p className="text-xs text-slate-600 dark:text-slate-400">Offline HTML · Includes up to three lead diagrams. Scroll to present or print to PDF.</p>}
       </header>
       {failed ? <p role="alert">Couldn’t load the timeline. <button className={link} onClick={() => setRun(n => n + 1)}>Retry</button></p>
         : !sources ? <p role="status">Reading project links…</p>
         : !entries.length && <p>Start with a <button className={link} onClick={openDesign}>Game Design spec</button> or a decision record in Notebook. Embed a diagram and link it to a task in Work.</p>}
+      {!!entries.length && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/10 pb-3 text-xs dark:border-white/10">
+        <span role="status">{onlyGaps ? `Showing ${gaps} of ${entries.length} slides · Exports include all slides` : `${entries.length} slides · ${entries.length - gaps} with complete links`}</span>
+        {gaps > 0 && <button className="studio-btn-secondary px-3 py-1.5" aria-pressed={onlyGaps} onClick={() => setOnlyGaps(v => !v)}>
+          {onlyGaps ? 'Show all slides' : `Review gaps (${gaps})`}
+        </button>}
+      </div>}
       <ol className="space-y-5">
-        {entries.map((entry, index) => (
-          <li key={(entry.spec ? 'spec' : 'note') + entry.source.id} className="grid gap-3 md:grid-cols-[8rem_minmax(0,1fr)]">
+        {entries.map((entry, index) => (!onlyGaps || entry.gaps.length > 0) && (
+          <li key={(entry.spec ? 'spec' : 'note') + entry.source.id} className="studio-reveal grid gap-3 md:grid-cols-[8rem_minmax(0,1fr)]">
             <div className="text-xs font-medium tabular-nums text-slate-600 dark:text-slate-400 md:pt-5">
               <span className="mr-2 font-mono text-blue-700 dark:text-blue-300">{String(index + 1).padStart(2, '0')}</span>{entry.date}
             </div>
-            <article className="space-y-3 rounded-xl border border-[#DFE1DC] bg-white p-5 dark:border-[#252A34] dark:bg-[#13161B] [overflow-wrap:anywhere]">
+            <article className="space-y-3 rounded-xl focus-within:border-blue-400 motion-safe:transition-colors dark:focus-within:border-blue-500 border border-[#DFE1DC] bg-white p-5 dark:border-[#252A34] dark:bg-[#13161B] [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <button className={link} onClick={() => (entry.spec ? openSpec : openNote)(entry.source.id)}>{entry.label}<ArrowUpRight className="size-3" /></button>
-                <button className="studio-btn-ghost px-2 py-1" onClick={() => copy((practice ? 'Practice example\n\n' : '') + slideText(entry))}><Copy className="size-3" />Copy slide</button>
+                <button className="studio-btn-ghost min-w-24 px-2 py-1.5" onClick={() => copy((practice ? 'Practice example\n\n' : '') + slideText(entry), 'slide-' + index)}>
+                  {feedback === 'slide-' + index ? <><Check className="studio-reveal size-3.5 text-emerald-600 dark:text-emerald-400" />Copied</> : <><Copy className="size-3.5" />Copy slide</>}
+                </button>
               </div>
               <h2 className="text-xl font-semibold tracking-tight">{entry.source.title}</h2>
               <p className="leading-relaxed text-slate-700 dark:text-slate-300">{entry.why}</p>
