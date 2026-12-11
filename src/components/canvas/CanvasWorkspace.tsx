@@ -308,6 +308,9 @@ const CanvasEdgeItem = React.memo<CanvasEdgeItemProps>(
               textAnchor="middle"
               fontSize={11}
               fontFamily="Plus Jakarta Sans, sans-serif"
+              paintOrder="stroke"
+              stroke={isDark ? '#0D0F12' : '#F6F6F4'}
+              strokeWidth={4}
               fill={isSelected ? '#3B82F6' : isDark ? '#9BA5B5' : '#4B5563'}
             >
               {edge.label}

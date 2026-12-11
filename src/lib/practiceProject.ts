@@ -36,7 +36,7 @@ export function addPracticeProject(state: TutorialSandboxState) {
   state.edgesByCanvas[classes] = [edge('engine', 'roller', 'uses', 'dependency')];
   state.elementsByCanvas[sequence] = [
     shape('player', 'sequence-lifeline', 'Player', 80, 90, 144, 180),
-    shape('controller', 'sequence-lifeline', ':TurnEngine', 390, 90, 144, 180),
+    shape('controller', 'sequence-lifeline', ':TurnEngine', 390, 90, 144, 340),
     shape('dice', 'sequence-lifeline', ':DiceRoller', 700, 90, 144, 340),
   ];
   state.edgesByCanvas[sequence] = [
@@ -55,7 +55,7 @@ export function addPracticeProject(state: TutorialSandboxState) {
     edge('roll', 'pick', 'new face'), edge('pick', 'decide', 'keep all'),
     { ...edge('decide', 'roll', 'roll again'), sourceAnchor: 'top', targetAnchor: 'top', routing: 'orthogonal' },
     edge('roll', 'bust', 'no new face'), edge('decide', 'claim', 'legal claim'),
-    edge('decide', 'bust', 'no dice or claim left'), edge('claim', 'end', ''), edge('bust', 'end', ''),
+    edge('decide', 'bust', 'no dice & no claim'), edge('claim', 'end', ''), edge('bust', 'end', ''),
   ];
 
   Object.assign(mine, { title: 'Define when a turn ends', description: 'Show how TurnEngine asks DiceRoller for the kept faces before deciding whether a claim is legal.', linkedCanvasIds: [classes] });

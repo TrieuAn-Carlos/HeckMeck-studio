@@ -12,6 +12,7 @@ export interface Point {
 }
 
 export interface RectBox {
+  kind?: string;
   x: number;
   y: number;
   width: number;
@@ -552,6 +553,20 @@ export function buildEdgePath(
   const start = getAnchorPoint(src, sSide, laneOffset);
   const end = getAnchorPoint(tgt, tSide, laneOffset);
 
+  // Auto-routed synchronous messages meet the lifelines at one instant.
+  // Leave explicit anchors, self calls and non-overlapping lifelines alone.
+  if (edge.relationType === 'sequence-msg' && edge.routing === 'straight' &&
+      src.kind === 'sequence-lifeline' && tgt.kind === 'sequence-lifeline' &&
+      edge.sourceAnchor === 'auto' && edge.targetAnchor === 'auto' && edge.sourceId !== edge.targetId) {
+    const top = Math.max(src.y, tgt.y) + 52;
+    const bottom = Math.min(src.y + src.height, tgt.y + tgt.height) - 12;
+    if (bottom > top) {
+      start.x = src.x + src.width / 2;
+      end.x = tgt.x + tgt.width / 2;
+      start.y = end.y = Math.max(top, Math.min(bottom, (top + bottom) / 2 + laneOffset));
+    }
+  }
+
   const srcOffset = nudgePoint(start, sSide, 18);
   const tgtOffset = nudgePoint(end, tSide, 18);
 
@@ -859,7 +874,7 @@ export function buildStandaloneCanvasSvg(
       } />
         ${
           edge.label
-            ? `<text x="${geom.mid.x}" y="${geom.mid.y - 6}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="${muted}">${escapeXml(
+            ? `<text x="${geom.mid.x}" y="${geom.mid.y - 6}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="11" stroke="${bg}" stroke-width="4" paint-order="stroke" fill="${muted}">${escapeXml(
                 edge.label
               )}</text>`
             : ''
