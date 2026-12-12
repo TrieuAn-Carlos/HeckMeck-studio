@@ -31,6 +31,7 @@ function enqueue(path: string, entry: Activity) {
   const merged = prior && mergeEdits(prior.event, event);
   if (merged) clearTimeout(prior.timer);
   else if (prior) flushActivity(path);
+  if (!merged && pending.size >= 400) flushActivity();
   const start = merged ? prior.start : Date.now();
   const timer = setTimeout(() => flushActivity(path), Math.min(editWindow, start + 120_000 - Date.now()));
   pending.set(path, { event: merged ?? event, timer, start });

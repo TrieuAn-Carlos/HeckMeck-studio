@@ -34,3 +34,10 @@ Read on demand when modifying workspace rooms, Firestore collections, caching, o
   - Sample canvas viewport keys are cleared on start, reset, and guided recovery.
 - The current chapter is stored locally per user. A session marker lets the next page load offer a manual resume without restoring the in-memory sandbox automatically. Both storage calls tolerate blocked storage.
 - **Required `data-tour` Attributes**: Preserve existing hooks including `arch-name-input`, `arch-methods-input`, `notebook-add-btn`, and `notebook-create-form`. The guided flow also uses `canvas-utility-bar`, `data-tour-element`, `arch-linked-canvas`, `gdd-status-group`, `work-view-switch`, `notebook-mode-switch`, `markdown-textarea`, `rail-search-btn`, `rail-room-*`, and `canvas-menu-room-*`.
+
+## Activity
+`activity/{eventId}` is a compact append-only companion to design content, including shapes, edges and snapshots. No new listeners. Overview requests 10 events, entity History 20, and optional Process Story evidence 80. Indexes pair entityId or canvasId with descending at. The cursor's final tie-breaker is the document name. A missing collection is empty.
+
+Creates, transitions and deletes travel with the source batch. Pure edits are coalesced per tab and entity after acknowledgement, until 45 seconds of inactivity or two minutes total. Opening history, switching to Practice, signing out or hiding the page can flush early. Abrupt termination can lose a pending edit event. No event can bypass draft revision checks. Practice stores up to 300 events in memory and clears them on reset.
+
+Fields store names. Only status, owner and links have changes. For long lists Δ shows removed → added IDs, up to three per side with an overflow count. Changes fit 1600 characters. Old values use the local Firestore cache and may be stale for non-CAS writes. Missing pre-images use ? and the ID as a fallback title. Revision 0 denotes an unavailable revision, including diagram metadata and checkpoints. Diagram deletion records the parent, not a row per cascaded child. No backfill or log import.

@@ -7,6 +7,9 @@ const edit = activityFor('architectureNodes/turn', before, { methods: ['other se
 assert.deepEqual(edit.fields, ['methods']);
 assert(!JSON.stringify(edit).includes('secret'));
 assert.equal(activityFor('architectureNodes/turn', before, before, 'm', 'Minh', 'update'), null);
+const linked = activityFor('workItems/task1', { linkedArchIds: ['aa','bb','cc'] },
+  { linkedArchIds: ['aa','bb','cc','dd'] }, 'm', 'Minh', 'update')!;
+assert.equal(linked.changes, 'linkedArchIdsΔ=–→dd');
 const first = { ...edit, at: new Date(0).toISOString() };
 const second = { ...first, fields: ['designNotes'], at: new Date(2000).toISOString(), rev: 3 };
 assert.deepEqual(mergeEdits(first, second)?.fields, ['designNotes', 'methods']);

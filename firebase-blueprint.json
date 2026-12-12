@@ -1,5 +1,26 @@
 {
   "entities": {
+    "Activity": {
+      "title": "Shared activity",
+      "description": "Immutable member events with field names, bounded transitions and optional owner proposal ID.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "actor": { "type": "string", "maxLength": 80 },
+        "at": { "type": "string", "format": "date-time" },
+        "action": { "type": "string", "enum": ["create","edit","status","assign","link","archive","restore","delete","apply","rollback"] },
+        "entityType": { "type": "string", "enum": ["workItems","architectureNodes","canvases","elements","edges","gameDesignDocs","notebookPages","snapshots"] },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "canvasId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "fields": { "type": "array", "maxItems": 50, "items": { "type": "string" } },
+        "changes": { "type": "string", "maxLength": 1600 },
+        "rev": { "type": "integer", "minimum": 0 },
+        "proposalId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid","actor","at","action","entityType","entityId","canvasId","title","fields","changes","rev","proposalId"]
+    },
     "Workspace": {
       "title": "Workspace",
       "description": "Private three-member Heckmeck Studio workspace metadata and access gate.",
@@ -319,6 +340,10 @@
     "/workspaces/{workspaceId}/snapshots/{snapshotId}": {
       "schema": { "$ref": "#/entities/WorkspaceSnapshot" },
       "description": "Saved workspace checkpoint records."
+    },
+    "/workspaces/{workspaceId}/activity/{eventId}": {
+      "schema": { "$ref": "#/entities/Activity" },
+      "description": "Member-readable collaboration history."
     },
     "/workspaces/{workspaceId}/mcpGrants/{grantId}": {
       "schema": { "$ref": "#/entities/McpGrant" },

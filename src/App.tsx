@@ -747,7 +747,8 @@ function StudioApp() {
     roomNavigationRunRef.current += 1;
     tutorialNavigationRunRef.current += 1;
     clearToasts();
-    await flushDirtyDrafts();
+    await Promise.race([flushDirtyDrafts(), new Promise(resolve => window.setTimeout(resolve, 2500))]);
+    if (auth.currentUser?.uid !== user.uid) return;
     if (!practiceMode) {
       prePracticeSnapshotRef.current = {
         room: activeRoom,
@@ -881,6 +882,7 @@ function StudioApp() {
   const handleSafeSignOut = useCallback(
     async (force = false) => {
       await flushDirtyDrafts();
+      flushActivity();
       stopTutorialSandbox();
       setUnsyncedSignOutPrompt(false);
       const uid = user?.uid;

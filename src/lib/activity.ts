@@ -48,8 +48,18 @@ export function activityFor(path: string, before: Data | undefined, patch: Data 
   const fields = Object.keys(patch ?? {}).filter(k => allowed.has(k) &&
     JSON.stringify(before?.[k]) !== JSON.stringify(patch![k])).sort();
   if (!fields.length && operation === 'update' && !proposalId) return null;
-  const deltas = fields.filter(k => transitions.includes(k)).map(k =>
-    k + '=' + (!before && operation === 'update' ? '?' : identifiers(before?.[k])) + '→' + identifiers(after[k]));
+  const deltas = fields.filter(k => transitions.includes(k)).map(k => {
+    const old = before?.[k];
+    const next = after[k];
+    // For longer lists show removed → added IDs so an appended fourth link stays visible.
+    if (Array.isArray(old) && Array.isArray(next) && Math.max(old.length, next.length) > 3) {
+      const removed = old.filter(id => !next.includes(id));
+      const added = next.filter(id => !old.includes(id));
+      if (removed.length || added.length) return k + 'Δ=' + identifiers(removed) + '→' + identifiers(added);
+    }
+    const from = !before && operation === 'update' ? '?' : identifiers(old);
+    return k + '=' + from + '→' + identifiers(next);
+  });
   const action: Action = proposalId ? (rollback ? 'rollback' : 'apply') :
     operation !== 'update' ? operation :
     fields.includes('archived') ? (after.archived ? 'archive' : 'restore') :
@@ -72,9 +82,13 @@ export function mergeEdits(older: TimedActivity, newer: TimedActivity): TimedAct
   return { ...newer, fields: [...new Set([...older.fields, ...newer.fields])].sort() };
 }
 
+export function fieldNames(e: Activity) {
+  return e.fields.filter(k => !e.changes.includes(k + '=') && !e.changes.includes(k + 'Δ='));
+}
+
 export function activityLine(e: TimedActivity) {
   const who = e.proposalId ? 'MCP/' + e.proposalId : e.actor + ' [' + e.uid + ']';
   const id = (e.canvasId && e.canvasId !== e.entityId ? e.canvasId + '/' : '') + e.entityId;
   return clean([e.at, who, e.action, types[e.entityType], id, e.title.slice(0, 64),
-    e.rev ? 'r' + e.rev : '', e.fields.join(','), e.changes].filter(Boolean).join(' '), 600);
+    e.rev ? 'r' + e.rev : '', fieldNames(e).join(','), e.changes].filter(Boolean).join(' '), 600);
 }

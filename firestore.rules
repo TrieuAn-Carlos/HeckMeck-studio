@@ -516,7 +516,7 @@ service cloud.firestore {
               'umlMethods','pathData','imageUrl','style','sourceAnchor','targetAnchor','relationType','routing','label',
               'sourceMultiplicity','targetMultiplicity','counts','notes']) &&
             isBoundedString(e.changes, 0, 1600) &&
-            e.changes.matches('^((status|decisionStatus|ownerUid|parentId|dependencyIds|dependencyItemIds|linkedArchIds|linkedCanvasIds|embeddedCanvasIds|sourceId|targetId|groupId|archEntityId)=[a-zA-Z0-9_,+?–→-]+ ?)*$') &&
+            e.changes.matches('^((status|decisionStatus|ownerUid|parentId|dependencyIds|dependencyItemIds|linkedArchIds|linkedCanvasIds|embeddedCanvasIds|sourceId|targetId|groupId|archEntityId)Δ?=[a-zA-Z0-9_,+?–→-]+ ?)*$') &&
             ((e.action in ['create','edit','status','assign','link','archive','restore','delete'] && e.proposalId == '') ||
               (e.action in ['apply','rollback'] && isValidId(e.proposalId) && isAuthorizedMcpOwner(workspaceId)));
         }

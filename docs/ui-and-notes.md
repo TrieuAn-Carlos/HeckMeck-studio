@@ -4,12 +4,12 @@ Read on demand when modifying UI components, styling, Markdown authoring, or the
 
 ## Design System & Motion (`src/index.css`)
 - **Fonts (2+1)**: Display `Plus Jakarta Sans`, Body `Public Sans`, Monospace `JetBrains Mono` (`tabular-nums`).
-- **Surface Palette**:
+- **Surface Palette** (see [DESIGN.md](../DESIGN.md) for all shared tokens):
   - Canvas: Light `#F6F6F4` / Dark `#0D0F12`
-  - Elevated Surface: Light `#FFFFFF` / Dark `#13161B`
-  - Hover Fill: Light `#EFEFED` / Dark `#191D24`
-  - Hairline Border: Light `#DFE1DC` / Dark `#252A34`
-  - Accent: Studio Blue (`#2563EB` / `#3B82F6`)
+  - Elevated Surface: Light `#FFFFFF` / Dark `#15191F`
+  - Hover Fill: Light `#ECEFEE` / Dark `#222933`
+  - Hairline Border: Light `#DCDFDB` / Dark `#303743`
+  - Accent: Studio Blue (`#245BC5` / `#8BB7FF`)
 - **Micro-Motion Primitives**: `--studio-ease: cubic-bezier(0.22, 1, 0.36, 1)` with GPU-composited classes `.studio-backdrop-in`, `.studio-modal-in`, `.studio-popover-in`, `.studio-popover-up-in`, `.studio-drawer-left-in`, `.studio-drawer-right-in`, `.studio-room-in`, `.studio-toast-in`, `.studio-press`, all honoring `prefers-reduced-motion`.
 - **Visual Rules**: No OS-native `<select>`; no static metadata pill boxes (use `·` / `/` separators); no thick left accent stripes (`border-l-4`)—use subtle surface tint + all-around 1px hairline border.
 

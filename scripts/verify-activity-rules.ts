@@ -1,3 +1,4 @@
+import { verifyActivityClient } from './verify-activity-client';
 import { FirestoreRestClient } from '../server/firebaseAuthRest';
 import { activityPage } from '../server/mcpActivity';
 // Local demo project only. This never uses Firebase CLI credentials or the configured app.
@@ -55,6 +56,7 @@ try {
   }
   await commit(200, 'owner', { update: { name: ws, fields: toFsFields({ memberUids: ['o', 'a', 'b'], ownerUid: 'o' }) } });
   await commit(200, token('a'), write('valid', {}));
+  await commit(200, token('a'), write('longLinks', { fields: ['linkedArchIds'], changes: 'linkedArchIdsΔ=–→dd' }));
   await commit(200, token('o'), write('mcp', { uid: 'o', action: 'apply', proposalId: 'p1' }));
   await request(200, path + 'valid', token('b'));
   await request(403, path + 'valid', token('outside'));
@@ -81,6 +83,7 @@ try {
   assert.equal(next.count, 1);
   assert.equal(next.nextCursor, null);
   assert.equal((await activityPage(local, { ...args, to: '2001-01-01T00:00:00Z' })).count, 0);
+  await verifyActivityClient(port);
   console.log('PASS: activity permissions, forged identities, fields, timestamps, MCP attribution and immutability');
 } finally {
   proc.kill();

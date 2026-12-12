@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, History, RefreshCw, X } from 'lucide-react';
-import { types, type TimedActivity } from '../../lib/activity';
+import { fieldNames, types, type Action, type TimedActivity } from '../../lib/activity';
 import { readActivity } from '../../lib/activityStore';
+
+const verbs: Record<Action, string> = {
+  create: 'created', edit: 'edited', status: 'changed status of', assign: 'reassigned',
+  link: 'updated links for', archive: 'archived', restore: 'restored', delete: 'deleted',
+  apply: 'applied changes to', rollback: 'rolled back',
+};
 
 function Events({ id, diagram }: { id?: string; diagram?: boolean }) {
   const [rows, setRows] = useState<TimedActivity[]>();
@@ -29,13 +35,13 @@ function Events({ id, diagram }: { id?: string; diagram?: boolean }) {
       {rows?.map((e, i) => <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-3 [overflow-wrap:anywhere]">
         <div className="min-w-0">
           <strong className="font-semibold" title={e.uid}>{e.proposalId ? 'MCP / ' + e.proposalId : e.actor}</strong>
-          {' · '}{e.action} {types[e.entityType]} · {e.title}{e.rev > 0 && <span className="font-mono"> / r{e.rev}</span>}
+          {' '}{verbs[e.action]} {types[e.entityType]} · {e.title}{e.rev > 0 && <span className="font-mono"> / r{e.rev}</span>}
         </div>
         <time dateTime={e.at} className="tabular-nums text-muted">
           {new Date(e.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}
         </time>
         {!!e.fields.length && <div className="w-full leading-relaxed text-muted">
-          {[e.fields.filter(k => !e.changes.includes(k + '=')).join(', '), e.changes.replaceAll('=', ' ').replaceAll('→', ' → ')].filter(Boolean).join(' · ')}
+          {[fieldNames(e).join(', '), e.changes.replaceAll('=', ' ').replaceAll('→', ' → ')].filter(Boolean).join(' · ')}
         </div>}
       </li>)}
     </ol>
