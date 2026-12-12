@@ -1,7 +1,7 @@
+import { activityBatch, recordCreate, recordUpdate, recordDelete } from './activityStore';
 import {
   arrayUnion,
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocFromCache,
@@ -15,10 +15,8 @@ import {
   documentId,
   query,
   serverTimestamp,
-  setDoc,
   updateDoc,
   writeBatch,
-  type WriteBatch,
   type Query,
   type QuerySnapshot,
 } from 'firebase/firestore';
@@ -293,7 +291,7 @@ export async function createCanvas(uid: string, name: string, folder: string): P
   const id = makeId('cvs');
   const path = `workspaces/${WORKSPACE_ID}/canvases/${id}`;
   try {
-    await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', id), {
+    await recordCreate(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', id), {
       name: clampStr(name.trim() || 'Untitled Canvas', 100),
       folder: clampStr(folder.trim() || 'Brainstorming', 60),
       archived: false,
@@ -328,15 +326,14 @@ export async function updateCanvasMeta(
   if (updates.folder !== undefined) payload.folder = clampStr(updates.folder.trim() || 'Brainstorming', 60);
   if (updates.archived !== undefined) payload.archived = Boolean(updates.archived);
   try {
-    await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId), payload);
+    await recordUpdate(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
 export async function deleteCanvasPermanent(canvasId: string): Promise<void> {
-
-  if (isPracticeId(canvasId)) return;
+  if (isTutorialSandboxActive() || isPracticeId(canvasId)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}`;
   // Deleting a parent doc does not delete its subcollections, so clear every child first,
   // in pages that fit a batch. The canvas doc goes last: if anything fails midway it still
@@ -371,7 +368,7 @@ export async function deleteCanvasPermanent(canvasId: string): Promise<void> {
     if (!clean) {
       throw new Error('A teammate is still adding items to this canvas. Try deleting it again in a moment.');
     }
-    await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId));
+    await recordDelete(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -475,7 +472,7 @@ export async function createCanvasElement(
   if (isPracticeId(canvasId) || isPracticeId(el.id)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/elements/${el.id}`;
   try {
-    await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', el.id), {
+    await recordCreate(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', el.id), {
       kind: el.kind,
       x: Math.round(el.x),
       y: Math.round(el.y),
@@ -521,7 +518,7 @@ export async function updateCanvasElement(
   if (isPracticeId(canvasId) || isPracticeId(elementId)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/elements/${elementId}`;
   try {
-    await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', elementId), {
+    await recordUpdate(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', elementId), {
       ...sanitizeElementPayload(updates),
       rev: increment(1),
       updatedBy: uid,
@@ -549,7 +546,7 @@ export async function batchUpdateCanvasElements(
     // One write per element: rules require rev to rise by exactly 1 per write.
     const merged = new Map<string, Partial<CanvasElement>>();
     for (const item of items) merged.set(item.id, { ...merged.get(item.id), ...item.updates });
-    const batch = writeBatch(db);
+    const batch = activityBatch();
     for (const [id, updates] of merged) {
       batch.update(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', id), {
         ...sanitizeElementPayload(updates),
@@ -578,7 +575,7 @@ export async function deleteCanvasElementsAndEdges(
   if (isPracticeId(canvasId) || elementIds.some(isPracticeId) || edgeIds.some(isPracticeId)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}`;
   try {
-    const batch = writeBatch(db);
+    const batch = activityBatch();
     for (const id of elementIds) {
       batch.delete(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'elements', id));
     }
@@ -604,7 +601,7 @@ export async function createCanvasEdge(
   if (isPracticeId(canvasId) || isPracticeId(edge.id)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/edges/${edge.id}`;
   try {
-    await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'edges', edge.id), {
+    await recordCreate(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'edges', edge.id), {
       sourceId: edge.sourceId,
       targetId: edge.targetId,
       sourceAnchor: edge.sourceAnchor,
@@ -646,7 +643,7 @@ export async function updateCanvasEdge(
   // Caller-supplied rev is ignored: Firestore bumps it so every write advances it by exactly 1.
   payload.rev = increment(1);
   try {
-    await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'edges', edgeId), payload);
+    await recordUpdate(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'edges', edgeId), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -661,7 +658,7 @@ export async function deleteCanvasEdge(canvasId: string, edgeId: string): Promis
   if (isPracticeId(canvasId) || isPracticeId(edgeId)) return;
   const path = `workspaces/${WORKSPACE_ID}/canvases/${canvasId}/edges/${edgeId}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'edges', edgeId));
+    await recordDelete(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', canvasId, 'edges', edgeId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -679,7 +676,7 @@ export async function createArchitectureNode(
   const id = makeId('arch');
   const path = `workspaces/${WORKSPACE_ID}/architectureNodes/${id}`;
   try {
-    await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'architectureNodes', id), {
+    await recordCreate(doc(db, 'workspaces', WORKSPACE_ID, 'architectureNodes', id), {
       parentId: clampStr(node.parentId, 128),
       kind: node.kind,
       name: clampStr(node.name.trim() || 'UnnamedEntity', 120),
@@ -739,7 +736,7 @@ export async function updateArchitectureNode(
   // compare-and-set updates write expectedRev + 1 so a teammate's newer write makes this one fail.
   payload.rev = casRev(opts);
   try {
-    await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'architectureNodes', nodeId), payload);
+    await recordUpdate(doc(db, 'workspaces', WORKSPACE_ID, 'architectureNodes', nodeId), payload);
   } catch (err) {
     await throwIfRevisionConflict(err, opts, doc(db, 'workspaces', WORKSPACE_ID, 'architectureNodes', nodeId));
     handleFirestoreError(err, OperationType.UPDATE, path);
@@ -747,11 +744,10 @@ export async function updateArchitectureNode(
 }
 
 export async function deleteArchitectureNode(nodeId: string): Promise<void> {
-
-  if (isPracticeId(nodeId)) return;
+  if (isTutorialSandboxActive() || isPracticeId(nodeId)) return;
   const path = `workspaces/${WORKSPACE_ID}/architectureNodes/${nodeId}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'architectureNodes', nodeId));
+    await recordDelete(doc(db, 'workspaces', WORKSPACE_ID, 'architectureNodes', nodeId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -769,7 +765,7 @@ export async function createGameDesignDoc(
   const id = makeId('gdd');
   const path = `workspaces/${WORKSPACE_ID}/gameDesignDocs/${id}`;
   try {
-    await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs', id), {
+    await recordCreate(doc(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs', id), {
       category: item.category,
       title: clampStr(item.title.trim() || 'Untitled Spec', 140),
       decisionStatus: item.decisionStatus,
@@ -819,7 +815,7 @@ export async function updateGameDesignDoc(
   // compare-and-set updates write expectedRev + 1 so a teammate's newer write makes this one fail.
   payload.rev = casRev(opts);
   try {
-    await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs', docId), payload);
+    await recordUpdate(doc(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs', docId), payload);
   } catch (err) {
     await throwIfRevisionConflict(err, opts, doc(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs', docId));
     handleFirestoreError(err, OperationType.UPDATE, path);
@@ -827,11 +823,10 @@ export async function updateGameDesignDoc(
 }
 
 export async function deleteGameDesignDoc(docId: string): Promise<void> {
-
-  if (isPracticeId(docId)) return;
+  if (isTutorialSandboxActive() || isPracticeId(docId)) return;
   const path = `workspaces/${WORKSPACE_ID}/gameDesignDocs/${docId}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs', docId));
+    await recordDelete(doc(db, 'workspaces', WORKSPACE_ID, 'gameDesignDocs', docId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -849,7 +844,7 @@ export async function createWorkItem(
   const id = makeId('wrk');
   const path = `workspaces/${WORKSPACE_ID}/workItems/${id}`;
   try {
-    await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'workItems', id), {
+    await recordCreate(doc(db, 'workspaces', WORKSPACE_ID, 'workItems', id), {
       title: clampStr(item.title.trim() || 'Untitled Responsibility', 140),
       description: clampStr(item.description, 4000),
       ownerUid: clampStr(item.ownerUid, 128),
@@ -899,7 +894,7 @@ export async function updateWorkItem(
   // compare-and-set updates write expectedRev + 1 so a teammate's newer write makes this one fail.
   payload.rev = casRev(opts);
   try {
-    await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'workItems', itemId), payload);
+    await recordUpdate(doc(db, 'workspaces', WORKSPACE_ID, 'workItems', itemId), payload);
   } catch (err) {
     await throwIfRevisionConflict(err, opts, doc(db, 'workspaces', WORKSPACE_ID, 'workItems', itemId));
     handleFirestoreError(err, OperationType.UPDATE, path);
@@ -907,11 +902,10 @@ export async function updateWorkItem(
 }
 
 export async function deleteWorkItem(itemId: string): Promise<void> {
-
-  if (isPracticeId(itemId)) return;
+  if (isTutorialSandboxActive() || isPracticeId(itemId)) return;
   const path = `workspaces/${WORKSPACE_ID}/workItems/${itemId}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'workItems', itemId));
+    await recordDelete(doc(db, 'workspaces', WORKSPACE_ID, 'workItems', itemId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -929,7 +923,7 @@ export async function createNotebookPage(
   const id = makeId('nb');
   const path = `workspaces/${WORKSPACE_ID}/notebookPages/${id}`;
   try {
-    await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'notebookPages', id), {
+    await recordCreate(doc(db, 'workspaces', WORKSPACE_ID, 'notebookPages', id), {
       folder: clampStr(item.folder.trim() || 'Design Discussions', 60),
       title: clampStr(item.title.trim() || 'Untitled Page', 140),
       kind: item.kind,
@@ -977,7 +971,7 @@ export async function updateNotebookPage(
   // compare-and-set updates write expectedRev + 1 so a teammate's newer write makes this one fail.
   payload.rev = casRev(opts);
   try {
-    await updateDoc(doc(db, 'workspaces', WORKSPACE_ID, 'notebookPages', pageId), payload);
+    await recordUpdate(doc(db, 'workspaces', WORKSPACE_ID, 'notebookPages', pageId), payload);
   } catch (err) {
     await throwIfRevisionConflict(err, opts, doc(db, 'workspaces', WORKSPACE_ID, 'notebookPages', pageId));
     handleFirestoreError(err, OperationType.UPDATE, path);
@@ -985,11 +979,10 @@ export async function updateNotebookPage(
 }
 
 export async function deleteNotebookPage(pageId: string): Promise<void> {
-
-  if (isPracticeId(pageId)) return;
+  if (isTutorialSandboxActive() || isPracticeId(pageId)) return;
   const path = `workspaces/${WORKSPACE_ID}/notebookPages/${pageId}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'notebookPages', pageId));
+    await recordDelete(doc(db, 'workspaces', WORKSPACE_ID, 'notebookPages', pageId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -1012,7 +1005,7 @@ export async function createWorkspaceSnapshotRecord(
   const id = makeId('snap');
   const path = `workspaces/${WORKSPACE_ID}/snapshots/${id}`;
   try {
-    await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'snapshots', id), {
+    await recordCreate(doc(db, 'workspaces', WORKSPACE_ID, 'snapshots', id), {
       label: clampStr(label.trim() || 'Manual Checkpoint', 120),
       notes: clampStr(notes, 500),
       counts,
@@ -1069,7 +1062,7 @@ export async function exportFullWorkspaceBackup(): Promise<Record<string, unknow
  * Backup restore writer: creates missing docs as-is; for docs that still exist it updates them
  * in place (keeping createdBy/createdAt, advancing rev by exactly 1) as the rules require.
  */
-function upsertForImport(batch: WriteBatch, existing: Map<string, number>, revisioned: boolean) {
+function upsertForImport(batch: ReturnType<typeof activityBatch>, existing: Map<string, number>, revisioned: boolean) {
   return (ref: DocumentReference, data: Record<string, unknown>) => {
     const prevRev = existing.get(ref.path);
     if (prevRev === undefined) {
@@ -1088,6 +1081,7 @@ function upsertForImport(batch: WriteBatch, existing: Map<string, number>, revis
 }
 
 export async function importWorkspaceBackup(uid: string, backup: Record<string, unknown>): Promise<number> {
+  if (isTutorialSandboxActive()) throw new Error('Backup restore unavailable in practice');
   if (backup.format !== 'heckmeck-studio-backup-v1') {
     throw new Error('Unrecognized backup format.');
   }
@@ -1109,7 +1103,7 @@ export async function importWorkspaceBackup(uid: string, backup: Record<string, 
     const topLevel = ['architectureNodes', 'gameDesignDocs', 'workItems', 'notebookPages'] as const;
     (await Promise.all(topLevel.map((c) => getDocs(query(collection(db, 'workspaces', WORKSPACE_ID, c), limit(500)))))).forEach(remember);
 
-    const batch = writeBatch(db);
+    const batch = activityBatch();
     for (const raw of archList.slice(0, 80)) {
       const a = raw as Record<string, unknown>;
       const id = typeof a.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(a.id) ? a.id : makeId('arch');
@@ -1214,7 +1208,7 @@ export async function importWorkspaceBackup(uid: string, backup: Record<string, 
       if (metaSnap.exists()) existing.set(metaSnap.ref.path, 1);
       remember(elSnap);
       remember(edSnap);
-      const cBatch = writeBatch(db);
+      const cBatch = activityBatch();
       upsertForImport(cBatch, existing, false)(canvasRef, {
         name: clampStr(String(meta.name ?? 'Restored Canvas'), 100),
         folder: clampStr(String(meta.folder ?? 'Brainstorming'), 60),
@@ -1310,7 +1304,7 @@ export async function seedHeckmeckDraftStarter(uid: string): Promise<string> {
 
   try {
     // Batch 1: Architecture hierarchy + Game Design drafts + Work Items + Notebook + Workspace flag
-    const b1 = writeBatch(db);
+    const b1 = activityBatch();
 
     const archDocs: Array<{ id: string; data: Record<string, unknown> }> = [
       {
@@ -1694,7 +1688,7 @@ export async function seedHeckmeckDraftStarter(uid: string): Promise<string> {
     await b1.commit();
 
     // Batch 2: Starter Canvas 1 (Core Domain UML — live-linked to ArchitectureNodes!)
-    const b2 = writeBatch(db);
+    const b2 = activityBatch();
     b2.set(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', cvsDomainId), {
       name: 'Core Domain & Engine UML',
       folder: 'Class Design',
@@ -1873,7 +1867,7 @@ export async function seedHeckmeckDraftStarter(uid: string): Promise<string> {
     await b2.commit();
 
     // Batch 3: Starter Canvas 2 (Turn Flow Diagram)
-    const b3 = writeBatch(db);
+    const b3 = activityBatch();
     b3.set(doc(db, 'workspaces', WORKSPACE_ID, 'canvases', cvsFlowId), {
       name: 'Turn Phase State Flow',
       folder: 'Game Flow',

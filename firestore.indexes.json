@@ -1,0 +1,11 @@
+{
+  "indexes": [
+    { "collectionGroup": "activity", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "entityId", "order": "ASCENDING" }, { "fieldPath": "at", "order": "DESCENDING" }
+    ] },
+    { "collectionGroup": "activity", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "canvasId", "order": "ASCENDING" }, { "fieldPath": "at", "order": "DESCENDING" }
+    ] }
+  ],
+  "fieldOverrides": []
+}

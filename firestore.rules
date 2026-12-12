@@ -498,6 +498,33 @@ service cloud.firestore {
       allow delete: if false;
 
       // Teammate profiles (no raw emails stored)
+      // Members can append only their own activity. Only the authenticated MCP owner
+      // can attribute a change to an approved proposal. No client can rewrite history.
+      match /activity/{eventId} {
+        function validEvent(e) {
+          return e.keys().hasOnly(['uid','actor','at','entityType','entityId','canvasId','title','fields','changes','rev','action','proposalId']) &&
+            e.uid == request.auth.uid && isValidId(e.uid) && e.at == request.time &&
+            isBoundedString(e.actor, 1, 80) && isBoundedString(e.title, 1, 160) &&
+            isValidId(e.entityId) && isOptionalId(e.canvasId) &&
+            e.entityType in ['workItems','architectureNodes','canvases','elements','edges','notebookPages','gameDesignDocs','snapshots'] &&
+            e.rev is int && e.rev >= 0 &&
+            e.fields is list && e.fields.size() <= 50 &&
+            e.fields.hasOnly(['ownerUid','parentId','dependencyIds','dependencyItemIds','linkedArchIds','linkedCanvasIds',
+              'embeddedCanvasIds','sourceId','targetId','groupId','archEntityId','status','decisionStatus','archived',
+              'name','title','folder','kind','purpose','responsibilities','fields','methods','designNotes','sortOrder',
+              'category','content','referenceImages','description','x','y','width','height','zIndex','body','umlFields',
+              'umlMethods','pathData','imageUrl','style','sourceAnchor','targetAnchor','relationType','routing','label',
+              'sourceMultiplicity','targetMultiplicity','counts','notes']) &&
+            isBoundedString(e.changes, 0, 1600) &&
+            e.changes.matches('^((status|decisionStatus|ownerUid|parentId|dependencyIds|dependencyItemIds|linkedArchIds|linkedCanvasIds|embeddedCanvasIds|sourceId|targetId|groupId|archEntityId)=[a-zA-Z0-9_,+?–→-]+ ?)*$') &&
+            ((e.action in ['create','edit','status','assign','link','archive','restore','delete'] && e.proposalId == '') ||
+              (e.action in ['apply','rollback'] && isValidId(e.proposalId) && isAuthorizedMcpOwner(workspaceId)));
+        }
+        allow read: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(eventId) && isWorkspaceMember(workspaceId) && validEvent(incoming());
+        allow update, delete: if false;
+      }
+
       match /members/{memberId} {
         allow get: if isValidId(workspaceId) && isValidId(memberId) && isWorkspaceMember(workspaceId);
         allow list: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);

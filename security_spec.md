@@ -23,3 +23,9 @@
 11. **Member Profile Hijacking**: Member A attempting to update `/members/{memberB}` -> rejected by `memberId == request.auth.uid`.
 12. **Immutable Field Mutation**: Member updating `ArchitectureNode.createdBy` or `createdAt` -> rejected by `affectedKeys().hasOnly(...)` and immutability checks.
 13. **Silent Revision Bypass**: Member updating an element, edge, architecture node, game design doc, work item or notebook page without raising `rev`, or raising it by more than 1 (which would hide the edit from an approved MCP proposal's stale check) -> rejected by `incoming().rev == existing().rev + 1`. The client always writes `rev: increment(1)`.
+
+## 3. Shared activity
+- Only verified workspace members read or append `activity`. Events are immutable even for the author and owner. Rules require auth UID, request time, bounded metadata, allowed field names and restricted transition syntax. Only the verified MCP owner may set proposal attribution. MCP review, audit snapshots and approvals remain owner-only.
+- UID and commit time are authoritative. Actor display name, title and reported diff are client statements. Rules cannot prove a client reported every edit or told the truth about the change. Never rely on this feed for access control, rollback or compliance.
+- The writer selects names only for text fields. Values are restricted to the entity title, display identity, status, owner and identifiers. No bodies, before/after snapshots, invite data or OAuth material.
+- `npm run verify` launches a loopback-only demo Firestore emulator (Java and the cached Firebase Firestore emulator JAR required). It must reject unverified and outside users, spoofed UID, forged clock, extra keys, forbidden fields, excessive title length, negative revision, unsupported verbs, unauthorized proposals and all updates/deletes.

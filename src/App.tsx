@@ -1,3 +1,4 @@
+import { flushActivity } from './lib/activityStore';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { collection, doc, limit, onSnapshot, query } from 'firebase/firestore';
@@ -740,13 +741,13 @@ function StudioApp() {
     setCanvasMenuOpen((v) => !v);
   }, []);
 
-  const handleStartPractice = useCallback((free = false) => {
+  const handleStartPractice = useCallback(async (free = false) => {
     setExploring(free);
     if (!user) return;
     roomNavigationRunRef.current += 1;
     tutorialNavigationRunRef.current += 1;
     clearToasts();
-    void flushDirtyDrafts();
+    await flushDirtyDrafts();
     if (!practiceMode) {
       prePracticeSnapshotRef.current = {
         room: activeRoom,
@@ -759,6 +760,7 @@ function StudioApp() {
     }
     const selfMember = members.find((m) => m.uid === user.uid);
     const displayName = selfMember?.displayName || user.displayName || 'Bạn';
+    flushActivity();
     startTutorialSandbox(user.uid, displayName);
     setSavedChapter(loadTutorialChapter(user.uid));
     setTutorialActive(user.uid, !free);

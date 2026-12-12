@@ -1,3 +1,4 @@
+import { activityFor, mergeEdits, type TimedActivity } from './activity';
 import { addPracticeProject } from './practiceProject';
 import type {
   ArchitectureNode,
@@ -18,6 +19,7 @@ export const TUTORIAL_ARCH_TURN_ID = 'tut_arch_turnengine';
 export const TUTORIAL_WORK_MINE_ID = 'tut_work_mine';
 
 export interface TutorialSandboxState {
+  activity: TimedActivity[];
   active: boolean;
   sessionId: string;
   uid: string;
@@ -39,9 +41,45 @@ type SandboxListener = (state: TutorialSandboxState | null) => void;
 let currentState: TutorialSandboxState | null = null;
 const listeners = new Set<SandboxListener>();
 
-function emit() {
+// The sandbox replaces edited records, so comparing references also catches batch operations.
+function records(state: TutorialSandboxState) {
+  const rows = new Map<string, Record<string, unknown>>();
+  const add = (path: string, items: { id: string }[]) => {
+    for (const item of items) rows.set(path + '/' + item.id, item);
+  };
+  add('workItems', state.workItems);
+  add('architectureNodes', state.archNodes);
+  add('notebookPages', state.notebookPages);
+  add('gameDesignDocs', state.gameDocs);
+  add('canvases', state.canvases);
+  for (const { id } of state.canvases) {
+    add('canvases/' + id + '/elements', state.elementsByCanvas[id] || []);
+    add('canvases/' + id + '/edges', state.edgesByCanvas[id] || []);
+  }
+  return rows;
+}
+let previous = new Map<string, Record<string, unknown>>();
+
+function emit(preparing = false) {
   if (currentState) {
-    currentState = { ...currentState, version: currentState.version + 1 };
+    const state = currentState;
+    const next = records(state);
+    if (!preparing) for (const path of new Set([...previous.keys(), ...next.keys()])) {
+      const before = previous.get(path);
+      const after = next.get(path);
+      if (before === after) continue;
+      const event = activityFor(path, before, after ?? null, state.uid, state.members[0].displayName,
+        !after ? 'delete' : before ? 'update' : 'create');
+      if (!event) continue;
+      const timed = { ...event, at: new Date().toISOString() };
+      const index = state.activity.findIndex(e => e.entityId === event.entityId && e.entityType === event.entityType && e.canvasId === event.canvasId);
+      const merged = index >= 0 && mergeEdits(state.activity[index], timed);
+      if (merged) state.activity.splice(index, 1);
+      state.activity.unshift(merged || timed);
+      state.activity.length = Math.min(300, state.activity.length);
+    }
+    previous = next;
+    currentState = { ...state, version: state.version + 1 };
   }
   listeners.forEach((fn) => fn(currentState));
 }
@@ -53,6 +91,7 @@ function makePracticeId(prefix: string): string {
 function buildInitialState(uid: string, displayName: string): TutorialSandboxState {
   const safeName = displayName.trim() || 'Bạn';
   return addPracticeProject({
+    activity: [],
     active: true,
     sessionId: makePracticeId('session'),
     uid,
@@ -299,6 +338,7 @@ export function getTutorialSandboxState(): TutorialSandboxState | null {
 export function startTutorialSandbox(uid: string, displayName: string): TutorialSandboxState {
   clearTutorialViewports();
   currentState = buildInitialState(uid, displayName);
+  previous = records(currentState);
   listeners.forEach((fn) => fn(currentState));
   return currentState;
 }
@@ -306,11 +346,13 @@ export function startTutorialSandbox(uid: string, displayName: string): Tutorial
 export function resetTutorialSandbox(uid: string, displayName: string): TutorialSandboxState {
   clearTutorialViewports();
   currentState = buildInitialState(uid, displayName);
+  previous = records(currentState);
   listeners.forEach((fn) => fn(currentState));
   return currentState;
 }
 
 export function stopTutorialSandbox(): void {
+  previous.clear();
   currentState = null;
   listeners.forEach((fn) => fn(null));
 }
@@ -394,7 +436,7 @@ export function prepareTutorialStep(stepId: TutorialStepId): void {
     }
   }
   if (stepId === 'note-write') state.notebookPages = restore(state.notebookPages, fresh.notebookPages[0]);
-  if (changed) emit();
+  if (changed) emit(true);
 }
 
 /**
