@@ -399,14 +399,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       aria-label="Quick Jump and Commands"
       onKeyDown={onKey}
       onClick={onClose}
-      className="studio-backdrop-in fixed inset-0 z-[96] bg-black/42 backdrop-blur-[4px] flex items-start justify-center pt-[13vh] px-4"
+      className="studio-backdrop-in fixed inset-0 z-[96] bg-black/30 flex items-start justify-center pt-[13vh] px-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="studio-modal-in studio-glass-strong w-full max-w-[556px] rounded-[16px] overflow-hidden text-[#14171C] dark:text-[#ECEFF4]"
+        className="studio-modal-in studio-glass-strong w-full max-w-[556px] rounded-xl overflow-hidden text-ink"
       >
-        <div className="flex items-center gap-2.5 px-4 py-3.5 border-b border-black/[0.07] dark:border-white/[0.08]">
-          <Search className="w-4 h-4 text-[#7C8594] shrink-0" />
+        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-black/[0.07] dark:border-white/[0.08]">
+          <Search className="w-4 h-4 text-muted shrink-0" />
           <input
             ref={inputRef}
             role="combobox"
@@ -419,21 +419,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Quick open canvas, class, note… or type > for commands"
-            className="min-w-0 flex-1 rounded px-1.5 py-1 bg-transparent text-[13.5px] placeholder:text-[#8E96A4] focus:outline-none"
+            className="min-w-0 flex-1 rounded px-1.5 py-1 bg-transparent text-sm placeholder:text-muted focus:outline-none"
           />
           <button type="button" ref={exitRef} aria-label="Close quick search" onClick={onClose}
-            className="studio-btn-ghost px-2 py-1 text-[11px]">Esc</button>
+            className="studio-btn-ghost px-2 py-1 text-meta">Esc</button>
         </div>
 
         <div ref={listRef} role="listbox" id={resultId} aria-label="Search results" className="max-h-[56vh] overflow-y-auto p-2 space-y-2.5">
           {filtered.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-[#7C8594] dark:text-[#8E98A8]">
-              No matching canvases, classes, notes, or actions.
+            <div className="px-4 py-8 text-center text-xs text-muted">
+              No matches. Try a shorter name or a room.
             </div>
           ) : (
             sections.map((sec) => (
               <div key={sec.name}>
-                <div className="px-2.5 py-1 text-[11px] font-medium text-[#7C8594] dark:text-[#7E8899]">
+                <div className="px-2.5 py-1 text-xs font-semibold text-muted">
                   {sec.name}
                 </div>
                 <div className="space-y-0.5">
@@ -453,23 +453,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                           onClose();
                           item.run();
                         }}
-                        className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-[8px] text-left transition-colors cursor-pointer ${
+                        className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
                           active
-                            ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-800 dark:text-blue-200'
+                            ? 'bg-selected text-accent'
                             : 'text-[#3A404B] dark:text-[#CBD2DD] hover:bg-[#F5F6F3] dark:hover:bg-[#1A1F28]'
                         }`}
                       >
                         <span className="flex items-center gap-2.5 min-w-0 flex-1">
                           <span className="shrink-0 opacity-75">{item.icon}</span>
-                          <span className="truncate text-[12.5px] font-medium">{item.title}</span>
+                          <span className="truncate text-ui font-medium">{item.title}</span>
                           {item.subtitle && (
-                            <span className="text-[11px] font-mono text-[#7C8594] dark:text-[#7E8899] truncate">
+                            <span className="text-meta font-mono text-muted truncate">
                               {item.subtitle}
                             </span>
                           )}
                         </span>
                         {item.shortcut ? (
-                          <kbd className="text-[10px] font-mono text-[#7C8594] dark:text-[#7E8899] shrink-0">
+                          <kbd className="text-meta font-mono text-muted shrink-0">
                             {formatShortcut(item.shortcut)}
                           </kbd>
                         ) : active ? (
@@ -483,7 +483,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             ))
           )}
         </div>
-        <div className="flex items-center justify-between border-t border-black/10 px-4 py-2 text-[11px] text-slate-600 dark:border-white/10 dark:text-slate-400">
+        <div className="flex items-center justify-between border-t border-black/10 px-4 py-2 text-meta text-slate-600 dark:border-white/10 dark:text-slate-400">
           <span role="status">{filtered.length} {filtered.length === 1 ? 'result' : 'results'}</span>
           <span>↑ ↓ Navigate · Enter to open</span>
         </div>

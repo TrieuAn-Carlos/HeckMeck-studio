@@ -39,7 +39,7 @@ async function loadStory() {
     capped: [specs, notes, tasks].some(s => s.rows.length === 100) };
 }
 
-const link = 'inline-flex items-center gap-1 text-left text-blue-700 dark:text-blue-300 cursor-pointer hover:underline [overflow-wrap:anywhere]';
+const link = 'inline-flex items-center gap-1 text-left text-accent cursor-pointer hover:underline [overflow-wrap:anywhere]';
 const secondary = 'studio-btn-secondary px-3 py-2 text-xs';
 
 export function ProcessStory({ practice, members, diagrams, nodes, title, close, openNote, openSpec, openCanvas, openNode, openTask, openDesign }: Props) {
@@ -130,9 +130,9 @@ export function ProcessStory({ practice, members, diagrams, nodes, title, close,
       <span className="sr-only" role="status">{feedback && (feedback === 'html' || feedback === 'md' ? 'Download started' : 'Copied to clipboard')}</span>
       <button autoFocus onClick={close} className={link}><ArrowLeft className="size-4" />Team overview</button>
       <header className="space-y-3">
-        <p className="text-xs text-slate-600 dark:text-slate-400">{heading}</p>
+        <p className="text-xs text-muted">{heading}</p>
         <h1 className="text-3xl font-semibold tracking-tight">Process story</h1>
-        <p className="max-w-prose leading-relaxed text-slate-600 dark:text-slate-300">Specs, decision records and linked notes in {activity ? 'date order using the latest source change among 80 recent events, falling back to creation dates' : 'creation order'}. Each task shares a diagram or class with its source. Owners and status reflect the current snapshot.</p>
+        <p className="max-w-prose leading-relaxed text-muted">Specs, decision records and linked notes in {activity ? 'date order using the latest source change among 80 recent events, falling back to creation dates' : 'creation order'}. Each task shares a diagram or class with its source. Owners and status reflect the current snapshot.</p>
         <button className={link} aria-pressed={!!activity} disabled={reading} onClick={toggleEvidence}>
           {reading ? 'Reading activity…' : activity ? 'Use creation dates' : 'Use recent activity dates'}
         </button>
@@ -149,7 +149,7 @@ export function ProcessStory({ practice, members, diagrams, nodes, title, close,
             {feedback === 'all' ? <><Check className="studio-reveal size-4" />Copied</> : <><Copy className="size-4" />Copy all</>}
           </button>
         </div>}
-        {!!entries.length && <p className="text-xs text-slate-600 dark:text-slate-400">Offline HTML · Includes up to three lead diagrams. Scroll to present or print to PDF.</p>}
+        {!!entries.length && <p className="text-xs text-muted">Offline HTML · Includes up to three lead diagrams. Scroll to present or print to PDF.</p>}
       </header>
       {failed ? <p role="alert">Couldn’t load the timeline. <button className={link} onClick={() => setRun(n => n + 1)}>Retry</button></p>
         : !sources ? <p role="status">Reading project links…</p>
@@ -163,8 +163,8 @@ export function ProcessStory({ practice, members, diagrams, nodes, title, close,
       <ol className="space-y-5">
         {entries.map((entry, index) => (!onlyGaps || entry.gaps.length > 0) && (
           <li key={(entry.spec ? 'spec' : 'note') + entry.source.id} className="studio-reveal grid gap-3 md:grid-cols-[8rem_minmax(0,1fr)]">
-            <div className="text-xs font-medium tabular-nums text-slate-600 dark:text-slate-400 md:pt-5">
-              <span className="mr-2 font-mono text-blue-700 dark:text-blue-300">{String(index + 1).padStart(2, '0')}</span>{entry.date}
+            <div className="text-xs font-medium tabular-nums text-muted md:pt-5">
+              <span className="mr-2 font-mono text-accent">{String(index + 1).padStart(2, '0')}</span>{entry.date}
             </div>
             <article className="space-y-3 rounded-xl focus-within:border-blue-400 motion-safe:transition-colors dark:focus-within:border-blue-500 border border-[#DFE1DC] bg-white p-5 dark:border-[#252A34] dark:bg-[#13161B] [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

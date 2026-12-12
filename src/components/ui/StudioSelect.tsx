@@ -256,7 +256,7 @@ export function StudioSelect<T extends string = string>({
   }, [open, highlightIdx, options, onChange]);
 
   const padCls =
-    size === 'xs' ? 'px-2 py-1 text-[11px] h-[27px]' : 'px-2.5 py-1.5 text-[12px] h-[31px]';
+    size === 'xs' ? 'px-2 py-1 text-meta h-[27px]' : 'px-2.5 py-1.5 text-[12px] h-[31px]';
 
   return (
     <>
@@ -282,7 +282,7 @@ export function StudioSelect<T extends string = string>({
             ? 'border-blue-500 ring-1 ring-blue-500/30 bg-white dark:bg-[#141821]'
             : 'border-[#DFE1DC] dark:border-[#262C37] bg-[#F6F6F4] dark:bg-[#0E1116] hover:border-[#C5C9C0] dark:hover:border-[#363E4D]'
         } ${
-          selected ? 'text-[#14171C] dark:text-[#ECEFF4]' : 'text-[#6E7785] dark:text-[#8E98A8]'
+          selected ? 'text-ink' : 'text-[#6E7785] dark:text-[#8E98A8]'
         } ${className}`}
       >
         <span className="inline-flex items-center gap-2 min-w-0 flex-1">
@@ -290,12 +290,12 @@ export function StudioSelect<T extends string = string>({
           <span className="truncate">{selected ? selected.label : placeholder}</span>
         </span>
         {selected?.badge && (
-          <span className="text-[10px] font-mono text-[#7C8594] dark:text-[#7E8899] shrink-0">
+          <span className="text-meta font-mono text-muted shrink-0">
             {selected.badge}
           </span>
         )}
         <ChevronDown
-          className={`w-3.5 h-3.5 text-[#7C8594] shrink-0 transition-transform duration-150 ${
+          className={`w-3.5 h-3.5 text-muted shrink-0 transition-transform duration-150 ${
             open ? 'rotate-180' : ''
           }`}
         />
@@ -325,7 +325,7 @@ export function StudioSelect<T extends string = string>({
             } z-[92] overflow-y-auto rounded-[10px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-[#161A22]/96 backdrop-blur-xl shadow-[0_14px_36px_rgba(0,0,0,0.24)] p-1 select-none`}
           >
             {options.length === 0 ? (
-              <div className="px-2.5 py-2 text-[11.5px] text-[#7C8594] dark:text-[#7E8899]">
+              <div className="px-2.5 py-2 text-xs text-muted">
                 No options available
               </div>
             ) : (
@@ -343,11 +343,11 @@ export function StudioSelect<T extends string = string>({
                     data-highlighted={isHi}
                     onMouseMove={() => setHighlightIdx(idx)}
                     onClick={() => choose(idx)}
-                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[6px] text-[12px] leading-tight transition-colors cursor-pointer text-left ${
+                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-[12px] leading-tight transition-colors cursor-pointer text-left ${
                       isSelected
-                        ? 'bg-[#EFEFED] dark:bg-[#222834] text-[#14171C] dark:text-[#F2F4F8] font-medium'
+                        ? 'bg-[#EFEFED] dark:bg-[#222834] text-ink font-medium'
                         : isHi
-                        ? 'bg-black/[0.04] dark:bg-white/[0.06] text-[#14171C] dark:text-[#F2F4F8]'
+                        ? 'bg-black/[0.04] dark:bg-white/[0.06] text-ink'
                         : 'text-[#242932] dark:text-[#D7DCE5]'
                     }`}
                   >
@@ -357,7 +357,7 @@ export function StudioSelect<T extends string = string>({
                     </span>
                     <span className="inline-flex items-center gap-1.5 shrink-0">
                       {opt.badge && (
-                        <span className="text-[10px] font-mono text-[#7C8594] dark:text-[#7E8899]">
+                        <span className="text-meta font-mono text-muted">
                           {opt.badge}
                         </span>
                       )}

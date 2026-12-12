@@ -139,11 +139,11 @@ const ROOMS: { id: StudioRoom; label: string; shortcut?: string; icon: React.Com
 
 function RoomLoadingFallback() {
   return (
-    <div className="studio-room-in flex h-full w-full flex-col gap-4 p-6 bg-[#F6F6F4] dark:bg-[#0D0F12]">
-      <div className="h-5 w-44 rounded-md bg-black/[0.06] dark:bg-white/[0.06] animate-pulse" />
+    <div role="status" aria-label="Loading workspace" className="studio-room-in flex h-full w-full flex-col gap-4 p-6 bg-studio">
+      <div className="h-5 w-44 rounded-md bg-black/[0.06] dark:bg-white/[0.06]" />
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 flex-1 max-h-[340px]">
-        <div className="rounded-lg bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
-        <div className="rounded-lg bg-black/[0.04] dark:bg-white/[0.04] animate-pulse md:col-span-2" />
+        <div className="rounded-lg bg-black/[0.04] dark:bg-white/[0.04]" />
+        <div className="rounded-lg bg-black/[0.04] dark:bg-white/[0.04] md:col-span-2" />
       </div>
     </div>
   );
@@ -931,7 +931,7 @@ function StudioApp() {
 
   return (
     <div
-      className={`flex h-screen w-screen overflow-hidden bg-[#F6F6F4] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4] ${
+      className={`flex h-screen w-screen overflow-hidden bg-studio text-ink ${
         practiceMode ? 'pt-9' : ''
       }`}
     >
@@ -939,7 +939,7 @@ function StudioApp() {
       {activeRoom !== 'canvas' && (
         <nav
           aria-label="Studio navigation"
-          className="w-12 shrink-0 border-r border-[#DFE1DC] dark:border-[#232833] bg-white/90 dark:bg-[#13161B]/95 backdrop-blur-md flex flex-col items-center py-2.5 justify-between z-20"
+          className="w-12 sm:w-14 shrink-0 border-r border-line bg-surface flex flex-col items-center py-2.5 justify-between z-20"
         >
           <div className="flex flex-col items-center gap-1 w-full">
             <StudioTooltip label="Quick Open & Commands" shortcut="Mod+K" side="right">
@@ -948,7 +948,7 @@ function StudioApp() {
                 data-tour="rail-search-btn"
                 onClick={() => openCommandPalette('')}
                 aria-label="Quick Open and Commands"
-                className="studio-press w-9 h-9 rounded-[8px] flex items-center justify-center text-[#5B6370] dark:text-[#8E98A8] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer mb-1"
+                className="studio-press w-9 h-9 rounded-lg flex items-center justify-center text-muted hover:bg-[#EFEFED] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer mb-1"
               >
                 <Search className="w-4 h-4" />
               </button>
@@ -958,12 +958,6 @@ function StudioApp() {
               const active = activeRoom === room.id;
               return (
                 <div key={room.id} className="relative w-full flex justify-center">
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute left-0 top-1/2 -translate-y-1/2 h-4 w-[2.5px] rounded-r bg-[#181B20] dark:bg-[#ECEFF4]"
-                    />
-                  )}
                   <StudioTooltip label={room.label} shortcut={room.shortcut} side="right">
                     <button
                       type="button"
@@ -973,13 +967,13 @@ function StudioApp() {
                       onMouseEnter={() => { void preloadRoomChunk(room.id).catch(() => {}); }}
                       onFocus={() => { void preloadRoomChunk(room.id).catch(() => {}); }}
                       onClick={() => navigateToRoom(room.id)}
-                      className={`studio-press w-9 h-9 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer ${
+                      className={`studio-press w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
                         active
-                          ? 'bg-[#EFEFED] dark:bg-[#1E232D] text-[#14171C] dark:text-[#F2F4F8] shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-                          : 'text-[#666E7B] dark:text-[#8A94A6] hover:bg-[#F3F3F0] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
+                          ? 'bg-selected text-accent'
+                          : 'text-muted hover:bg-[#F3F3F0] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
                       }`}
                     >
-                      <Icon className="w-4 h-4" />
+                      <Icon className="size-[18px]" />
                     </button>
                   </StudioTooltip>
                 </div>
@@ -996,7 +990,7 @@ function StudioApp() {
                   onMouseEnter={() => loadOwnerMcpPanel()}
                   onClick={() => setMcpConsoleOpen(true)}
                   aria-label="Remote MCP Access"
-                  className="studio-press w-9 h-9 rounded-[8px] flex items-center justify-center text-[#666E7B] dark:text-[#8A94A6] hover:bg-[#F3F3F0] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
+                  className="studio-press w-9 h-9 rounded-lg flex items-center justify-center text-muted hover:bg-[#F3F3F0] dark:hover:bg-[#191D24] hover:text-[#14171C] dark:hover:text-[#ECEFF4] cursor-pointer"
                 >
                   <Terminal className="w-4 h-4" />
                 </button>
@@ -1023,13 +1017,13 @@ function StudioApp() {
                     onClick={() => setRailMenuOpen((v) => !v)}
                     className={`studio-press w-9 h-9 rounded-[9px] flex items-center justify-center transition-colors cursor-pointer ${
                       railMenuOpen
-                        ? 'bg-[#EFEFED] dark:bg-[#1E232D] ring-1 ring-black/10 dark:ring-white/15'
+                        ? 'bg-hover ring-1 ring-black/10 dark:ring-white/15'
                         : 'hover:bg-[#EFEFED] dark:hover:bg-[#191D24]'
                     }`}
                   >
                     <span
                       style={{ backgroundColor: selfMember?.color || '#2563EB' }}
-                      className="w-6 h-6 rounded-full text-[10px] font-semibold text-white flex items-center justify-center shadow-xs"
+                      className="w-6 h-6 rounded-full text-meta font-semibold text-white flex items-center justify-center shadow-xs"
                     >
                       {initials}
                     </span>
@@ -1045,18 +1039,18 @@ function StudioApp() {
       {activeRoom !== 'canvas' && railMenuOpen && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setRailMenuOpen(false)} />
-          <div className="studio-popover-up-in studio-glass-strong fixed bottom-3 left-14 z-40 w-[252px] p-1.5 rounded-[14px] text-xs text-[#14171C] dark:text-[#ECEFF4]">
+          <div className="studio-popover-up-in studio-glass-strong fixed bottom-3 left-14 z-40 w-[252px] p-1.5 rounded-[14px] text-xs text-ink">
             <div className="px-2.5 py-2 border-b border-black/[0.07] dark:border-white/[0.08] mb-1">
               <div className="font-semibold text-[12px] truncate">
                 {effectiveMembers.find((m) => m.uid === user.uid)?.displayName || user.displayName || 'Studio Member'}
               </div>
-              <div className="text-[11px] text-[#666E7B] dark:text-[#8A94A6] truncate">
+              <div className="text-meta text-muted truncate">
                 {practiceMode ? 'Chế độ Thực hành (Bản test)' : `${workspace.title} · ${members.length}/3 members`}
               </div>
             </div>
 
             <div className="px-2 py-1.5">
-              <div className="text-[10.5px] font-medium text-[#7C8594] dark:text-[#7E8899] mb-1.5">
+              <div className="text-[10.5px] font-medium text-muted mb-1.5">
                 Appearance
               </div>
               <StudioSegmentedControl<ThemePreference>
@@ -1086,7 +1080,7 @@ function StudioApp() {
                 <Keyboard className="w-3.5 h-3.5 opacity-75" />
                 Keyboard Shortcuts
               </span>
-              <kbd className="font-mono text-[10px] text-[#7C8594]">?</kbd>
+              <kbd className="font-mono text-meta text-muted">?</kbd>
             </button>
 
             {!practiceMode && (
@@ -1140,7 +1134,7 @@ function StudioApp() {
         {newVersionAvailable && (
           <div
             role="status"
-            className={`studio-popover-in fixed ${offline && !practiceMode ? 'top-12' : 'top-3'} left-1/2 -translate-x-1/2 z-[60] inline-flex items-center gap-2.5 pl-3 pr-1.5 py-1.5 rounded-[8px] border border-blue-500/35 bg-white/95 dark:bg-[#121722]/95 text-[#14171C] dark:text-[#ECEFF4] backdrop-blur-md text-[11.5px] font-medium shadow-sm`}
+            className={`studio-popover-in fixed ${offline && !practiceMode ? 'top-12' : 'top-3'} left-1/2 -translate-x-1/2 z-[60] inline-flex items-center gap-2.5 pl-3 pr-1.5 py-1.5 rounded-lg border border-blue-500/35 bg-white/95 dark:bg-[#121722]/95 text-ink backdrop-blur-md text-xs font-medium shadow-sm`}
           >
             <RefreshCw className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
             A new version of Heckmeck Studio is available
@@ -1148,14 +1142,14 @@ function StudioApp() {
               type="button"
               onClick={() => void reloadForUpdate()}
               disabled={reloadingForUpdate}
-              className="studio-btn-primary px-2 py-0.5 text-[11px]"
+              className="studio-btn-primary px-2 py-0.5 text-meta"
             >
               {reloadingForUpdate ? 'Saving…' : 'Reload'}
             </button>
           </div>
         )}
         {offline && !practiceMode && (
-          <div className="studio-popover-in fixed top-3 left-1/2 -translate-x-1/2 z-[60] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-amber-500/35 bg-amber-50/95 dark:bg-[#231D12]/95 text-amber-800 dark:text-amber-300 backdrop-blur-md text-[11.5px] font-medium shadow-sm">
+          <div className="studio-popover-in fixed top-3 left-1/2 -translate-x-1/2 z-[60] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/35 bg-amber-50/95 dark:bg-[#231D12]/95 text-amber-800 dark:text-amber-300 backdrop-blur-md text-xs font-medium shadow-sm">
             <WifiOff className="w-3.5 h-3.5" />
             Offline — changes queued locally
           </div>
@@ -1287,11 +1281,11 @@ function StudioApp() {
 
         {/* Unsynchronized Offline Writes Guard on Sign-Out (Never silently discards changes) */}
         {unsyncedSignOutPrompt && (
-          <div className="fixed bottom-4 right-4 z-50 max-w-sm rounded-xl border border-amber-500/40 bg-white dark:bg-[#13161B] p-4 shadow-xl text-xs space-y-2.5">
-            <p className="font-semibold text-amber-700 dark:text-amber-300">
+          <div className="fixed bottom-4 right-4 z-50 max-w-sm rounded-xl border border-amber-500/40 bg-surface p-4 shadow-xl text-xs space-y-2.5">
+            <p className="font-semibold text-review">
               Pending local edits have not finished syncing
             </p>
-            <p className="text-[#5B6370] dark:text-[#8E98A8] leading-relaxed">
+            <p className="text-muted leading-relaxed">
               Signing out right now could discard unsynchronized offline changes. Reconnect to finish syncing, or sign out anyway.
             </p>
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -1315,8 +1309,8 @@ function StudioApp() {
 
         {/* Explicit one-time draft starter bar shown ONLY when workspace is completely empty */}
         {isEmptyFreshWorkspace && (
-          <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl border border-[#E2E4DF] dark:border-[#252A34] bg-white/95 dark:bg-[#13161B]/95 backdrop-blur-sm text-xs shadow-sm">
-            <span className="text-[#5B6370] dark:text-[#8E98A8]">
+          <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl border border-line bg-white/95 dark:bg-[#13161B]/95 backdrop-blur-sm text-xs shadow-sm">
+            <span className="text-muted">
               Workspace is blank. Load optional Heckmeck draft starter?
             </span>
             <button
@@ -1341,7 +1335,7 @@ function StudioApp() {
                 practiceMode ? 'top-[92px]' : 'top-14'
               } left-3 z-40 w-[264px] p-1.5 rounded-[14px] text-xs`}
             >
-              <div className="px-2.5 py-1.5 text-[11px] font-medium text-[#5B6370] dark:text-[#8E98A8] flex items-center justify-between gap-2">
+              <div className="px-2.5 py-1.5 text-meta font-medium text-muted flex items-center justify-between gap-2">
                 <span className="truncate">
                   {practiceMode ? 'Chế độ Thực hành (Bản test)' : `${workspace.title} · ${members.length}/3`}
                 </span>
@@ -1369,13 +1363,13 @@ function StudioApp() {
               <button
                 type="button"
                 onClick={() => openCommandPalette('')}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[7px] text-[#14171C] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[7px] text-ink hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
-                  <Search className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
+                  <Search className="w-3.5 h-3.5 text-muted" />
                   Quick Open…
                 </span>
-                <kbd className="font-mono text-[10px] text-[#7C8594]">{formatShortcut('Mod+K')}</kbd>
+                <kbd className="font-mono text-meta text-muted">{formatShortcut('Mod+K')}</kbd>
               </button>
               <button
                 type="button"
@@ -1383,13 +1377,13 @@ function StudioApp() {
                   setCanvasMenuOpen(false);
                   setShortcutsOpen(true);
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[7px] text-[#14171C] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[7px] text-ink hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2">
-                  <Keyboard className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
+                  <Keyboard className="w-3.5 h-3.5 text-muted" />
                   Keyboard Shortcuts
                 </span>
-                <kbd className="font-mono text-[10px] text-[#7C8594]">?</kbd>
+                <kbd className="font-mono text-meta text-muted">?</kbd>
               </button>
               <div className="my-1 mx-1.5 h-px bg-black/[0.07] dark:bg-white/[0.08]" />
               {visibleRooms.map((room) => {
@@ -1403,7 +1397,7 @@ function StudioApp() {
                     onClick={() => navigateToRoom(room.id)}
                     className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer ${
                       activeRoom === room.id
-                        ? 'bg-black/[0.06] dark:bg-white/[0.09] text-[#14171C] dark:text-[#F2F4F8] font-medium'
+                        ? 'bg-black/[0.06] dark:bg-white/[0.09] text-ink font-medium'
                         : ''
                     }`}
                   >
@@ -1412,7 +1406,7 @@ function StudioApp() {
                       {room.label}
                     </span>
                     {room.shortcut && (
-                      <span className="font-mono text-[10px] text-[#5B6370] dark:text-[#8E98A8]">
+                      <span className="font-mono text-meta text-muted">
                         {formatShortcut(room.shortcut)}
                       </span>
                     )}
@@ -1441,7 +1435,7 @@ function StudioApp() {
                   onClick={() => handleStartPractice()}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
                 >
-                  <GraduationCap className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
+                  <GraduationCap className="w-3.5 h-3.5 text-muted" />
                   Hướng dẫn thực hành (VI)
                 </button>
               )}
@@ -1457,7 +1451,7 @@ function StudioApp() {
                   }}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
                 >
-                  <Terminal className="w-3.5 h-3.5 text-[#666E7B] dark:text-[#8A94A6]" />
+                  <Terminal className="w-3.5 h-3.5 text-muted" />
                   Remote MCP Access
                 </button>
               )}

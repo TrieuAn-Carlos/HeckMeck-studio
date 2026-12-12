@@ -18,7 +18,7 @@ function Events({ id, diagram }: { id?: string; diagram?: boolean }) {
     return () => { active = false; };
   }, [run, id, diagram]);
   return <div className="text-xs">
-    <div className="flex items-center justify-between gap-2 py-2 text-slate-600 dark:text-slate-300">
+    <div className="flex items-center justify-between gap-2 py-2 text-muted">
       <span role="status">{failed ? 'History unavailable.' : !rows ? 'Loading activity…' : !rows.length
         ? 'No activity yet. Saved changes will appear here.' : 'Latest changes · Local time'}</span>
       <button type="button" className="studio-btn-ghost px-2 py-1" onClick={() => setRun(n => n + 1)}>
@@ -31,10 +31,10 @@ function Events({ id, diagram }: { id?: string; diagram?: boolean }) {
           <strong className="font-semibold" title={e.uid}>{e.proposalId ? 'MCP / ' + e.proposalId : e.actor}</strong>
           {' · '}{e.action} {types[e.entityType]} · {e.title}{e.rev > 0 && <span className="font-mono"> / r{e.rev}</span>}
         </div>
-        <time dateTime={e.at} className="tabular-nums text-slate-600 dark:text-slate-400">
+        <time dateTime={e.at} className="tabular-nums text-muted">
           {new Date(e.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}
         </time>
-        {!!e.fields.length && <div className="w-full leading-relaxed text-slate-600 dark:text-slate-300">
+        {!!e.fields.length && <div className="w-full leading-relaxed text-muted">
           {[e.fields.filter(k => !e.changes.includes(k + '=')).join(', '), e.changes.replaceAll('=', ' ').replaceAll('→', ' → ')].filter(Boolean).join(' · ')}
         </div>}
       </li>)}
@@ -44,7 +44,7 @@ function Events({ id, diagram }: { id?: string; diagram?: boolean }) {
 
 export function ActivityFeed() {
   const [open, setOpen] = useState(false);
-  return <section aria-label="Activity" className="border-y border-[#DFE1DC] dark:border-[#252A34]">
+  return <section aria-label="Activity" className="border-y border-line">
     <button className="flex w-full cursor-pointer items-center gap-2 py-3 text-sm font-semibold" type="button"
       aria-expanded={open} onClick={() => setOpen(v => !v)}>
       <History className="size-4" />Activity

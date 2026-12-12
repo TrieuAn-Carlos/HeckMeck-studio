@@ -410,15 +410,15 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   );
 
   return (
-    <div className="h-full w-full overflow-y-auto bg-[#F6F6F4] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4]">
-      <div className="mx-auto max-w-6xl px-4 py-6 md:px-10 md:py-8 space-y-5">
+    <div className="h-full w-full overflow-y-auto bg-studio text-ink">
+      <div className="mx-auto max-w-6xl px-4 py-6 md:px-10 md:py-8 space-y-4">
         {/* Clean Header */}
         <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <p className="text-xs font-medium text-[#666E7B] dark:text-[#8A94A6]">
+            <p className="text-xs font-medium text-muted">
               {practice ? 'Heckmeck · Sample workspace' : workspace.title}
             </p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[#14171C] dark:text-[#F2F4F7]">
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">
               Team overview
             </h1>
           </div>
@@ -435,7 +435,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
               >
                 <Search className="w-3.5 h-3.5" />
                 <span>Search</span>
-                <kbd className="font-mono text-[10px] opacity-70 ml-0.5">⌘K</kbd>
+                <kbd className="font-mono text-meta opacity-70 ml-0.5">⌘K</kbd>
               </button>
             )}
             {!practice && <>
@@ -466,15 +466,13 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <ProjectDeadline uid={uid} practicePages={practice?.notebookPages} open={onOpenNote} />
-          <span role="status" className="text-xs tabular-nums text-slate-600 dark:text-slate-400">{loadingWork ? 'Loading…' : `${workStats.done} of ${workStats.total} tasks complete`}</span>
+          <span role="status" className="text-xs tabular-nums text-muted">{loadingWork ? 'Loading…' : `${workStats.done} of ${workStats.total} tasks complete`}</span>
         </div>
 
         <TeamQueue uid={uid} members={members} items={activeWorkItems} canvases={canvases} nodes={archNodes}
           changing={changing} changeStatus={changeStatus}
           loading={loadingWork} error={workError} refresh={practice ? undefined : loadWorkItems}
           openTask={onOpenWorkItem} openCanvas={onOpenCanvas} openNode={onOpenArchEntity} openBoard={() => onOpenRoom('work')} />
-
-        <ActivityFeed />
 
         {/* Workspace Progress Strip — real project completion & architecture readiness */}
         <section
@@ -484,23 +482,23 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           <button
             type="button"
             onClick={() => onOpenRoom('work')}
-            className="studio-press group text-left rounded-xl border border-[#E2E4DF] dark:border-[#222730] bg-white dark:bg-[#13161B] px-5 py-4 hover:border-[#C5C8C0] dark:hover:border-[#343B49] transition-colors cursor-pointer"
+            className="studio-press group text-left rounded-xl border border-line bg-surface px-5 py-4 hover:border-[#C5C8C0] dark:hover:border-[#343B49] transition-colors cursor-pointer"
           >
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8]">
-                Work Division Progress
+              <span className="text-ui font-semibold text-ink">
+                Work progress
               </span>
-              <span className="text-xs font-mono tabular-nums text-[#14171C] dark:text-[#ECEFF4]">
+              <span className="text-xs font-mono tabular-nums text-ink">
                 {loadingWork ? '…' : `${workStats.done}/${workStats.total} done`}
               </span>
             </div>
-            <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#ECEEE9] dark:bg-[#1E232C] overflow-hidden">
+            <div className="mt-3 h-1 w-full rounded-full bg-[#ECEEE9] dark:bg-[#1E232C] overflow-hidden">
               <div
                 className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 origin-left motion-safe:transition-transform duration-300 ease-out"
                 style={{ transform: `scaleX(${workStats.pct / 100})` }}
               />
             </div>
-            <div className="mt-2 flex items-center justify-between text-[11px] text-[#666E7B] dark:text-[#8A94A6] tabular-nums">
+            <div className="mt-2 flex items-center justify-between text-meta text-muted tabular-nums">
               <span>
                 {loadingWork
                   ? 'Loading tasks…'
@@ -508,7 +506,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   ? 'No tasks tracked yet'
                   : `${workStats.inProgress} active · ${openWorkCount} remaining`}
               </span>
-              <span className="inline-flex items-center gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
+              <span className="inline-flex items-center gap-1 group-hover:text-accent transition-opacity">
                 <span>Board</span>
                 <ArrowRight className="w-3 h-3 studio-chevron-nudge" />
               </span>
@@ -518,29 +516,29 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           <button
             type="button"
             onClick={() => onOpenRoom('architecture')}
-            className="studio-press group text-left rounded-xl border border-[#E2E4DF] dark:border-[#222730] bg-white dark:bg-[#13161B] px-5 py-4 hover:border-[#C5C8C0] dark:hover:border-[#343B49] transition-colors cursor-pointer"
+            className="studio-press group text-left rounded-xl border border-line bg-surface px-5 py-4 hover:border-[#C5C8C0] dark:hover:border-[#343B49] transition-colors cursor-pointer"
           >
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-xs font-medium text-[#5B6370] dark:text-[#8E98A8]">
-                Java Architecture Readiness
+              <span className="text-ui font-semibold text-ink">
+                Java readiness
               </span>
-              <span className="text-xs font-mono tabular-nums text-[#14171C] dark:text-[#ECEFF4]">
+              <span className="text-xs font-mono tabular-nums text-ink">
                 {archStats.implemented}/{archStats.total} implemented
               </span>
             </div>
-            <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#ECEEE9] dark:bg-[#1E232C] overflow-hidden">
+            <div className="mt-3 h-1 w-full rounded-full bg-[#ECEEE9] dark:bg-[#1E232C] overflow-hidden">
               <div
                 className="h-full rounded-full bg-[#181B20] dark:bg-[#DCE2EC] origin-left motion-safe:transition-transform duration-300 ease-out"
                 style={{ transform: `scaleX(${archStats.pct / 100})` }}
               />
             </div>
-            <div className="mt-2 flex items-center justify-between text-[11px] text-[#666E7B] dark:text-[#8A94A6] tabular-nums">
+            <div className="mt-2 flex items-center justify-between text-meta text-muted tabular-nums">
               <span>
                 {archStats.total === 0
                   ? 'No Java entities defined yet'
                   : `${archStats.designed} designed · ${archStats.inProgress} in progress`}
               </span>
-              <span className="inline-flex items-center gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
+              <span className="inline-flex items-center gap-1 group-hover:text-accent transition-opacity">
                 <span>Architecture</span>
                 <ArrowRight className="w-3 h-3 studio-chevron-nudge" />
               </span>
@@ -548,20 +546,22 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           </button>
         </section>
 
+        <ActivityFeed />
+
         {/* Main Navigation Grid: 1) Where did I leave off?  2) What am I responsible for? */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Column 1: Recent Canvases (Where did I leave off?) */}
-          <section className="lg:col-span-7 rounded-xl border border-[#E2E4DF] dark:border-[#222730] bg-white dark:bg-[#13161B] p-5">
-            <div className="flex items-center justify-between mb-4">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Column 1: Recent canvases (Where did I leave off?) */}
+          <section className="lg:col-span-7 rounded-xl border border-line bg-surface p-5">
+            <div className="flex items-center flex-wrap gap-2 justify-between mb-4">
               <div className="flex items-baseline gap-2">
-                <h2 className="text-sm font-semibold text-[#14171C] dark:text-[#F2F4F7]">
-                  Recent Canvases
+                <h2 className="text-sm font-semibold text-ink">
+                  Recent canvases
                 </h2>
-                <span className="text-[11px] font-mono tabular-nums text-[#666E7B] dark:text-[#8A94A6]">
+                <span className="text-meta font-mono tabular-nums text-muted">
                   {activeCanvasCount}
                 </span>
               </div>
-              <div className="flex items-center gap-1 -mr-1.5">
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setCreatingCanvas((v) => !v)}
@@ -598,7 +598,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   onChange={(e) => setNewCanvasName(e.target.value)}
                   placeholder="New diagram title (e.g. Turn State Machine)…"
                   maxLength={100}
-                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-[7px] border border-[#DFE1DC] dark:border-[#252A34] bg-[#F8F8F6] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4] placeholder:text-[#8E96A4] focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
+                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-[7px] border border-line bg-[#F8F8F6] dark:bg-[#0D0F12] text-ink placeholder:text-muted focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
                 />
                 <button
                   type="submit"
@@ -622,7 +622,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
             {recentCanvases.length === 0 ? (
               <div className="py-8 text-center">
-                <p className="text-xs text-[#666E7B] dark:text-[#8A94A6] mb-3.5">
+                <p className="text-xs text-muted mb-3.5">
                   No canvases yet. Start by creating a diagram or running the practice tutorial.
                 </p>
                 <button
@@ -649,21 +649,21 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-xs font-medium text-[#14171C] dark:text-[#ECEFF4] truncate">
+                            <span className="text-xs font-medium text-ink truncate">
                               {canvas.name}
                             </span>
                             {isLast && (
-                              <span className="text-[10.5px] font-mono text-[#666E7B] dark:text-[#8A94A6]">
+                              <span className="text-[10.5px] font-mono text-muted">
                                 last open
                               </span>
                             )}
                           </div>
-                          <p className="text-[11px] text-[#666E7B] dark:text-[#8A94A6] truncate">
+                          <p className="text-meta text-muted truncate">
                             {canvas.folder}
                             {editor ? ` · ${editor.displayName}` : ''}
                           </p>
                         </div>
-                        <span className="shrink-0 inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#666E7B] dark:text-[#8A94A6]">
+                        <span className="shrink-0 inline-flex items-center gap-1.5 text-meta font-mono tabular-nums text-muted">
                           <span>{formatShortTime(canvas.updatedAt)}</span>
                           <ArrowRight className="w-3 h-3 opacity-0 group-hover:opacity-75 studio-chevron-nudge" />
                         </span>
@@ -676,13 +676,13 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           </section>
 
           {/* Column 2: Personal Responsibilities (What am I responsible for?) */}
-          <section className="lg:col-span-5 rounded-xl border border-[#E2E4DF] dark:border-[#222730] bg-white dark:bg-[#13161B] p-5 flex flex-col justify-between gap-5">
+          <section className="lg:col-span-5 rounded-xl border border-line bg-surface p-5 flex flex-col justify-between gap-5">
             <div>
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-sm font-semibold text-[#14171C] dark:text-[#F2F4F7]">
-                  My Responsibilities
+              <div className="flex items-center flex-wrap gap-2 justify-between mb-4">
+                <h2 className="text-sm font-semibold text-ink">
+                  My responsibilities
                 </h2>
-                <div className="flex items-center gap-1 -mr-1.5">
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => setCreatingTask((v) => !v)}
@@ -719,7 +719,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                     onChange={(e) => setNewTaskTitle(e.target.value)}
                     placeholder="Add a task for yourself…"
                     maxLength={140}
-                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-[7px] border border-[#DFE1DC] dark:border-[#252A34] bg-[#F8F8F6] dark:bg-[#0D0F12] text-[#14171C] dark:text-[#ECEFF4] placeholder:text-[#8E96A4] focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-[7px] border border-line bg-[#F8F8F6] dark:bg-[#0D0F12] text-ink placeholder:text-muted focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
                   />
                   <button
                     type="submit"
@@ -738,7 +738,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   <div className="h-7 w-5/6 rounded bg-black/[0.04] dark:bg-white/[0.04] animate-pulse" />
                 </div>
               ) : workError && myWorkItems.length === 0 && myArchNodes.length === 0 ? (
-                <div className="py-4 flex items-center justify-between gap-3 text-xs text-[#666E7B] dark:text-[#8A94A6]">
+                <div className="py-4 flex items-center justify-between gap-3 text-xs text-muted">
                   <span>Could not load assigned tasks.</span>
                   <button
                     type="button"
@@ -751,7 +751,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 </div>
               ) : myWorkItems.length === 0 && myArchNodes.length === 0 ? (
                 <div className="py-4 space-y-3">
-                  <p className="text-xs text-[#666E7B] dark:text-[#8A94A6] leading-relaxed">
+                  <p className="text-xs text-muted leading-relaxed">
                     Nothing is directly assigned to you yet. Add a task above or claim a module in Work Division.
                   </p>
                   <button
@@ -767,7 +767,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 <div className="space-y-4">
                   {myWorkItems.length > 0 && (
                     <div>
-                      <p className="text-[11.5px] font-medium text-[#666E7B] dark:text-[#8A94A6] mb-1.5">
+                      <p className="text-xs font-medium text-muted mb-1.5">
                         Assigned Tasks
                       </p>
                       <ul className="space-y-1">
@@ -778,10 +778,10 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                               onClick={() => onOpenWorkItem(item.id)}
                               className="group w-full flex items-center justify-between gap-2 py-1.5 px-2 -mx-2 rounded text-left hover:bg-[#F3F4F1] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
                             >
-                              <span className="text-xs text-[#14171C] dark:text-[#ECEFF4] truncate">
+                              <span className="text-xs text-ink truncate">
                                 {item.title}
                               </span>
-                              <span className="shrink-0 text-[11px] font-mono text-[#666E7B] dark:text-[#8A94A6]">
+                              <span className="shrink-0 text-meta font-mono text-muted">
                                 {item.status}
                               </span>
                             </button>
@@ -793,7 +793,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
                   {myArchNodes.length > 0 && (
                     <div>
-                      <p className="text-[11.5px] font-medium text-[#666E7B] dark:text-[#8A94A6] mb-1.5">
+                      <p className="text-xs font-medium text-muted mb-1.5">
                         Owned Java Entities
                       </p>
                       <ul className="space-y-1">
@@ -804,10 +804,10 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                               onClick={() => onOpenArchEntity(node.id)}
                               className="group w-full flex items-center justify-between gap-2 py-1.5 px-2 -mx-2 rounded text-left hover:bg-[#F3F4F1] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
                             >
-                              <span className="text-xs font-mono text-[#14171C] dark:text-[#ECEFF4] truncate">
+                              <span className="text-xs font-mono text-ink truncate">
                                 {node.name}
                               </span>
-                              <span className="shrink-0 text-[11px] text-[#666E7B] dark:text-[#8A94A6]">
+                              <span className="shrink-0 text-meta text-muted">
                                 {node.kind} · {node.status}
                               </span>
                             </button>
@@ -822,7 +822,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
             {/* Compact Team Roster */}
             <div className="border-t border-[#ECEEE9] dark:border-[#1E232C] pt-3.5">
-              <p className="text-[11.5px] font-medium text-[#666E7B] dark:text-[#8A94A6] mb-2 tabular-nums">
+              <p className="text-xs font-medium text-muted mb-2 tabular-nums">
                 Team ({members.length}/3)
               </p>
               <div className="flex flex-wrap gap-x-4 gap-y-1.5">
@@ -832,10 +832,10 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                       className="w-2 h-2 rounded-full shrink-0"
                       style={{ backgroundColor: m.color || '#3B82F6' }}
                     />
-                    <span className="font-medium text-[#14171C] dark:text-[#ECEFF4]">
+                    <span className="font-medium text-ink">
                       {m.displayName}
                     </span>
-                    <span className="text-[11px] text-[#666E7B] dark:text-[#8A94A6]">
+                    <span className="text-meta text-muted">
                       {m.roleLabel}
                     </span>
                   </div>
@@ -847,7 +847,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
         {/* Section 3: Where should I start? (Quick Studio Room Access) */}
         <section>
-          <h2 className="text-xs font-medium text-[#666E7B] dark:text-[#8A94A6] mb-3">
+          <h2 className="text-xs font-medium text-muted mb-3">
             Studio Rooms
           </h2>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -858,22 +858,22 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   key={room.id}
                   type="button"
                   onClick={() => onOpenRoom(room.id)}
-                  className="studio-press studio-card-hover group flex flex-col items-start justify-between gap-3 rounded-xl border border-[#E2E4DF] dark:border-[#222730] bg-white dark:bg-[#13161B] p-4 text-left hover:border-[#BFC3BB] dark:hover:border-[#394150] hover:shadow-sm cursor-pointer"
+                  className="studio-press studio-card-hover group flex flex-col items-start justify-between gap-3 rounded-xl border border-line bg-surface p-4 text-left hover:border-[#BFC3BB] dark:hover:border-[#394150] hover:shadow-sm cursor-pointer"
                 >
                   <div className="w-full flex items-center justify-between">
-                    <Icon className="w-4 h-4 text-[#666E7B] dark:text-[#8A94A6] group-hover:text-[#14171C] dark:group-hover:text-[#ECEFF4] transition-colors" />
-                    <span className="text-[10px] font-mono text-[#7C8594] dark:text-[#7E8899]">
+                    <Icon className="w-4 h-4 text-muted group-hover:text-[#14171C] dark:group-hover:text-[#ECEFF4] transition-colors" />
+                    <span className="text-meta font-mono text-muted">
                       {room.shortcut}
                     </span>
                   </div>
                   <div className="w-full">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-medium text-[#14171C] dark:text-[#ECEFF4] truncate">
+                      <span className="text-xs font-medium text-ink truncate">
                         {room.label}
                       </span>
-                      <ArrowRight className="w-3 h-3 text-[#7C8594] opacity-0 group-hover:opacity-100 studio-chevron-nudge shrink-0" />
+                      <ArrowRight className="w-3 h-3 text-muted opacity-0 group-hover:opacity-100 studio-chevron-nudge shrink-0" />
                     </div>
-                    <p className="mt-0.5 text-[11px] font-mono tabular-nums text-[#666E7B] dark:text-[#8A94A6] truncate">
+                    <p className="mt-0.5 text-meta font-mono tabular-nums text-muted truncate">
                       {roomMeta[room.id]}
                     </p>
                   </div>
@@ -885,14 +885,14 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
         {/* Owner-Only Private MCP Entry (STRICTLY NEVER RENDERED FOR TEAMMATES) */}
         {isMcpOwner && onOpenMcpConsole && (
-          <section className="pt-5 border-t border-[#E2E4DF] dark:border-[#222730] flex items-center justify-between gap-4">
+          <section className="pt-5 border-t border-line flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <Terminal className="w-4 h-4 text-[#666E7B] dark:text-[#8A94A6] shrink-0" />
+              <Terminal className="w-4 h-4 text-muted shrink-0" />
               <div className="min-w-0">
-                <p className="text-xs font-medium text-[#14171C] dark:text-[#ECEFF4]">
+                <p className="text-xs font-medium text-ink">
                   Remote MCP Access
                 </p>
-                <p className="text-[11px] text-[#666E7B] dark:text-[#8A94A6] truncate">
+                <p className="text-meta text-muted truncate">
                   Private endpoint tokens, staged proposals, and rollback history.
                 </p>
               </div>
