@@ -1,3 +1,5 @@
+import { FirestoreRestClient } from '../server/firebaseAuthRest';
+import { activityPage } from '../server/mcpActivity';
 // Local demo project only. This never uses Firebase CLI credentials or the configured app.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -67,6 +69,18 @@ try {
     await commit(403, token(uid), write('valid', { uid }));
     await commit(403, token(uid), { delete: path + 'valid' });
   }
+  // Same commit timestamp for two rows. A timestamp-only cursor would lose the second.
+  await request(200, docs + ':commit', token('a'), { writes: ['tieA', 'tieB'].map(id => write(id, { entityId: 'tied' })) });
+  const local = new FirestoreRestClient(token('o'));
+  Object.assign(local, { baseDocPrefix: docs, baseUrl: root + docs });
+  const args = { mode: 'detail' as const, limit: 1, entityId: 'tied', from: '2000-01-01T00:00:00Z' };
+  const page = await activityPage(local, args);
+  assert.equal(page.count, 1);
+  assert(page.nextCursor?.endsWith('|tieB'));
+  const next = await activityPage(local, { ...args, cursor: page.nextCursor });
+  assert.equal(next.count, 1);
+  assert.equal(next.nextCursor, null);
+  assert.equal((await activityPage(local, { ...args, to: '2001-01-01T00:00:00Z' })).count, 0);
   console.log('PASS: activity permissions, forged identities, fields, timestamps, MCP attribution and immutability');
 } finally {
   proc.kill();

@@ -1,3 +1,4 @@
+import { activityInput, activityPage } from './mcpActivity.ts';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
@@ -154,6 +155,17 @@ export function createHeckmeckMcpServer(ctx: AuthenticatedMcpContext): McpServer
   );
 
   server.registerTool(
+    'list_activity',
+    {
+      title: 'Workspace activity',
+      description: 'Start with a per-person or UTC day digest, then filter detail by person, time, entity or action. Counts cover one page. Follow nextCursor even on empty pages.',
+      inputSchema: activityInput,
+      annotations: READ,
+    },
+    async input => jsonContent(await activityPage(ctx.fs, input))
+  );
+
+  server.registerTool(
     'get_entity_context',
     {
       title: 'Entity details',
@@ -172,7 +184,9 @@ export function createHeckmeckMcpServer(ctx: AuthenticatedMcpContext): McpServer
       }
       const result = await buildEntityContext(ctx.fs, { archEntityId, canvasId, elementId });
       if (!result) return errorContent('Entity not found. Ids are listed by get_project_context.');
-      return jsonContent(omitEmpty(result));
+      const recent = await activityPage(ctx.fs, { mode: 'detail', limit: 3, entityId: result.entity?.id ?? elementId,
+        canvasId: result.entity ? undefined : canvasId });
+      return jsonContent(omitEmpty({ ...result, recentActivity: recent.lines }));
     }
   );
 

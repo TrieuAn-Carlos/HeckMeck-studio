@@ -1,3 +1,4 @@
+import { proposalEvent } from './mcpActivity.ts';
 import { z } from 'zod';
 import {
   WORKSPACE_ID,
@@ -1970,6 +1971,11 @@ export async function applyApprovedProposal(
   const auditId = makeServerId('aud');
   const allWrites: AtomicCommitWrite[] = [
     ...compiled.writes,
+    ...compiled.writes.map((write, i) => {
+      const entry = compiled.auditEntries[i];
+      if (entry.docPath !== write.path) throw Error('Mismatched audit entry');
+      return proposalEvent(write, entry.before ? { label: entry.label, ...entry.before } : undefined, ownerUid, proposalId);
+    }),
     {
       type: 'update',
       path: `workspaces/${WORKSPACE_ID}/mcpProposals/${proposalId}`,
@@ -2127,6 +2133,7 @@ export async function executeSafeRollback(
     inspection.items.filter((i) => i.hasConcurrentHumanEdit).map((i) => i.docPath)
   );
   const writes: AtomicCommitWrite[] = [];
+  const events: AtomicCommitWrite[] = [];
 
   for (const entry of entries) {
     if (conflictPaths.has(entry.docPath)) continue;
@@ -2135,6 +2142,7 @@ export async function executeSafeRollback(
     const liveRev = typeof liveDoc.rev === 'number' ? liveDoc.rev : 1;
     if (liveRev !== entry.newRev) continue; // double-check race guard
 
+    const start = writes.length;
     if (entry.action === 'update' && entry.before) {
       const restoreData: Record<string, unknown> = {
         ...entry.before,
@@ -2175,6 +2183,7 @@ export async function executeSafeRollback(
         });
       }
     }
+    if (writes.length > start) events.push(proposalEvent(writes[start], liveDoc, ownerUid, inspection.audit.changesetId, true));
   }
 
   const result: 'rolled_back' | 'partial_rollback' =
@@ -2194,7 +2203,7 @@ export async function executeSafeRollback(
     serverTimestampFields: ['rolledBackAt', 'updatedAt'],
   });
 
-  await fs.commitWrites(writes);
+  await fs.commitWrites([...writes, ...events]);
 
   return {
     rolledBackCount: writes.length - 1,

@@ -31,3 +31,6 @@ Read on demand when modifying `server.ts`, `server/*`, `src/components/mcp/*`, o
   npx tsx scripts/verify-mcp-and-studio.ts
   ```
 - All automated checks (unauthenticated 401, OAuth discovery, DCR/PKCE, tampered/non-owner/audience/self-approve rejections, MCP handshake, validator, stale-rev changesets, atomic apply/rollback, and practice sandbox isolation) must pass.
+
+### Activity
+Start with `list_activity` (defaults to a person digest), or set `mode: "day"` for UTC days. Follow `nextCursor` with unchanged filters, even after an empty page. Counts are per page. Drill into `mode: "detail"` by person (UID or exact name), entityId, canvasId, action and ISO [from,to). Entity/time are indexed, person/action filtering scans at most 81 documents per request. Cursor combines exact Firestore timestamp and document ID. Each detail line is capped at 600 characters. Entity context includes up to three lines. Apply and safe rollback append events in the same commit, only for affected entities.

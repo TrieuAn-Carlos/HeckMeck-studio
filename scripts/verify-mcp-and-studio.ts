@@ -1,3 +1,4 @@
+import { activityFor } from '../src/lib/activity.ts';
 /**
  * Automated Verification Suite for Heckmeck Studio (Phases A–E)
  * Tests security gates, OAuth 2.1 discovery/DCR, MCP WebStandard SDK protocol, read-only enforcement,
@@ -543,6 +544,30 @@ async function runTests() {
     return { isError: result.isError === true, text: result.content[0].text };
   };
 
+  const log = 'workspaces/' + WORKSPACE_ID + '/activity';
+  assert(toolNames.includes('list_activity'));
+  assert.equal(JSON.parse((await callTool('list_activity', {})).text).count, 0);
+  isolated.seed(log + '/a', {
+    ...activityFor('architectureNodes/arch_cls_grill', { name: 'Grill', rev: 3 }, { methods: ['private code'] }, 'u1', 'Minh', 'update'),
+    at: '2026-12-11T14:23:00Z',
+  });
+  const context = JSON.parse((await callTool('get_entity_context', { archEntityId: 'arch_cls_grill' })).text);
+  assert.match(context.recentActivity[0], /Grill r4 methods/);
+  isolated.seed(log + '/b', {
+    ...activityFor('workItems/w1', { title: 'Review UML', status: 'review', rev: 6 }, { status: 'done' }, 'u1', 'Minh', 'update'),
+    at: '2026-12-11T13:15:00Z',
+  });
+  const digest = await callTool('list_activity', { person: 'Minh' });
+  const details = await callTool('list_activity', { person: 'u1', mode: 'detail' });
+  assert.match(digest.text, /1 task → done/);
+  assert.match(details.text, /status=review→done/);
+  assert(!details.text.includes('private code'));
+  assert.equal(JSON.parse((await callTool('list_activity', { action: 'edit', mode: 'day' })).text).count, 1);
+  assert.equal(JSON.parse((await callTool('list_activity', { person: 'other' })).text).count, 0);
+  assert((await callTool('list_activity', { cursor: 'invalid' })).isError);
+  assert((await callTool('list_activity', { limti: 50 })).isError);
+  assert((await callTool('list_activity', { limit: 51 })).isError);
+  console.log('Activity fixtures', digest.text, details.text);
   const notesList = await callTool('list_notebook_pages', { limit: 100 });
   assert(!notesList.isError && notesList.text.length < 30_000, 'Lists must stay within the context budget');
   let readBack = '';
@@ -808,6 +833,9 @@ async function runTests() {
   await approveProposalByHuman(fsClient, ownerUid, prop2.proposalId, prop2.changesetHash);
   const applied = await applyApprovedProposal(fsClient, ownerUid, prop2.proposalId, 'mcp');
   assert.equal(applied.appliedCount, 2);
+  const appliedEvents = await harness.listDocs(log);
+  assert.equal(appliedEvents.length, 2);
+  assert(appliedEvents.every(e => e.proposalId === prop2.proposalId && e.action === 'apply' && !('before' in e)));
 
   const appliedPreview = await buildProposalPreview(fsClient, ownerUid, prop2.proposalId);
   assert(appliedPreview && appliedPreview.status === 'applied' && !appliedPreview.canApply);
@@ -840,6 +868,7 @@ async function runTests() {
 
   const rbRes = await executeSafeRollback(fsClient, ownerUid, applied.auditId, true);
   assert.equal(rbRes.result, 'partial_rollback');
+  assert.equal((await harness.listDocs(log)).filter(e => e.action === 'rollback').length, 1);
   assert.equal(rbRes.rolledBackCount, 1);
   const grillAfterRollback = harness.getRaw(`workspaces/${WORKSPACE_ID}/architectureNodes/arch_cls_grill`)!;
   assert.equal(grillAfterRollback.rev, 5);

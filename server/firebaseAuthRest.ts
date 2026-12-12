@@ -286,7 +286,7 @@ export class FirestoreRestClient {
   async listDocs<T = Record<string, unknown>>(
     collectionRelPath: string,
     maxDocs = 200,
-    options: { newestFirst?: boolean } = {}
+    options: { newestFirst?: boolean; structured?: { where?: object; orderBy: object[]; startAt?: object } } = {}
   ): Promise<(T & { id: string; _updateTime?: string })[]> {
     const bounded = Math.max(1, Math.min(1000, maxDocs));
     const segments = collectionRelPath.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
@@ -304,6 +304,7 @@ export class FirestoreRestClient {
           ...(options.newestFirst
             ? { orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }] }
             : {}),
+          ...options.structured,
           limit: bounded,
         },
       }),
