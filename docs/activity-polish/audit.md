@@ -13,3 +13,9 @@
 | [Notebook](before/notebook-light-390.png) | Same 78 px editor plus hidden calculator. Folder and type compete with title. | Match spec editor toolbar, title rhythm and metadata. |
 
 Loading behavior was checked in source because warm practice data renders immediately. Quick wins are removing the board minimum, reserving separate tool rows and harmonizing secondary contrast.
+
+## Recheck
+
+[Paired gallery](index.html) · [Task transition in the feed](activity-390.png)
+
+Both themes were verified against the rendered root class at each width. The 390 px Work layout exposes New Task, all three tabs and the status controls. The diagram fits at 49% on a new narrow viewport, with separate zoom and drawing tools. Document panels now have 342 px available. Open the tree toggle for more vertical space. All five History buttons opened at 390 px. Escape closed task history without losing the underlying drawer. Completing a Practice task updated Overview and showed the expected transition. Quick Open and the no-history state were checked. These are Chrome fixture checks with reduced motion, not physical device or production acceptance tests.
