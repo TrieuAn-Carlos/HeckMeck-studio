@@ -1,3 +1,4 @@
+import { EntityHistory } from '../ui/Activity';
 import { SaveIndicator } from '../ui/SaveIndicator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
@@ -691,6 +692,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                 alwaysVisible={mode === 'split'}
               />
             )}
+            {selected && <EntityHistory id={selected.id} />}
             {selected && (
               <StudioTooltip label="Archive specification to Trash" side="bottom">
                 <button

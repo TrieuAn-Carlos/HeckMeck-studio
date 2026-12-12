@@ -77,7 +77,7 @@ try {
   const page = await activityPage(local, args);
   assert.equal(page.count, 1);
   assert(page.nextCursor?.endsWith('|tieB'));
-  const next = await activityPage(local, { ...args, cursor: page.nextCursor });
+  const next = await activityPage(local, { ...args, cursor: page.nextCursor! });
   assert.equal(next.count, 1);
   assert.equal(next.nextCursor, null);
   assert.equal((await activityPage(local, { ...args, to: '2001-01-01T00:00:00Z' })).count, 0);

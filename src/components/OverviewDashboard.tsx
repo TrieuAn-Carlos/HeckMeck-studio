@@ -1,3 +1,4 @@
+import { ActivityFeed } from './ui/Activity';
 import { ProcessStory } from './ProcessStory';
 import { ProjectDeadline } from './ProjectDeadline';
 import { TeamQueue } from './TeamQueue';
@@ -472,6 +473,8 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           changing={changing} changeStatus={changeStatus}
           loading={loadingWork} error={workError} refresh={practice ? undefined : loadWorkItems}
           openTask={onOpenWorkItem} openCanvas={onOpenCanvas} openNode={onOpenArchEntity} openBoard={() => onOpenRoom('work')} />
+
+        <ActivityFeed />
 
         {/* Workspace Progress Strip — real project completion & architecture readiness */}
         <section

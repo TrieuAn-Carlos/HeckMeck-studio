@@ -1,3 +1,5 @@
+import { readActivity } from '../lib/activityStore';
+import type { TimedActivity } from '../lib/activity';
 import { storyDeck } from '../lib/storyDeck';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, Check, Copy, Download, PanelsTopLeft, Presentation } from 'lucide-react';
@@ -63,8 +65,17 @@ export function ProcessStory({ practice, members, diagrams, nodes, title, close,
     return () => { active = false; };
   }, [practice, run]);
 
+  const [activity, setActivity] = useState<TimedActivity[]>();
+  const [reading, setReading] = useState(false);
+  const toggleEvidence = async () => {
+    if (activity) return setActivity(undefined);
+    setReading(true);
+    try { setActivity(await readActivity('', false, 80)); }
+    catch { toast({ message: 'Activity unavailable. Showing creation dates.', tone: 'error' }); }
+    finally { setReading(false); }
+  };
   const sources = practice ? { specs: practice.gameDocs, notes: practice.notebookPages, tasks: practice.workItems } : data;
-  const entries = sources ? buildStory({ ...sources, members, diagrams, nodes, exampleDates: practice?.exampleDates }) : [];
+  const entries = sources ? buildStory({ ...sources, members, diagrams, nodes, activity, exampleDates: practice?.exampleDates }) : [];
   const heading = practice ? 'Heckmeck · Practice example' : title;
   const warning = [data?.cached && 'Cached data', data?.capped && 'Limited to 100 records per collection'].filter(Boolean).join(' · ');
   const documentText = storyText(entries, heading + (warning ? ' · ' + warning : ''));
@@ -121,7 +132,10 @@ export function ProcessStory({ practice, members, diagrams, nodes, title, close,
       <header className="space-y-3">
         <p className="text-xs text-slate-600 dark:text-slate-400">{heading}</p>
         <h1 className="text-3xl font-semibold tracking-tight">Process story</h1>
-        <p className="max-w-prose leading-relaxed text-slate-600 dark:text-slate-300">Specs, decision records and linked notes in creation order. Each task shares a diagram or class with its source. Owners and status reflect the current snapshot.</p>
+        <p className="max-w-prose leading-relaxed text-slate-600 dark:text-slate-300">Specs, decision records and linked notes in {activity ? 'date order using the latest source change among 80 recent events, falling back to creation dates' : 'creation order'}. Each task shares a diagram or class with its source. Owners and status reflect the current snapshot.</p>
+        <button className={link} aria-pressed={!!activity} disabled={reading} onClick={toggleEvidence}>
+          {reading ? 'Reading activity…' : activity ? 'Use creation dates' : 'Use recent activity dates'}
+        </button>
         {warning && <p role="status">{warning}</p>}
         {!!entries.length && <div className="flex flex-wrap items-center gap-2">
           <button disabled={exporting} onClick={downloadSlides} className="studio-btn-primary min-w-39 px-3 py-2 text-xs">

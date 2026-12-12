@@ -1,3 +1,4 @@
+import { EntityHistory } from '../ui/Activity';
 import { SaveIndicator } from '../ui/SaveIndicator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, getDocs, getDocsFromCache, limit, query, where } from 'firebase/firestore';
@@ -1143,6 +1144,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                       maxLength={120}
                       className="flex-1 text-xl font-semibold font-mono tracking-tight bg-transparent text-[#14171C] dark:text-[#ECEFF4] focus:outline-none focus:border-b focus:border-blue-500"
                     />
+                    {selected && <EntityHistory id={selected.id} />}
                     <StudioTooltip label="Move entity to Workspace Trash" side="bottom">
                       <button
                         type="button"

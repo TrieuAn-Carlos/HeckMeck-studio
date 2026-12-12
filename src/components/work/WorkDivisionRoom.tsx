@@ -1,3 +1,4 @@
+import { EntityHistory } from '../ui/Activity';
 import { SaveIndicator } from '../ui/SaveIndicator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
@@ -1147,6 +1148,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
               conflict={Object.keys(draft.conflicts).length > 0} practice={practiceMode} />
             </div>
             <div className="flex items-center gap-1">
+              {selected && <EntityHistory id={selected.id} />}
               <StudioTooltip label="Archive to Trash" side="bottom">
                 <button
                   type="button"

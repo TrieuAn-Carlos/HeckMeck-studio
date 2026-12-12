@@ -1,3 +1,4 @@
+import { activityFor } from '../src/lib/activity';
 import assert from 'node:assert/strict';
 import { startTutorialSandbox, stopTutorialSandbox, tutorialSandboxApi } from '../src/lib/tutorialSandboxStore';
 import { teamQueue, deadlineInfo } from '../src/lib/teamWork';
@@ -39,6 +40,12 @@ assert.ok(orphan.gaps.length >= 2);
 assert.equal(buildStory({ ...source, tasks: [{ ...mine, archived: true }] }).at(-1)?.work.length, 0);
 assert.equal(buildStory({ ...source, notes: [{ ...sb.notebookPages[1], archived: true }] }).length, 2);
 assert.equal(buildStory({ ...source, members: [] })[0].work[0].assigned, false);
+const dated = buildStory({ ...source, activity: [{
+  ...activityFor('gameDesignDocs/tut_gdd_rules', { title: 'Rules' }, { content: 'changed' }, 'a', 'An', 'update')!,
+  at: '2030-01-02T12:00:00Z',
+}] });
+assert.match(dated.at(-1)!.date, /2030 · edit by An/);
+assert.match(dated[0].date, /created/);
 const deck = storyDeck(entries, '<script>bad()</script>', sb.archNodes, new Map());
 assert.doesNotMatch(deck, /<script>/);
 assert.equal(deck.match(/<section>/g)?.length, 4);

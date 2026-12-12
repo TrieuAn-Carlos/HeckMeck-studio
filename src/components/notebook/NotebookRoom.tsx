@@ -1,3 +1,4 @@
+import { EntityHistory } from '../ui/Activity';
 import { SaveIndicator } from '../ui/SaveIndicator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
@@ -765,6 +766,7 @@ export const NotebookRoom: React.FC<NotebookRoomProps> = ({
                 Math Calculator
               </button>
             </StudioTooltip>
+            {selected && <EntityHistory id={selected.id} />}
             {selected && (
               <StudioTooltip label="Archive page to Trash" side="bottom">
                 <button

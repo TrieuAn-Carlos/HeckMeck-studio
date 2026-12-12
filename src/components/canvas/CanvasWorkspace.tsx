@@ -1,3 +1,4 @@
+import { EntityHistory } from '../ui/Activity';
 import { SaveIndicator } from '../ui/SaveIndicator';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
@@ -2621,6 +2622,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             practiceMode ? 'top-12' : 'top-3'
           }`}
         >
+          {currentCanvas && <EntityHistory id={currentCanvas.id} diagram />}
           <StudioTooltip label="Undo" shortcut="Mod+Z" side="bottom">
             <button
               type="button"
