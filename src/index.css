@@ -755,3 +755,35 @@ a:focus-visible,
 @media (prefers-reduced-motion: no-preference) {
   .studio-reveal { animation: studio-reveal 170ms var(--studio-ease); }
 }
+
+/* Document browsers share the column with the editor on small screens.
+   Keep the same tree, folder shortcuts and tour targets at every width. */
+.studio-document > aside > div:first-child > span:first-child {
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.studio-document > main > header {
+  flex-wrap: wrap;
+  row-gap: var(--spacing);
+  padding-block: calc(2 * var(--spacing));
+}
+.studio-document > main > header > div:last-child { margin-left: auto; }
+@media (width < 56rem) {
+  .studio-document { flex-direction: column; }
+  .studio-document > aside {
+    width: 100% !important;
+    height: clamp(10rem, 26dvh, 15rem);
+    border-right: 0;
+    border-bottom: 1px solid var(--color-line);
+    overflow: auto;
+  }
+  .studio-document > aside + [role="separator"],
+  .studio-document > aside + .cursor-col-resize { display: none; }
+  .studio-document > main { min-height: 0; }
+}
+@media (width < 40rem) {
+  .studio-document > main > header > div:first-child { flex-shrink: 0; }
+  .studio-document > main > header > div:last-child { flex-wrap: wrap; }
+  .studio-properties > div { width: 100%; justify-content: space-between; }
+  .studio-properties > div > div { width: 68%; }
+}

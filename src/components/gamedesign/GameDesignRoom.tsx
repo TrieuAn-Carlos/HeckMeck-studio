@@ -96,6 +96,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
     practiceMode ? getTutorialSandboxState()?.gameDocs || [] : getCachedGameDocs()
   );
 
+  const [loading, setLoading] = useState(!practiceMode && !docs.length);
   // Lazy room-scoped Firestore subscription: bypassed completely in Practice Mode
   useEffect(() => {
     if (practiceMode) {
@@ -111,8 +112,9 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
         const next = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<GameDesignDoc, 'id'>) }));
         setCachedGameDocs(next);
         setDocs(next);
+        setLoading(false);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => { setLoading(false); handleFirestoreError(err, OperationType.LIST, path); }
     );
     return unsub;
   }, [practiceMode]);
@@ -403,24 +405,24 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
   };
 
   return (
-    <div className="flex h-full w-full bg-[#F6F6F4] dark:bg-[#0D0F12] overflow-hidden">
+    <div className="studio-document flex h-full w-full bg-studio overflow-hidden">
       {/* Collapsible & Resizable Section Outline */}
       {outlineOpen && (
         <>
         <aside
           style={{ width: `${sidebarWidth}px` }}
-          className="studio-drawer-left-in shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col"
+          className="studio-drawer-left-in shrink-0 border-r border-line bg-surface flex flex-col"
         >
-          <div className="px-3.5 py-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+          <div className="h-12 shrink-0 px-4 border-b border-line flex items-center justify-between">
+            <span className="text-xs font-semibold text-ink">
               Game Design Room
             </span>
-            <span className="text-[11px] font-mono tabular-nums text-[#5B6370] dark:text-[#8E98A8]">
+            <span className="text-meta font-mono tabular-nums text-muted">
               {activeDocs.length}
             </span>
           </div>
 
-          <div className="px-2.5 py-2 border-b border-[#DFE1DC] dark:border-[#252A34]">
+          <div className="px-2.5 py-2 border-b border-line">
             <div className="relative">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#5B6370] pointer-events-none" />
               <input
@@ -428,14 +430,14 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filter specs…"
-                className="w-full pl-8 pr-7 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
+                className="w-full pl-8 pr-7 py-1.5 text-xs rounded border border-line bg-studio focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
               />
               {search && (
                 <button
                   type="button"
                   aria-label="Clear filter"
                   onClick={() => setSearch('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7C8594] hover:text-[#14171C] dark:hover:text-white cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-[#14171C] dark:hover:text-white cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -500,12 +502,12 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                     onContextMenu={(e) => openCategoryContextMenu(e, cat.id, cat.label)}
                     className="flex items-center justify-between px-1.5 py-1"
                   >
-                    <span className="text-[11px] font-medium text-[#5B6370] dark:text-[#8E98A8] truncate">
+                    <span className="text-meta font-medium text-muted truncate">
                       {cat.label}
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {isDropTarget && (
-                        <span className="text-[10px] font-medium text-blue-600 dark:text-blue-400">
+                        <span className="text-meta font-medium text-blue-600 dark:text-blue-400">
                           Drop here
                         </span>
                       )}
@@ -530,22 +532,22 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                         value={newDocTitle}
                         onChange={(e) => setNewDocTitle(e.target.value)}
                         placeholder="Spec title…"
-                        className="w-full px-2 py-1 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
+                        className="w-full px-2 py-1 text-xs rounded border border-line bg-studio focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
                       />
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
                         <input type="checkbox" name="story" /> User story outline
                       </label>
                       <div className="flex gap-1.5">
                         <button
                           type="submit"
-                          className="studio-btn-primary px-2.5 py-1 text-[11px]"
+                          className="studio-btn-primary px-2.5 py-1 text-meta"
                         >
                           Create Spec
                         </button>
                         <button
                           type="button"
                           onClick={() => setAddingCat(null)}
-                          className="studio-btn-ghost px-2 py-1 text-[11px]"
+                          className="studio-btn-ghost px-2 py-1 text-meta"
                         >
                           Cancel
                         </button>
@@ -581,8 +583,8 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                             isDragging
                               ? 'opacity-45'
                               : selected?.id === docItem.id
-                              ? 'bg-[#EFEFED] dark:bg-[#1E232C] text-[#14171C] dark:text-[#F2F4F8] font-medium'
-                              : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#F3F3F0] dark:hover:bg-[#191D24]'
+                              ? 'bg-[#EFEFED] dark:bg-[#1E232C] text-ink font-medium'
+                              : 'text-ink hover:bg-[#F3F3F0] dark:hover:bg-[#191D24]'
                           }`}
                         >
                           <GripVertical
@@ -607,7 +609,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                   d.title.toLowerCase().includes(lowerSearch) ||
                   d.content.toLowerCase().includes(lowerSearch)
               ).length === 0 && (
-                <div className="p-4 text-center space-y-2 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                <div className="p-4 text-center space-y-2 text-xs text-muted">
                   <p>No matching specifications.</p>
                   <button
                     type="button"
@@ -632,14 +634,14 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
 
       {/* Centered Editorial Specification Surface */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <header className="h-12 px-4 sm:px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white/90 dark:bg-[#13161B]/90 backdrop-blur-md flex items-center justify-between gap-4 shrink-0">
+        <header className="min-h-12 px-3 sm:px-5 border-b border-line bg-surface flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <StudioTooltip label={outlineOpen ? 'Hide section outline' : 'Show section outline'} shortcut="Mod+B" side="bottom">
               <button
                 type="button"
                 aria-label="Toggle section outline"
                 onClick={() => setOutlineOpen((v) => !v)}
-                className="studio-press p-1.5 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] cursor-pointer"
+                className="studio-press p-1.5 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-muted cursor-pointer"
               >
                 <PanelLeft className="w-4 h-4" />
               </button>
@@ -652,7 +654,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                     aria-label="Go back"
                     disabled={!canGoBack}
                     onClick={() => onGoBack?.()}
-                    className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                    className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-muted disabled:opacity-30 cursor-pointer disabled:cursor-default"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
@@ -663,7 +665,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                     aria-label="Go forward"
                     disabled={!canGoForward}
                     onClick={() => onGoForward?.()}
-                    className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                    className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-muted disabled:opacity-30 cursor-pointer disabled:cursor-default"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -672,17 +674,17 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
             )}
             {selected && <StudioMarkdownModeSwitch mode={mode} onChange={setMode} />}
             {selected && (
-              <div className="hidden lg:flex items-center gap-1.5 pl-2 text-xs text-[#6B7280] dark:text-[#8A94A6] min-w-0 truncate">
+              <div className="hidden lg:flex items-center gap-1.5 pl-2 text-xs text-muted min-w-0 truncate">
                 <span className="truncate max-w-[140px]">{CATEGORY_LABEL_MAP[selected.category]}</span>
                 <span className="opacity-50">/</span>
-                <span className="truncate font-medium text-[#14171C] dark:text-[#ECEFF4] max-w-[200px]">
+                <span className="truncate font-medium text-ink max-w-[200px]">
                   {selected.title}
                 </span>
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-2.5 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+          <div className="flex items-center gap-2.5 text-xs text-muted">
             {selected && <SaveIndicator saving={saving || draft.isSaving} dirty={draft.hasUnsavedWork}
               conflict={Object.keys(draft.conflicts).length > 0} practice={practiceMode} />}
             {selected && (
@@ -708,12 +710,12 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
           </div>
         </header>
 
-        {!selected ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-[#5B6370] dark:text-[#8E98A8]">
+        {loading ? <p role="status" className="p-6 text-ui text-muted">Loading specifications…</p> : !selected ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted">
             <p>
               {activeDocs.length === 0
                 ? 'Draft rules, scoring formulas, and edge-case decisions for Heckmeck.'
-                : 'Select a specification from the sidebar.'}
+                : 'Select a specification in the outline.'}
             </p>
             {activeDocs.length === 0 && (
               <button
@@ -730,7 +732,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
             )}
           </div>
         ) : (
-          <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-6 sm:px-10 py-8">
+          <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-4 sm:px-8 py-5 sm:py-8">
             <div
               className={`mx-auto flex items-start gap-8 ${
                 mode === 'split'
@@ -740,9 +742,9 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                   : 'max-w-3xl'
               }`}
             >
-              <article className="flex-1 min-w-0 space-y-7">
+              <article className="flex-1 min-w-0 space-y-6">
                 {/* Document Header with Inline Move-to-Category Menu */}
-                <div className="space-y-3 pb-5 border-b border-[#DFE1DC] dark:border-[#252A34]">
+                <div className="space-y-3 pb-5 border-b border-line">
                   <input
                     ref={titleInputRef}
                     type="text"
@@ -750,11 +752,11 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                     onChange={(e) => draft.set('title', e.target.value)}
                     onBlur={() => void draft.flush()}
                     maxLength={140}
-                    className="w-full text-2xl font-semibold tracking-tight bg-transparent text-[#14171C] dark:text-[#ECEFF4] focus:outline-none"
+                    className="w-full text-xl sm:text-2xl font-display font-semibold tracking-tight bg-transparent text-ink focus:outline-none"
                   />
 
                   <div className="flex flex-wrap items-center gap-3 text-xs">
-                    <div className="flex items-center gap-1.5 text-[#5B6370] dark:text-[#8E98A8]">
+                    <div className="flex items-center gap-1.5 text-muted">
                       <span>Category</span>
                       <div className="w-[186px]">
                         <StudioSelect<GameDesignCategory>
@@ -769,10 +771,10 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                         />
                       </div>
                     </div>
-                    <span className="text-[#5B6370] dark:text-[#8E98A8]" aria-hidden="true">
+                    <span className="hidden sm:inline text-muted" aria-hidden="true">
                       ·
                     </span>
-                    <div data-tour="gdd-status-group" className="inline-flex items-center gap-1">
+                    <div data-tour="gdd-status-group" className="inline-flex flex-wrap items-center gap-1">
                       {DECISION_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}
@@ -780,8 +782,8 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                           onClick={() => void commit(selected, { decisionStatus: opt.id })}
                           className={`px-2 py-0.5 rounded text-xs transition-colors cursor-pointer ${
                             selected.decisionStatus === opt.id
-                              ? `bg-white dark:bg-[#191D24] border border-[#DFE1DC] dark:border-[#252A34] font-medium ${opt.tone}`
-                              : 'text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
+                              ? `bg-white dark:bg-[#191D24] border border-line font-medium ${opt.tone}`
+                              : 'text-muted hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
                           }`}
                         >
                           {opt.label}
@@ -816,9 +818,9 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                 />
 
                 {/* Embedded Live Canvases */}
-                <section className="pt-5 border-t border-[#DFE1DC] dark:border-[#252A34] space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+                <section className="pt-5 border-t border-line space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-ink">
                       Embedded Canvases
                     </h3>
                     <div className="w-[196px]">
@@ -860,9 +862,9 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                 </section>
 
                 {/* Linked Java Architecture Entities */}
-                <section className="pt-5 border-t border-[#DFE1DC] dark:border-[#252A34] space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+                <section className="pt-5 border-t border-line space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-ink">
                       Linked Architecture Entities
                     </h3>
                     <div className="w-[196px]">
@@ -916,8 +918,8 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                 </section>
 
                 {/* Visual Reference Images */}
-                <section className="pt-5 border-t border-[#DFE1DC] dark:border-[#252A34] space-y-3">
-                  <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+                <section className="pt-5 border-t border-line space-y-3">
+                  <h3 className="text-xs font-semibold text-ink">
                     Visual References
                   </h3>
                   <form
@@ -937,7 +939,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                       value={newImgUrl}
                       onChange={(e) => setNewImgUrl(e.target.value)}
                       placeholder="Attach reference image URL (https://…)"
-                      className="flex-1 px-3 py-1.5 text-xs font-mono rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                      className="flex-1 px-3 py-1.5 text-xs font-mono rounded border border-line bg-surface focus:outline-none focus:border-blue-500"
                     />
                     <button
                       type="submit"
@@ -953,7 +955,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                       {selected.referenceImages.map((url, idx) => (
                         <div
                           key={idx}
-                          className="relative group border border-[#DFE1DC] dark:border-[#252A34] rounded-md overflow-hidden bg-white dark:bg-[#13161B]"
+                          className="relative group border border-line rounded-md overflow-hidden bg-surface"
                         >
                           {!brokenUrls[url] ? (
                             <img
@@ -976,7 +978,7 @@ export const GameDesignRoom: React.FC<GameDesignRoomProps> = ({
                                 referenceImages: selected.referenceImages.filter((_, i) => i !== idx),
                               })
                             }
-                            className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 px-2 py-0.5 text-[11px] rounded bg-black/70 text-white cursor-pointer"
+                            className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 px-2 py-0.5 text-meta rounded bg-black/70 text-white cursor-pointer"
                           >
                             Remove
                           </button>

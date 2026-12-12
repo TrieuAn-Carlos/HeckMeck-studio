@@ -581,9 +581,9 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
     : 'min-h-[420px]';
 
   const editorPane = (
-    <div className="relative flex flex-col rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] overflow-visible focus-within:border-[#9CA3AF] dark:focus-within:border-[#495366] transition-colors">
+    <div className="relative flex flex-col rounded-lg border border-line bg-surface overflow-visible focus-within:border-[#9CA3AF] dark:focus-within:border-[#495366] transition-colors">
       {/* Compact Formatting Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1.5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-[#FBFBFA] dark:bg-[#101318] rounded-t-lg">
+      <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1.5 border-b border-line bg-[#FBFBFA] dark:bg-[#101318] rounded-t-lg">
         <div className="flex flex-wrap items-center gap-0.5">
           {toolbarButtons.map((btn, i) =>
             'divider' in btn ? (
@@ -601,7 +601,7 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
                     e.preventDefault();
                     btn.onClick();
                   }}
-                  className="studio-press p-1.5 rounded text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
+                  className="studio-press p-1.5 rounded text-muted hover:text-[#14171C] dark:hover:text-[#ECEFF4] hover:bg-[#EFEFED] dark:hover:bg-[#191D24] transition-colors cursor-pointer"
                 >
                   {btn.icon}
                 </button>
@@ -609,9 +609,9 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
             )
           )}
         </div>
-        <span className="hidden sm:inline text-[11px] text-[#5B6370] dark:text-[#8E98A8] pr-1.5">
-          Type <kbd className="font-mono text-[10px]">/</kbd> for blocks ·{' '}
-          <kbd className="font-mono text-[10px]">[[</kbd> to link
+        <span className="hidden sm:inline text-meta text-muted pr-1.5">
+          Type <kbd className="font-mono text-meta">/</kbd> for blocks ·{' '}
+          <kbd className="font-mono text-meta">[[</kbd> to link
         </span>
       </div>
 
@@ -642,18 +642,18 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
         }}
         maxLength={maxLength}
         placeholder={placeholder}
-        className={`w-full flex-1 p-4 text-[13.5px] font-mono leading-relaxed bg-transparent text-[#14171C] dark:text-[#ECEFF4] placeholder:text-[#5B6370]/60 dark:placeholder:text-[#8E98A8]/55 focus:outline-none resize-y rounded-b-lg ${editorHeightClass}`}
+        className={`w-full flex-1 p-4 text-sm font-mono leading-relaxed bg-transparent text-ink placeholder:text-[#5B6370]/60 dark:placeholder:text-[#8E98A8]/55 focus:outline-none resize-y rounded-b-lg ${editorHeightClass}`}
       />
 
       {/* Slash Command Popover */}
       {slashState && (
-        <div className="studio-popover-in absolute left-3 top-[46px] z-40 w-[264px] rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/95 dark:bg-[#13161B]/95 backdrop-blur-md shadow-lg p-1.5">
-          <div className="px-2 py-1 text-[10.5px] font-medium text-[#5B6370] dark:text-[#8E98A8] flex items-center justify-between">
+        <div className="studio-popover-in absolute left-3 top-[46px] z-40 w-[264px] rounded-lg border border-line bg-white/95 dark:bg-[#13161B]/95 backdrop-blur-md shadow-lg p-1.5">
+          <div className="px-2 py-1 text-[10.5px] font-medium text-muted flex items-center justify-between">
             <span>Insert block</span>
             <span className="font-mono opacity-70">↑↓ · Enter</span>
           </div>
           {filteredSlash.length === 0 ? (
-            <div className="px-2.5 py-2 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+            <div className="px-2.5 py-2 text-xs text-muted">
               No matching block for “/{slashState.query}”
             </div>
           ) : (
@@ -669,12 +669,12 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
                   onMouseEnter={() => setMenuIndex(idx)}
                   className={`w-full text-left px-2.5 py-1.5 rounded-md flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
                     idx === menuIndex
-                      ? 'bg-[#EFEFED] dark:bg-[#1E232D] text-[#14171C] dark:text-white'
+                      ? 'bg-hover text-[#14171C] dark:text-white'
                       : 'text-[#3A404B] dark:text-[#CBD2DD] hover:bg-[#F5F6F3] dark:hover:bg-[#1A1F28]'
                   }`}
                 >
                   <span className="font-medium truncate">{item.label}</span>
-                  <span className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] truncate">
+                  <span className="text-meta text-muted truncate">
                     {item.hint}
                   </span>
                 </button>
@@ -686,13 +686,13 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
 
       {/* [[ Entity & Canvas Autocomplete Popover */}
       {wikiState && (
-        <div className="studio-popover-in absolute left-3 top-[46px] z-40 w-[280px] rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white/95 dark:bg-[#13161B]/95 backdrop-blur-md shadow-lg p-1.5">
-          <div className="px-2 py-1 text-[10.5px] font-medium text-[#5B6370] dark:text-[#8E98A8] flex items-center justify-between">
+        <div className="studio-popover-in absolute left-3 top-[46px] z-40 w-[280px] rounded-lg border border-line bg-white/95 dark:bg-[#13161B]/95 backdrop-blur-md shadow-lg p-1.5">
+          <div className="px-2 py-1 text-[10.5px] font-medium text-muted flex items-center justify-between">
             <span>Link entity or canvas</span>
             <span className="font-mono opacity-70">[[…]]</span>
           </div>
           {filteredWiki.length === 0 ? (
-            <div className="px-2.5 py-2 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+            <div className="px-2.5 py-2 text-xs text-muted">
               No matching Java entity or canvas
             </div>
           ) : (
@@ -708,12 +708,12 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
                   onMouseEnter={() => setMenuIndex(idx)}
                   className={`w-full text-left px-2.5 py-1.5 rounded-md flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
                     idx === menuIndex
-                      ? 'bg-[#EFEFED] dark:bg-[#1E232D] text-[#14171C] dark:text-white'
+                      ? 'bg-hover text-[#14171C] dark:text-white'
                       : 'text-[#3A404B] dark:text-[#CBD2DD] hover:bg-[#F5F6F3] dark:hover:bg-[#1A1F28]'
                   }`}
                 >
                   <span className="font-mono truncate">{t.name}</span>
-                  <span className="text-[10.5px] text-[#5B6370] dark:text-[#8E98A8] shrink-0">
+                  <span className="text-[10.5px] text-muted shrink-0">
                     {t.type === 'arch' ? 'Java' : 'Canvas'}
                   </span>
                 </button>
@@ -740,9 +740,9 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
       onDoubleClick={handleProseDoubleClick}
       className={
         mode === 'split'
-          ? `rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] p-5 overflow-y-auto ${editorHeightClass}`
+          ? `rounded-lg border border-line bg-surface p-5 overflow-y-auto ${editorHeightClass}`
           : compact
-          ? 'rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] p-4 min-h-[120px]'
+          ? 'rounded-lg border border-line bg-surface p-4 min-h-[120px]'
           : 'min-h-[180px]'
       }
     >
@@ -753,7 +753,7 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
         />
       ) : (
         <div className="flex flex-col items-start gap-2.5 py-2">
-          <p className="text-sm text-[#5B6370] dark:text-[#8E98A8] opacity-80">
+          <p className="text-sm text-muted opacity-80">
             {emptyHint}
           </p>
           {mode === 'read' && onModeChange && (
@@ -778,15 +778,15 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs">
             {label && (
-              <span className="font-semibold text-[#14171C] dark:text-[#ECEFF4]">{label}</span>
+              <span className="font-semibold text-ink">{label}</span>
             )}
             {stats.words > 0 && (
-              <span className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] tabular-nums">
+              <span className="text-meta text-muted tabular-nums">
                 · {stats.words} words
               </span>
             )}
             {saveState && (
-              <span className="text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
+              <span className="text-meta text-muted">
                 · {saveState === 'saving' ? 'Saving…' : saveState === 'dirty' ? 'Unsaved' : 'Saved'}
               </span>
             )}
@@ -825,7 +825,7 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
 
       {/* Subtle footer metadata for full-page notes */}
       {!compact && stats.words > 0 && (
-        <div className="flex items-center justify-end gap-2 text-[11px] text-[#5B6370] dark:text-[#8E98A8] tabular-nums pt-0.5">
+        <div className="flex items-center justify-end gap-2 text-meta text-muted tabular-nums pt-0.5">
           <span>{stats.words} words</span>
           <span aria-hidden="true">·</span>
           <span>{stats.minutes} min read</span>
@@ -843,7 +843,7 @@ export const StudioMarkdownEditor: React.FC<StudioMarkdownEditorProps> = ({
           if (e.target === e.currentTarget) setExpanded(false);
         }}
       >
-        <div className="studio-modal-in w-full max-w-5xl max-h-[88vh] overflow-y-auto rounded-xl border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] p-5 sm:p-6 shadow-2xl">
+        <div className="studio-modal-in w-full max-w-5xl max-h-[88vh] overflow-y-auto rounded-xl border border-line bg-studio p-5 sm:p-6 shadow-2xl">
           {innerContent}
         </div>
       </div>

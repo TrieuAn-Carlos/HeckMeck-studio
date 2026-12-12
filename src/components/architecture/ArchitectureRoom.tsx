@@ -105,7 +105,7 @@ const KIND_MONO_TAG: Record<ArchNodeKind, string> = {
 };
 
 const STATUS_OPTIONS: { id: ArchStatus; label: string; colorClass: string }[] = [
-  { id: 'draft', label: 'Draft', colorClass: 'text-[#5B6370] dark:text-[#8E98A8]' },
+  { id: 'draft', label: 'Draft', colorClass: 'text-muted' },
   { id: 'designed', label: 'Designed', colorClass: 'text-blue-600 dark:text-blue-400' },
   { id: 'in-progress', label: 'In Progress', colorClass: 'text-amber-600 dark:text-amber-400' },
   { id: 'implemented', label: 'Implemented', colorClass: 'text-emerald-600 dark:text-emerald-400' },
@@ -661,8 +661,8 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 : isDrop
                 ? 'ring-1 ring-blue-500/70 bg-blue-500/10'
                 : isSel
-                ? 'bg-[#EFEFED] dark:bg-[#1E232C] text-[#14171C] dark:text-[#F2F4F8] font-medium'
-                : 'text-[#14171C] dark:text-[#ECEFF4] hover:bg-[#F3F3F0] dark:hover:bg-[#191D24]'
+                ? 'bg-[#EFEFED] dark:bg-[#1E232C] text-ink font-medium'
+                : 'text-ink hover:bg-[#F3F3F0] dark:hover:bg-[#191D24]'
             }`}
           >
             <GripVertical
@@ -676,19 +676,19 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                   e.stopPropagation();
                   setCollapsed((c) => ({ ...c, [node.id]: !c[node.id] }));
                 }}
-                className="p-0.5 text-[#5B6370] dark:text-[#8E98A8] cursor-pointer"
+                className="p-0.5 text-muted cursor-pointer"
               >
                 {isClosed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
               </button>
             ) : (
               <span className="w-3.5 shrink-0" />
             )}
-            <span className="font-mono text-[10px] w-4 text-center text-[#5B6370] dark:text-[#8E98A8] shrink-0">
+            <span className="font-mono text-meta w-4 text-center text-muted shrink-0">
               {KIND_MONO_TAG[node.kind]}
             </span>
-            <span className="truncate flex-1 font-mono text-[11.5px]">{node.name}</span>
+            <span className="truncate flex-1 font-mono text-xs">{node.name}</span>
             {isDrop ? (
-              <span className="text-[10px] font-medium text-blue-600 dark:text-blue-400 shrink-0">
+              <span className="text-meta font-medium text-blue-600 dark:text-blue-400 shrink-0">
                 Move inside
               </span>
             ) : (
@@ -741,16 +741,16 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
     : 'saved';
 
   return (
-    <div className="flex h-full w-full bg-[#F6F6F4] dark:bg-[#0D0F12] overflow-hidden">
+    <div className="studio-document flex h-full w-full bg-studio overflow-hidden">
       {/* Collapsible & Resizable Hierarchical Java Tree */}
       {treeOpen && (
         <>
         <aside
           style={{ width: `${sidebarWidth}px` }}
-          className="studio-drawer-left-in shrink-0 border-r border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-col"
+          className="studio-drawer-left-in shrink-0 border-r border-line bg-surface flex flex-col"
         >
-          <div className="px-3 py-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+          <div className="h-12 shrink-0 px-4 border-b border-line flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-ink">
               Java Architecture
             </span>
             <StudioTooltip label="Add top-level layer or module" side="bottom">
@@ -760,14 +760,14 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                   setAddingUnder('__root__');
                   setNewKind('layer');
                 }}
-                className="studio-btn-secondary px-2.5 py-1 text-[11px]"
+                className="studio-btn-secondary px-2.5 py-1 text-meta"
               >
                 <Plus className="w-3 h-3" /> Add Layer
               </button>
             </StudioTooltip>
           </div>
 
-          <div className="px-2.5 py-2 border-b border-[#DFE1DC] dark:border-[#252A34]">
+          <div className="px-2.5 py-2 border-b border-line">
             <div className="relative">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#5B6370] pointer-events-none" />
               <input
@@ -775,14 +775,14 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filter classes, packages…"
-                className="w-full pl-8 pr-7 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
+                className="w-full pl-8 pr-7 py-1.5 text-xs rounded border border-line bg-studio focus:outline-none focus:border-[#9CA3AF] dark:focus:border-[#495366]"
               />
               {search && (
                 <button
                   type="button"
                   aria-label="Clear filter"
                   onClick={() => setSearch('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7C8594] hover:text-[#14171C] dark:hover:text-white cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-[#14171C] dark:hover:text-white cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -793,9 +793,9 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
           {addingUnder !== null && (
             <form
               onSubmit={handleCreateNode}
-              className="studio-popover-in p-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] space-y-1.5"
+              className="studio-popover-in p-2.5 border-b border-line bg-studio space-y-1.5"
             >
-              <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
+              <div className="text-meta text-muted">
                 {addingUnder === '__root__'
                   ? 'New root entity'
                   : `Inside ${nodeMap.get(addingUnder)?.name || 'parent'}`}
@@ -807,7 +807,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="e.g. TurnEngine"
                 maxLength={120}
-                className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-line bg-surface focus:outline-none focus:border-blue-500"
               />
               <div className="flex items-center gap-1.5">
                 <div className="flex-1 min-w-0">
@@ -856,10 +856,10 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 const rawId = e.dataTransfer.getData('text/plain');
                 void handleDropOnParent('', rawId);
               }}
-              className={`mx-2 mt-2 px-2.5 py-2 rounded-md border border-dashed text-[11px] text-center transition-colors ${
+              className={`mx-2 mt-2 px-2.5 py-2 rounded-md border border-dashed text-meta text-center transition-colors ${
                 dropTargetId === '__root__'
                   ? 'border-blue-500 bg-blue-500/12 text-blue-600 dark:text-blue-400 font-medium'
-                  : 'border-[#DFE1DC] dark:border-[#252A34] text-[#5B6370] dark:text-[#8E98A8]'
+                  : 'border-line text-muted'
               }`}
             >
               Drop here to move to Top-Level Root
@@ -880,7 +880,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
           >
             {renderTree('', 0)}
             {activeNodes.length === 0 ? (
-              <div className="p-4 space-y-2.5 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+              <div className="p-4 space-y-2.5 text-xs text-muted">
                 <p>No Java layers or classes yet.</p>
                 <button
                   type="button"
@@ -895,7 +895,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 </button>
               </div>
             ) : search.trim() && (childrenByParent.get('') || []).length === 0 ? (
-              <div className="p-4 text-center space-y-2 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+              <div className="p-4 text-center space-y-2 text-xs text-muted">
                 <p>No matching classes or packages.</p>
                 <button
                   type="button"
@@ -920,14 +920,14 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
 
       {/* Primary Technical Design Viewport */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <header className="h-12 px-4 sm:px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white/90 dark:bg-[#13161B]/90 backdrop-blur-md flex items-center justify-between gap-4 shrink-0">
+        <header className="min-h-12 px-3 sm:px-5 border-b border-line bg-surface flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <StudioTooltip label={treeOpen ? 'Hide hierarchy tree' : 'Show hierarchy tree'} shortcut="Mod+B" side="bottom">
               <button
                 type="button"
                 aria-label="Toggle hierarchy tree"
                 onClick={() => setTreeOpen((v) => !v)}
-                className="studio-press p-1.5 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] transition-colors cursor-pointer"
+                className="studio-press p-1.5 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-muted transition-colors cursor-pointer"
               >
                 <PanelLeft className="w-4 h-4" />
               </button>
@@ -940,7 +940,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                     aria-label="Go back"
                     disabled={!canGoBack}
                     onClick={() => onGoBack?.()}
-                    className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                    className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-muted disabled:opacity-30 cursor-pointer disabled:cursor-default"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
@@ -951,7 +951,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                     aria-label="Go forward"
                     disabled={!canGoForward}
                     onClick={() => onGoForward?.()}
-                    className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                    className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-muted disabled:opacity-30 cursor-pointer disabled:cursor-default"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -969,7 +969,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
             />
           </div>
 
-          <div className="flex items-center gap-2.5 text-xs text-[#5B6370] dark:text-[#8E98A8]">
+          <div className="flex items-center gap-2.5 text-xs text-muted">
             {viewMode === 'spec' && selected && (
               <TocOutlineButton
                 headings={notesHeadings}
@@ -990,7 +990,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
           <div className="flex-1 overflow-auto p-8">
             <div className="max-w-4xl mx-auto space-y-6">
               {layers.length === 0 ? (
-                <p className="text-sm text-[#5B6370] dark:text-[#8E98A8]">
+                <p className="text-sm text-muted">
                   Define Layer nodes in the hierarchy tree to visualize layer boundaries and dependencies.
                 </p>
               ) : (
@@ -1005,23 +1005,23 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                   return (
                     <div
                       key={layer.id}
-                      className="border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] rounded-lg p-5"
+                      className="border border-line bg-surface rounded-lg p-5"
                     >
-                      <div className="flex items-baseline justify-between gap-4 pb-3 border-b border-[#DFE1DC] dark:border-[#252A34]">
+                      <div className="flex items-baseline justify-between gap-4 pb-3 border-b border-line">
                         <div>
                           <button
                             type="button"
                             onClick={() => handleSelectEntity(layer.id)}
-                            className="text-sm font-semibold text-[#14171C] dark:text-[#ECEFF4] hover:text-blue-500 cursor-pointer"
+                            className="text-sm font-semibold text-ink hover:text-blue-500 cursor-pointer"
                           >
                             {layer.name}
                           </button>
                           {layer.purpose && (
-                            <p className="text-xs text-[#5B6370] dark:text-[#8E98A8] mt-0.5">{layer.purpose}</p>
+                            <p className="text-xs text-muted mt-0.5">{layer.purpose}</p>
                           )}
                         </div>
                         {deps.length > 0 && (
-                          <div className="text-xs font-mono text-[#5B6370] dark:text-[#8E98A8] shrink-0">
+                          <div className="text-xs font-mono text-muted shrink-0">
                             depends on {deps.map((d) => d.name).join(', ')}
                           </div>
                         )}
@@ -1036,12 +1036,12 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                               key={item.id}
                               type="button"
                               onClick={() => handleSelectEntity(item.id)}
-                              className="text-left p-3 rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] hover:border-blue-500/60 transition-colors cursor-pointer"
+                              className="text-left p-3 rounded-md border border-line bg-studio hover:border-blue-500/60 transition-colors cursor-pointer"
                             >
-                              <div className="font-mono text-xs font-medium text-[#14171C] dark:text-[#ECEFF4] truncate">
+                              <div className="font-mono text-xs font-medium text-ink truncate">
                                 {item.name}
                               </div>
-                              <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-1 flex items-center gap-1.5">
+                              <div className="text-meta text-muted mt-1 flex items-center gap-1.5">
                                 <span>{KIND_LABELS[item.kind]}</span>
                                 <span>·</span>
                                 <span className={statusMeta?.colorClass}>{statusMeta?.label}</span>
@@ -1056,7 +1056,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                           );
                         })}
                         {membersInLayer.length === 0 && (
-                          <div className="text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                          <div className="text-xs text-muted">
                             Drag packages or classes into this layer in the tree.
                           </div>
                         )}
@@ -1068,7 +1068,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
             </div>
           </div>
         ) : !selected ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-[#5B6370] dark:text-[#8E98A8]">
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted">
             <p>
               {activeNodes.length === 0
                 ? 'Start mapping your Heckmeck Java packages, classes, and interfaces.'
@@ -1091,7 +1091,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
           </div>
         ) : (
           /* Clean Technical Entity Specification Sheet */
-          <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-6 sm:px-8 py-7">
+          <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-4 sm:px-8 py-5 sm:py-8">
             <div
               className={`mx-auto flex items-start gap-8 ${
                 notesMode === 'split'
@@ -1103,11 +1103,11 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
             >
               <div className="flex-1 min-w-0 space-y-6">
                 {/* Entity Breadcrumb, Title & Controls */}
-                <div className="pb-5 border-b border-[#DFE1DC] dark:border-[#252A34] space-y-3">
+                <div className="pb-5 border-b border-line space-y-3">
                   {/* Hierarchy Breadcrumb Trail */}
                   <nav
                     aria-label="Entity hierarchy path"
-                    className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[#5B6370] dark:text-[#8E98A8]"
+                    className="flex flex-wrap items-center gap-1.5 text-xs text-muted"
                   >
                     <span>Root</span>
                     {breadcrumbTrail.map((crumb, idx) => {
@@ -1116,7 +1116,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                         <React.Fragment key={crumb.id}>
                           <span aria-hidden="true">/</span>
                           {isCurrent ? (
-                            <span className="font-mono text-[#14171C] dark:text-[#ECEFF4] font-medium">
+                            <span className="font-mono text-ink font-medium">
                               {crumb.name}
                             </span>
                           ) : (
@@ -1142,7 +1142,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                       onChange={(e) => draft.set('name', e.target.value)}
                       onBlur={() => void draft.flush()}
                       maxLength={120}
-                      className="flex-1 text-xl font-semibold font-mono tracking-tight bg-transparent text-[#14171C] dark:text-[#ECEFF4] focus:outline-none focus:border-b focus:border-blue-500"
+                      className="min-w-0 flex-1 text-xl font-semibold font-mono tracking-tight bg-transparent text-ink focus:outline-none focus:border-b focus:border-blue-500"
                     />
                     {selected && <EntityHistory id={selected.id} />}
                     <StudioTooltip label="Move entity to Workspace Trash" side="bottom">
@@ -1158,8 +1158,8 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                   </div>
 
                   {/* Metadata row — clean unboxed typography & unified StudioSelect controls */}
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 text-xs">
-                    <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
+                  <div className="studio-properties flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                    <div className="flex items-center gap-2 text-muted">
                       <span>Kind</span>
                       <div className="w-[126px]">
                         <StudioSelect<ArchNodeKind>
@@ -1176,7 +1176,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
+                    <div className="flex items-center gap-2 text-muted">
                       <span>Parent</span>
                       <div className="w-[172px]">
                         <StudioSelect
@@ -1189,7 +1189,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
+                    <div className="flex items-center gap-2 text-muted">
                       <span>Status</span>
                       <div className="w-[132px]">
                         <StudioSelect<ArchStatus>
@@ -1205,7 +1205,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 text-[#5B6370] dark:text-[#8E98A8]">
+                    <div className="flex items-center gap-2 text-muted">
                       <span>Owner</span>
                       <div className="w-[152px]">
                         <StudioSelect
@@ -1232,7 +1232,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
 
                 {/* Purpose */}
                 <div>
-                  <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
+                  <label className="block text-xs font-semibold text-ink mb-1.5">
                     Purpose
                   </label>
                   <textarea
@@ -1242,13 +1242,13 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                     onBlur={() => void draft.flush()}
                     maxLength={600}
                     placeholder="Concise statement of why this entity exists in the Heckmeck architecture…"
-                    className="w-full px-3 py-2 text-sm rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-2 text-sm rounded-md border border-line bg-surface focus:outline-none focus:border-blue-500"
                   />
                 </div>
 
                 {/* Responsibilities */}
                 <div>
-                  <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
+                  <label className="block text-xs font-semibold text-ink mb-1.5">
                     Responsibilities (one per line)
                   </label>
                   <textarea
@@ -1257,14 +1257,14 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                     onChange={(e) => draft.set('responsibilities', e.target.value)}
                     onBlur={() => void draft.flush()}
                     placeholder="Validate legal die selections&#10;Resolve tile stealing priority"
-                    className="w-full px-3 py-2 text-sm rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-2 text-sm rounded-md border border-line bg-surface focus:outline-none focus:border-blue-500"
                   />
                 </div>
 
                 {/* Fields & Methods (synced live to all linked UML boxes!) */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
+                    <label className="block text-xs font-semibold text-ink mb-1.5">
                       Fields / Attributes
                     </label>
                     <textarea
@@ -1273,11 +1273,11 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                       onChange={(e) => draft.set('fields', e.target.value)}
                       onBlur={() => void draft.flush()}
                       placeholder="- grill: Grill&#10;- activePlayerIndex: int"
-                      className="w-full px-3 py-2 text-xs font-mono rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                      className="w-full px-3 py-2 text-xs font-mono rounded-md border border-line bg-surface focus:outline-none focus:border-blue-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-1.5">
+                    <label className="block text-xs font-semibold text-ink mb-1.5">
                       Methods / Contracts
                     </label>
                     <textarea
@@ -1287,14 +1287,14 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                       onChange={(e) => draft.set('methods', e.target.value)}
                       onBlur={() => void draft.flush()}
                       placeholder="+ selectFace(DieFace face): TurnResult&#10;+ resolveBust(): void"
-                      className="w-full px-3 py-2 text-xs font-mono rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] focus:outline-none focus:border-blue-500"
+                      className="w-full px-3 py-2 text-xs font-mono rounded-md border border-line bg-surface focus:outline-none focus:border-blue-500"
                     />
                   </div>
                 </div>
 
                 {/* Dependencies */}
                 <div>
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] mb-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-ink mb-2">
                     <GitBranch className="w-3.5 h-3.5 text-[#5B6370]" />
                     <span>Dependencies</span>
                   </div>
@@ -1305,7 +1305,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                       return (
                         <span
                           key={depId}
-                          className="inline-flex items-center gap-1.5 text-xs font-mono text-[#14171C] dark:text-[#ECEFF4]"
+                          className="inline-flex items-center gap-1.5 text-xs font-mono text-ink"
                         >
                           <button
                             type="button"
@@ -1353,9 +1353,9 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 </div>
 
                 {/* Linked UML Canvases */}
-                <div className="pt-4 border-t border-[#DFE1DC] dark:border-[#252A34]">
+                <div className="pt-4 border-t border-line">
                   <div className="flex items-center justify-between gap-2 mb-2">
-                    <h3 className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+                    <h3 className="text-xs font-semibold text-ink">
                       Linked Design Canvases
                     </h3>
                     <button
@@ -1371,14 +1371,14 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                         }
                       }}
                       title="Refresh linked canvas scan"
-                      className="inline-flex items-center gap-1 text-[11px] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-40 cursor-pointer"
+                      className="inline-flex items-center gap-1 text-meta text-muted hover:text-[#14171C] dark:hover:text-[#ECEFF4] disabled:opacity-40 cursor-pointer"
                     >
                       <RefreshCw className={`w-3 h-3 ${refreshingLinks ? 'animate-spin' : ''}`} />
                       Refresh
                     </button>
                   </div>
                   {linkedCanvases.length === 0 ? (
-                    <p className="text-xs text-[#5B6370] dark:text-[#8E98A8]">
+                    <p className="text-xs text-muted">
                       Not yet placed on a canvas. Drag <span className="font-mono">{selected.name}</span> from the Canvas Explorer drawer to link it live.
                     </p>
                   ) : (
@@ -1392,7 +1392,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                           className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                         >
                           <span>{c.name}</span>
-                          <span className="text-[#5B6370] dark:text-[#8E98A8]">/ {c.folder}</span>
+                          <span className="text-muted">/ {c.folder}</span>
                           <ArrowUpRight className="w-3 h-3" />
                         </button>
                       ))}
@@ -1401,7 +1401,7 @@ export const ArchitectureRoom: React.FC<ArchitectureRoomProps> = ({
                 </div>
 
                 {/* Rich Markdown Design Notes (Read / Split / Write + Toolbar + / Slash + [[ Links + Expand) */}
-                <div className="pt-4 border-t border-[#DFE1DC] dark:border-[#252A34]">
+                <div className="pt-4 border-t border-line">
                   <StudioMarkdownEditor
                     compact
                     label="Design Notes"
