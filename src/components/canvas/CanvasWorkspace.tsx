@@ -2631,7 +2631,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         <div
           onPointerDown={(e) => e.stopPropagation()}
           data-tour="canvas-utility-bar"
-          className={`studio-glass fixed max-sm:mt-12 right-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-lg ${
+          className={`studio-glass fixed max-sm:mt-11 right-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-lg ${
             practiceMode ? 'top-12' : 'top-3'
           }`}
         >
@@ -2964,7 +2964,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       {!distractionFree && currentCanvas && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="studio-glass fixed bottom-3 max-sm:w-[calc(100%-24px)] max-sm:flex-wrap max-sm:justify-center left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-lg"
+          className="studio-glass fixed bottom-3 max-sm:w-[calc(100%-24px)] max-sm:flex-wrap max-sm:justify-center max-sm:gap-0 max-sm:px-0 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-lg"
         >
           <ToolBtn active={tool === 'select'} onClick={() => setTool('select')} label="Select (Arrow keys pan canvas)" shortcut="V" dataTour="canvas-select-btn">
             <MousePointer2 className="w-3.5 h-3.5" />
@@ -2973,7 +2973,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             <Hand className="w-3.5 h-3.5" />
           </ToolBtn>
 
-          <div className="w-px h-4 bg-black/10 dark:bg-white/10 mx-1" />
+          <div className="w-px h-4 bg-black/10 dark:bg-white/10 mx-1 max-sm:hidden" />
 
           {/* UML Types Popover */}
           <div className="relative" data-tour="canvas-uml-group">
@@ -3083,7 +3083,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             <GitBranch className="w-3.5 h-3.5" />
           </ToolBtn>
 
-          <div className="w-px h-4 bg-[#DFE1DC] dark:bg-[#252A34] mx-1" />
+          <div className="w-px h-4 bg-line mx-1 max-sm:hidden" />
 
           <ToolBtn active={tool === 'sticky'} onClick={() => setTool('sticky')} label="Sticky Note" shortcut="N">
             <StickyNote className="w-3.5 h-3.5" />
@@ -3126,7 +3126,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       {!distractionFree && currentCanvas && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed bottom-24 lg:bottom-3 right-3 z-30 flex flex-col items-end gap-2"
+          className="fixed bottom-24 sm:bottom-16 lg:bottom-3 right-3 z-30 flex flex-col items-end gap-2"
         >
           {minimapOpen && (
             <div className="studio-popover-up-in studio-glass-strong w-48 h-32 rounded-lg p-1.5 overflow-hidden">
