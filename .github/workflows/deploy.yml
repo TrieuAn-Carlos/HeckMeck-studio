@@ -36,6 +36,15 @@ jobs:
       - name: Build production frontend
         run: npm run build
 
+      - name: Prepare Java for local rules tests
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache the Firestore emulator for the demo project
+        run: npx --yes firebase-tools@14.20.0 setup:emulators:firestore
+
       - name: Verify MCP security, changesets, and Node/Cloudflare parity
         run: npm run verify
 

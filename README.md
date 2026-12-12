@@ -15,7 +15,9 @@ Private 3-member collaborative software design workspace for a university Java a
 npm run dev                                  # Start Express + Vite dev server (port 3000)
 npm run lint                                 # TypeScript typecheck (tsc --noEmit)
 npm run build                                # Production frontend build (vite build)
-npm run verify                               # Security, tutorial, draft sync and team workflow checks
+# One-time test prerequisite with Java 21+ on PATH
+npx --yes firebase-tools@14.20.0 setup:emulators:firestore
+npm run verify                               # Includes local demo-only Firestore rules and SDK tests
 ```
 
 ## AI & Developer Documentation (Progressive Disclosure)
