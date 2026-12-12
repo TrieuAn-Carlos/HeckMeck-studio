@@ -67,6 +67,11 @@ const COLUMNS: { id: WorkItemStatus; label: string }[] = [
   { id: 'done', label: 'Done' },
 ];
 
+const statusColor: Record<WorkItemStatus, string> = {
+  unassigned: 'border border-muted', planned: 'bg-muted', 'in-progress': 'bg-accent',
+  review: 'bg-review', done: 'bg-success',
+};
+
 const STATUS_LABEL_MAP: Record<WorkItemStatus, string> = {
   unassigned: 'Unassigned',
   planned: 'Planned',
@@ -95,6 +100,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
   const [items, setItems] = useState<WorkItem[]>(() =>
     practiceMode ? getTutorialSandboxState()?.workItems || [] : getCachedWorkItems()
   );
+  const [loading, setLoading] = useState(!practiceMode && !items.length);
   const [optimisticPatches, setOptimisticPatches] = useState<Record<string, Partial<WorkItem>>>({});
   const [saving, setSaving] = useState(false);
 
@@ -123,8 +129,9 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
         const next = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkItem, 'id'>) }));
         setCachedWorkItems(next);
         setItems(next);
+        setLoading(false);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => { setLoading(false); handleFirestoreError(err, OperationType.LIST, path); }
     );
     return unsub;
   }, [practiceMode]);
@@ -556,12 +563,12 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
             selectItem(item.id);
           }
         }}
-        className={`group studio-card-hover w-full text-left p-3 rounded-md border bg-white dark:bg-[#13161B] cursor-pointer select-none ${
+        className={`group studio-card-hover w-full text-left p-4 rounded-lg border bg-surface cursor-pointer select-none ${
           isDragging ? 'opacity-45 scale-[0.98]' : ''
         } ${
           selected?.id === item.id
             ? 'border-blue-500 shadow-[0_0_0_1px_rgba(37,99,235,0.22)]'
-            : 'border-[#DFE1DC] dark:border-[#252A34] hover:border-[#B5B9B0] dark:hover:border-[#394150] hover:shadow-sm'
+            : 'border-line hover:border-[#B5B9B0] dark:hover:border-[#394150] hover:shadow-sm'
         }`}
       >
         <div className="flex items-start gap-2">
@@ -582,15 +589,15 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
 
           <div className="min-w-0 flex-1">
             <div
-              className={`text-xs font-medium leading-snug ${
+              className={`text-ui font-semibold leading-snug ${
                 isDone
-                  ? 'line-through text-[#7C8594] dark:text-[#7E8899]'
-                  : 'text-[#14171C] dark:text-[#ECEFF4]'
+                  ? 'line-through text-muted'
+                  : 'text-ink'
               }`}
             >
               {item.title}
             </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-meta text-muted">
               <span>{owner ? owner.displayName : 'Unassigned'}</span>
               {firstArch && (
                 <>
@@ -619,10 +626,10 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
   };
 
   return (
-    <div className="relative flex flex-col h-full w-full bg-[#F6F6F4] dark:bg-[#0D0F12] overflow-hidden">
+    <div className="relative flex flex-col h-full w-full bg-studio overflow-hidden">
       {/* Focused Single-Row Header */}
-      <header className="h-12 px-4 sm:px-5 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white/90 dark:bg-[#13161B]/90 backdrop-blur-md flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:gap-2 max-sm:py-3 sm:h-12 px-4 sm:px-5 border-b border-line bg-surface flex items-center justify-between gap-4 shrink-0">
+        <div className="max-sm:contents flex items-center gap-2.5 min-w-0">
           {(onGoBack || onGoForward) && (
             <div className="hidden sm:inline-flex items-center gap-0.5 pr-0.5">
               <StudioTooltip label="Back" shortcut="Alt+Left" side="bottom">
@@ -631,7 +638,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                   aria-label="Go back"
                   disabled={!canGoBack}
                   onClick={() => onGoBack?.()}
-                  className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                  className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-muted disabled:opacity-30 cursor-pointer disabled:cursor-default"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -642,17 +649,17 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                   aria-label="Go forward"
                   disabled={!canGoForward}
                   onClick={() => onGoForward?.()}
-                  className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-[#5B6370] dark:text-[#8E98A8] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                  className="studio-press p-1 rounded hover:bg-[#EFEFED] dark:hover:bg-[#191D24] text-muted disabled:opacity-30 cursor-pointer disabled:cursor-default"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </StudioTooltip>
             </div>
           )}
-          <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4] shrink-0">
+          <span className="text-sm font-semibold text-ink shrink-0">
             Work Division
           </span>
-          <div data-tour="work-view-switch">
+          <div data-tour="work-view-switch" className="max-sm:col-span-2 max-sm:row-start-2">
           <StudioSegmentedControl<'board' | 'members' | 'deps'>
             value={view}
             onChange={setView}
@@ -668,7 +675,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
 
         <div className="flex items-center gap-2.5 shrink-0">
           {saving && !selected && (
-            <span className="text-xs text-[#5B6370] dark:text-[#8E98A8]">Saving…</span>
+            <span className="text-xs text-muted">Saving…</span>
           )}
           <button
             type="button"
@@ -682,23 +689,23 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
       </header>
 
       {/* Slim Search & Filter Utility Strip */}
-      <div className="px-5 py-2 border-b border-[#DFE1DC] dark:border-[#252A34] bg-[#FBFBFA] dark:bg-[#101318] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-        <div className="flex items-center gap-2 flex-1 min-w-[200px] max-w-sm">
-          <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-[#7C8594] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <div className="px-4 sm:px-5 py-3 border-b border-line bg-[#FBFBFA] dark:bg-[#101318] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 flex-1 min-w-0 max-sm:basis-full max-w-sm">
+          <div className="relative min-w-0 flex-1">
+            <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter tasks, owners, or Java classes…"
-              className="w-full pl-8 pr-7 py-1 text-xs rounded-md border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] text-[#14171C] dark:text-[#ECEFF4] placeholder:text-[#8E96A4] focus:outline-none focus:border-blue-500"
+              className="w-full pl-8 pr-7 py-1 text-xs rounded-md border border-line bg-surface text-ink placeholder:text-muted focus:outline-none focus:border-blue-500"
             />
             {searchQuery && (
               <button
                 type="button"
                 aria-label="Clear filter"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7C8594] hover:text-[#14171C] dark:hover:text-white cursor-pointer"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-[#14171C] dark:hover:text-white cursor-pointer"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -709,10 +716,10 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
             type="button"
             onClick={() => setOnlyMine((v) => !v)}
             aria-pressed={onlyMine}
-            className={`studio-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            className={`studio-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
               onlyMine
                 ? 'border-transparent bg-[#181B20] text-[#F9F9F8] dark:bg-[#ECEFF4] dark:text-[#111317]'
-                : 'border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] text-[#5B6370] dark:text-[#8E98A8] hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
+                : 'border-line bg-surface text-muted hover:text-[#14171C] dark:hover:text-[#ECEFF4]'
             }`}
           >
             <UserCheck className="w-3.5 h-3.5" />
@@ -720,12 +727,12 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-3 text-[11px] text-[#5B6370] dark:text-[#8E98A8] tabular-nums">
+        <div className="flex items-center gap-3 text-meta text-muted tabular-nums">
           <span>
             Showing {filteredItems.length} of {activeItems.length}
           </span>
           {(view === 'board' || view === 'members') && (
-            <span className="hidden sm:inline text-[#7C8594] dark:text-[#7E8899]">
+            <span className="hidden sm:inline text-muted">
               Drag cards across columns to update
             </span>
           )}
@@ -736,7 +743,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
       {adding && (
         <form
           onSubmit={handleCreate}
-          className="studio-popover-in px-5 py-3 border-b border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] flex flex-wrap items-center gap-2 shrink-0"
+          className="studio-popover-in px-5 py-3 border-b border-line bg-surface flex flex-wrap items-center gap-2 shrink-0"
         >
           <input
             autoFocus
@@ -745,7 +752,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
             onChange={(e) => setNewTitle(e.target.value)}
             placeholder="Module, package, or class responsibility…"
             maxLength={140}
-            className="flex-1 min-w-[220px] px-3 py-1.5 text-xs rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
+            className="flex-1 min-w-[220px] px-3 py-1.5 text-xs rounded border border-line bg-studio focus:outline-none focus:border-blue-500"
           />
           <div className="w-[164px]">
             <StudioSelect
@@ -777,10 +784,11 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
       )}
 
       {/* Primary View Surface */}
-      <div className="flex-1 overflow-auto p-5">
+      <div className="flex-1 overflow-auto p-4 sm:p-5">
+        {loading && <p role="status" className="py-4 text-ui text-muted">Loading tasks…</p>}
         {activeItems.length > 0 && filteredItems.length === 0 && (
-          <div className="mb-4 max-w-md mx-auto rounded-lg border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] px-4 py-3 flex items-center justify-between gap-3 text-xs">
-            <span className="text-[#5B6370] dark:text-[#8E98A8]">
+          <div className="mb-4 max-w-md mx-auto rounded-lg border border-line bg-surface px-4 py-3 flex items-center justify-between gap-3 text-xs">
+            <span className="text-muted">
               No tasks match your current filter.
             </span>
             <button
@@ -796,8 +804,8 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           </div>
         )}
 
-        {view === 'board' && (
-          <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4 min-w-[820px] items-start">
+        {!loading && view === 'board' && (
+          <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-5 items-start">
             {COLUMNS.map((col) => {
               const colItems = filteredItems.filter((i) => i.status === col.id);
               const zoneKey = `status:${col.id}`;
@@ -822,18 +830,19 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                     setDraggingId(null);
                     if (dragged) void handleDropToStatus(col.id, dragged);
                   }}
-                  className={`rounded-lg p-2 -m-2 transition-colors min-h-[160px] space-y-2.5 ${
+                  className={`rounded-lg p-2 -m-2 transition-colors md:min-h-40 space-y-3 ${
                     isDropTarget
                       ? 'bg-blue-500/[0.06] ring-1 ring-blue-500/45'
                       : ''
                   }`}
                 >
-                  <div className="flex items-center justify-between px-1 pb-1.5 border-b border-[#DFE1DC] dark:border-[#252A34]">
-                    <span className="text-xs font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+                  <div className="flex items-center justify-between px-1 pb-1.5 border-b border-line">
+                    <span className="inline-flex items-center gap-2 text-ui font-semibold text-ink">
+                      <span aria-hidden className={'size-2 rounded-full ' + statusColor[col.id]} />
                       {col.label}
                     </span>
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-mono tabular-nums text-[#5B6370] dark:text-[#8E98A8]">
+                      <span className="text-meta font-mono tabular-nums text-muted">
                         {colItems.length}
                       </span>
                       <StudioTooltip label={`Quick add to ${col.label}`} side="top">
@@ -844,7 +853,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                             setQuickAddKey(zoneKey);
                             setQuickAddTitle('');
                           }}
-                          className="studio-press p-0.5 rounded text-[#7C8594] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.06] cursor-pointer"
+                          className="studio-press p-0.5 rounded text-muted hover:text-blue-600 dark:hover:text-blue-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.06] cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
@@ -860,7 +869,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                           ownerUid: onlyMine ? uid : '',
                         })
                       }
-                      className="studio-popover-in rounded-lg border border-[#C8CBC4] dark:border-[#3A4150] bg-white dark:bg-[#13161B] p-2.5 space-y-2 shadow-sm"
+                      className="studio-popover-in rounded-lg border border-[#C8CBC4] dark:border-[#3A4150] bg-surface p-2.5 space-y-2 shadow-sm"
                     >
                       <input
                         autoFocus
@@ -869,7 +878,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                         onChange={(e) => setQuickAddTitle(e.target.value)}
                         placeholder={`Add to ${col.label}…`}
                         maxLength={140}
-                        className="w-full text-xs bg-transparent text-[#14171C] dark:text-[#ECEFF4] placeholder:text-[#8E96A4] focus:outline-none"
+                        className="w-full text-xs bg-transparent text-ink placeholder:text-muted focus:outline-none"
                       />
                       <div className="flex items-center justify-end gap-1.5">
                         <button
@@ -878,14 +887,14 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                             setQuickAddKey(null);
                             setQuickAddTitle('');
                           }}
-                          className="studio-btn-ghost px-2 py-1 text-[11px]"
+                          className="studio-btn-ghost px-2 py-1 text-meta"
                         >
                           Cancel
                         </button>
                         <button
                           type="submit"
                           disabled={!quickAddTitle.trim()}
-                          className="studio-btn-primary px-2.5 py-1 text-[11px]"
+                          className="studio-btn-primary px-2.5 py-1 text-meta"
                         >
                           Add Task
                         </button>
@@ -896,8 +905,8 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                   <div className="space-y-2">
                     {colItems.map(renderCard)}
                     {colItems.length === 0 && quickAddKey !== zoneKey && (
-                      <div className="rounded-md border border-dashed border-[#DFE1DC] dark:border-[#252A34] px-3 py-4 text-center text-[11px] text-[#7C8594] dark:text-[#6E7787]">
-                        {isDropTarget ? 'Drop here' : 'No items'}
+                      <div className="rounded-md border border-dashed border-line px-3 py-4 text-center text-meta text-muted">
+                        {isDropTarget ? 'Drop here' : 'No tasks · Use + to add one'}
                       </div>
                     )}
                   </div>
@@ -940,16 +949,16 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                     isDropTarget ? 'bg-blue-500/[0.06] ring-1 ring-blue-500/45' : ''
                   }`}
                 >
-                  <div className="pb-2.5 border-b border-[#DFE1DC] dark:border-[#252A34] space-y-2">
+                  <div className="pb-2.5 border-b border-line space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: m.color }} />
-                          <span className="text-sm font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+                          <span className="text-sm font-semibold text-ink">
                             {m.displayName}
                           </span>
                         </div>
-                        <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-0.5 tabular-nums">
+                        <div className="text-meta text-muted mt-0.5 tabular-nums">
                           {m.roleLabel || 'Developer'} · {unfinished} open · {doneCount}/{owned.length} done
                         </div>
                       </div>
@@ -961,7 +970,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                             setQuickAddKey(zoneKey);
                             setQuickAddTitle('');
                           }}
-                          className="studio-press p-1 rounded text-[#7C8594] hover:text-[#14171C] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] cursor-pointer"
+                          className="studio-press p-1 rounded text-muted hover:text-[#14171C] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
@@ -982,7 +991,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                       onSubmit={(e) =>
                         handleQuickAddSubmit(e, { status: 'planned', ownerUid: m.uid })
                       }
-                      className="studio-popover-in rounded-lg border border-[#C8CBC4] dark:border-[#3A4150] bg-white dark:bg-[#13161B] p-2.5 space-y-2 shadow-sm"
+                      className="studio-popover-in rounded-lg border border-[#C8CBC4] dark:border-[#3A4150] bg-surface p-2.5 space-y-2 shadow-sm"
                     >
                       <input
                         autoFocus
@@ -991,7 +1000,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                         onChange={(e) => setQuickAddTitle(e.target.value)}
                         placeholder={`Assign to ${m.displayName}…`}
                         maxLength={140}
-                        className="w-full text-xs bg-transparent text-[#14171C] dark:text-[#ECEFF4] placeholder:text-[#8E96A4] focus:outline-none"
+                        className="w-full text-xs bg-transparent text-ink placeholder:text-muted focus:outline-none"
                       />
                       <div className="flex items-center justify-end gap-1.5">
                         <button
@@ -1000,14 +1009,14 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                             setQuickAddKey(null);
                             setQuickAddTitle('');
                           }}
-                          className="studio-btn-ghost px-2 py-1 text-[11px]"
+                          className="studio-btn-ghost px-2 py-1 text-meta"
                         >
                           Cancel
                         </button>
                         <button
                           type="submit"
                           disabled={!quickAddTitle.trim()}
-                          className="studio-btn-primary px-2.5 py-1 text-[11px]"
+                          className="studio-btn-primary px-2.5 py-1 text-meta"
                         >
                           Add Task
                         </button>
@@ -1018,7 +1027,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                   <div className="space-y-2">
                     {owned.map(renderCard)}
                     {owned.length === 0 && quickAddKey !== zoneKey && (
-                      <div className="rounded-md border border-dashed border-[#DFE1DC] dark:border-[#252A34] px-3 py-4 text-center text-[11px] text-[#7C8594] dark:text-[#6E7787]">
+                      <div className="rounded-md border border-dashed border-line px-3 py-4 text-center text-meta text-muted">
                         {isDropTarget ? `Drop to assign to ${m.displayName}` : 'No assigned items.'}
                       </div>
                     )}
@@ -1055,18 +1064,18 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                     isDropTarget ? 'bg-blue-500/[0.06] ring-1 ring-blue-500/45' : ''
                   }`}
                 >
-                  <div className="pb-2 border-b border-[#DFE1DC] dark:border-[#252A34]">
-                    <div className="text-sm font-semibold text-[#5B6370] dark:text-[#8E98A8]">
+                  <div className="pb-2 border-b border-line">
+                    <div className="text-sm font-semibold text-muted">
                       Unassigned
                     </div>
-                    <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mt-0.5 tabular-nums">
+                    <div className="text-meta text-muted mt-0.5 tabular-nums">
                       {unassignedItems.length} items available
                     </div>
                   </div>
                   <div className="space-y-2">
                     {unassignedItems.map(renderCard)}
                     {unassignedItems.length === 0 && (
-                      <div className="rounded-md border border-dashed border-[#DFE1DC] dark:border-[#252A34] px-3 py-4 text-center text-[11px] text-[#7C8594] dark:text-[#6E7787]">
+                      <div className="rounded-md border border-dashed border-line px-3 py-4 text-center text-meta text-muted">
                         {isDropTarget ? 'Drop to unassign' : 'Everything assigned'}
                       </div>
                     )}
@@ -1079,15 +1088,15 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
 
         {view === 'deps' && (
           <div className="max-w-3xl mx-auto space-y-4">
-            <h2 className="text-sm font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+            <h2 className="text-sm font-semibold text-ink">
               Teammate Dependency Links
             </h2>
             {teammateDeps.length === 0 ? (
-              <p className="text-xs text-[#5B6370] dark:text-[#8E98A8]">
+              <p className="text-xs text-muted">
                 No work dependencies linked yet. Click any work item to declare which upstream component it depends on.
               </p>
             ) : (
-              <div className="divide-y divide-[#DFE1DC] dark:divide-[#252A34] border border-[#DFE1DC] dark:border-[#252A34] bg-white dark:bg-[#13161B] rounded-md">
+              <div className="divide-y divide-[#DFE1DC] dark:divide-[#252A34] border border-line bg-surface rounded-md">
                 {teammateDeps.map(({ item, dep, fromOwner, toOwner }) => (
                   <div
                     key={`${item.id}-${dep.id}`}
@@ -1098,13 +1107,13 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                       onClick={() => selectItem(item.id)}
                       className="text-left hover:text-blue-500 cursor-pointer"
                     >
-                      <div className="font-medium text-[#14171C] dark:text-[#ECEFF4]">{item.title}</div>
-                      <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
+                      <div className="font-medium text-ink">{item.title}</div>
+                      <div className="text-meta text-muted">
                         {fromOwner?.displayName || 'Unassigned'} · {item.status}
                       </div>
                     </button>
 
-                    <div className="flex items-center gap-1.5 text-[11px] text-[#5B6370] dark:text-[#8E98A8]">
+                    <div className="flex items-center gap-1.5 text-meta text-muted">
                       <span>depends on</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </div>
@@ -1114,9 +1123,9 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                       onClick={() => selectItem(dep.id)}
                       className="text-right hover:text-blue-500 cursor-pointer"
                     >
-                      <div className="font-medium text-[#14171C] dark:text-[#ECEFF4]">{dep.title}</div>
+                      <div className="font-medium text-ink">{dep.title}</div>
                       <div
-                        className={`text-[11px] ${
+                        className={`text-meta ${
                           dep.status === 'done'
                             ? 'text-emerald-600 dark:text-emerald-400'
                             : 'text-amber-600 dark:text-amber-400'
@@ -1139,9 +1148,9 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
           aria-label="Work item details"
           className={`studio-drawer-right-in studio-glass-strong fixed ${practiceMode ? 'top-[84px]' : 'top-12'} right-0 bottom-0 w-full max-w-[380px] z-30 border-l flex flex-col`}
         >
-          <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-[#E7E8E4] dark:border-[#222730]">
+          <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-line">
             <div className="flex items-center gap-2">
-              <span className="text-[13px] font-semibold text-[#14171C] dark:text-[#ECEFF4]">
+              <span className="text-ui font-semibold text-ink">
                 Task Details
               </span>
               <SaveIndicator saving={saving || draft.isSaving} dirty={draft.hasUnsavedWork}
@@ -1181,20 +1190,20 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
               onResolve={draft.resolve}
             />
             <div>
-              <label className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1">Title</label>
+              <label className="block text-meta text-muted mb-1">Title</label>
               <input
                 type="text"
                 value={titleDraft}
                 onChange={(e) => draft.set('title', e.target.value)}
                 onBlur={() => void draft.flush()}
                 maxLength={140}
-                className="w-full px-2.5 py-1.5 text-sm font-medium rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
+                className="w-full px-2.5 py-1.5 text-sm font-medium rounded border border-line bg-studio focus:outline-none focus:border-blue-500"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1">Owner</label>
+                <label className="block text-meta text-muted mb-1">Owner</label>
                 <StudioSelect
                   value={selected.ownerUid}
                   onChange={(val) => commit(selected, { ownerUid: val }, { optimistic: true })}
@@ -1207,7 +1216,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1">Status</label>
+                <label className="block text-meta text-muted mb-1">Status</label>
                 <StudioSelect<WorkItemStatus>
                   dataTour="work-status-select"
                   value={selected.status}
@@ -1220,20 +1229,20 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
             </div>
 
             <div>
-              <label className="block text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1">Description</label>
+              <label className="block text-meta text-muted mb-1">Description</label>
               <textarea
                 rows={4}
                 value={descDraft}
                 onChange={(e) => draft.set('description', e.target.value)}
                 onBlur={() => void draft.flush()}
                 maxLength={4000}
-                className="w-full px-2.5 py-2 rounded border border-[#DFE1DC] dark:border-[#252A34] bg-[#F6F6F4] dark:bg-[#0D0F12] focus:outline-none focus:border-blue-500"
+                className="w-full px-2.5 py-2 rounded border border-line bg-studio focus:outline-none focus:border-blue-500"
               />
             </div>
 
             {/* Dependencies */}
             <div>
-              <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1.5">Depends On</div>
+              <div className="text-meta text-muted mb-1.5">Depends On</div>
               <div className="space-y-1 mb-2">
                 {selected.dependencyItemIds.map((depId) => {
                   const dep = itemMap.get(depId);
@@ -1282,7 +1291,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
 
             {/* Related Java Architecture Elements */}
             <div>
-              <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1.5">
+              <div className="text-meta text-muted mb-1.5">
                 Related Architecture Elements
               </div>
               <div className="flex flex-wrap gap-2 mb-2">
@@ -1334,7 +1343,7 @@ export const WorkDivisionRoom: React.FC<WorkDivisionRoomProps> = ({
 
             {/* Related Canvases */}
             <div>
-              <div className="text-[11px] text-[#5B6370] dark:text-[#8E98A8] mb-1.5">
+              <div className="text-meta text-muted mb-1.5">
                 Related Design Canvases
               </div>
               <div className="space-y-1 mb-2">
